@@ -1354,7 +1354,7 @@ end
 -- §372 子系统里已注册的充能对象：{ { obj, row = TableRow, pct = 0..1, mine = 外层链上有 me（技能实例 → 角色）, chain = 外层短名 }, … }
 -- 【适配】UIChargeSubsystem:GetChargeObjects()（TArray）、UIChargeObject:GetTableRow() / GetPercentage()、UObject:GetOuter()、
 --        外层是技能实例时再问 GameplayAbility:GetAvatarActorFromActorInfo()
-function LO.chargeObjs(sub, me)
+function LO.chargeObjs(sub, me, puppets)
     local okG, arr = pcall(function() return sub:GetChargeObjects() end)
     if not okG then return nil end
     local list = {}
@@ -1369,8 +1369,10 @@ function LO.chargeObjs(sub, me)
             if not (okO and valid(up)) then break end
             names[#names + 1] = shortName(full(up)) or "?"
             if sameObj(up, me) then c.mine = true; break end
+            if puppets and puppets[pathOf(up)] then c.puppet = true; break end
             local okA, av = pcall(function() return up:GetAvatarActorFromActorInfo() end)
             if okA and valid(av) and sameObj(av, me) then c.mine = true; break end
+            if puppets and okA and valid(av) and puppets[pathOf(av)] then c.puppet = true; break end
             cur = up
         end
         c.chain = table.concat(names, "<")
@@ -1708,6 +1710,65 @@ function LO.uiCompOf(actor)
         if ok and sameObj(owner, actor) then return c end
     end
     return nil
+end
+
+-- 玩家 HUD 在每个世界里共用。只处理本 Mod 创建的替身，包括藏起待复用的角色。
+LO.buffPuppets = {}
+
+function LO.buffHudStep(me, tn)
+    if not next(LO.buffPuppets) or tn < (LO.buffHudAt or 0) then return end
+    LO.buffHudAt = tn + 0.25
+    local world = me:GetWorld()
+    if not valid(world) then return end
+    local playerAsc = ascOf(me)
+    for key, entry in pairs(LO.buffPuppets) do
+        local pup = entry.actor
+        if not valid(pup) or not sameObj(pup:GetWorld(), world) or sameObj(pup, me) then
+            LO.buffPuppets[key] = nil
+        else
+            if not entry.uiDisabled then
+                local ui = LO.uiCompOf(pup)
+                if valid(ui) then
+                    local stopped = pcall(function() ui:Deactivate() end)
+                    local tickOff = pcall(function() ui:SetComponentTickEnabled(false) end)
+                    entry.uiDisabled = stopped and tickOff
+                end
+            end
+            local asc = ascOf(pup)
+            local items = valid(asc) and not sameObj(asc, playerAsc)
+                and rawProp(rawProp(asc, "ActivatableAbilities"), "Items") or nil
+            local handles = {}
+            eachArr(items, function(_, spec)
+                local ability = rawProp(spec, "Ability")
+                local ok, cls = false, nil
+                if valid(ability) then ok, cls = pcall(function() return ability:GetClass() end) end
+                if ok and shortName(full(cls)) == "GA_Player_BuffTracker_C" then
+                    local handle = rawProp(rawProp(spec, "Handle"), "Handle")
+                    if type(handle) == "number" then handles[#handles + 1] = handle end
+                end
+            end)
+            for _, handle in ipairs(handles) do
+                if LO.clearAbility(asc, handle) then LO.buffHudRebind = world end
+            end
+        end
+    end
+    if not next(LO.buffPuppets) then return end
+    local sub = LO.chargeSub(me)
+    if not valid(sub) then return end
+    local charges = LO.chargeObjs(sub, me, LO.buffPuppets)
+    if not charges then return end
+    -- 先清替身的 HUD 条目，再恢复自己条目的绑定。双方可能使用同一张 Buff 表的同一行。
+    for _, charge in ipairs(charges) do
+        if charge.puppet and pcall(function() sub:UnregisterChargeObject(charge.obj) end) then
+            LO.buffHudRebind = world
+        end
+    end
+    if sameObj(LO.buffHudRebind, world) then
+        LO.buffHudRebind = nil
+        for _, charge in ipairs(charges) do
+            if charge.mine and valid(charge.obj) then LO.chargeReReg(sub, charge.obj) end
+        end
+    end
 end
 
 -- §247 红光 / 蓝光出招提示放大（用户 11-11："左右，上下都放大到原来的3倍"）。
@@ -3248,6 +3309,15 @@ local COPY_ATTRS = { "Level", "Health_Max", "Health", "Attack", "Shachi_Max", "S
 
 -- 【适配】按 COPY_ATTRS 把玩家1 的属性写进替身（attrOf / setAttr）
 local function copyStats(from, to)
+    if valid(from) and valid(to) and not sameObj(from, to) then
+        local key = pathOf(to)
+        if key ~= "<invalid>" then
+            LO.buffPuppets[key] = { actor = to }
+            LO.buffHudAt = nil
+            local ok, err = pcall(LO.buffHudStep, from, now())
+            if not ok then out("!! 替身 Buff HUD -> %s", tostring(err)) end
+        end
+    end
     local parts = {}
     for _, n in ipairs(COPY_ATTRS) do
         local v = attrOf(from, n)

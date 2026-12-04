@@ -13140,6 +13140,7 @@ local function onTick()
     if SHADOWPASSIVES then FMATCH.guard(SHADOWPASSIVES, 'err', 'shadow passives', SHADOWPASSIVES.step, p1, now()) end
     if DAMAGEPARTS then FMATCH.guard(DAMAGEPARTS, 'err', 'damage part probe', DAMAGEPARTS.step, p1, now()) end
     netStep()
+    FMATCH.guard(G.LO, "buffHudErr", "替身 Buff HUD", G.LO.buffHudStep, p1, now())
     FMATCH.guard(OPPBAR, "err", "对手血条", OPPBAR.step, now())
     if ST.uiProbeAt and ST.ticks >= ST.uiProbeAt then
         local tag = ST.uiProbeTag
