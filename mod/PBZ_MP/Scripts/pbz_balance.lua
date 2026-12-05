@@ -87,15 +87,15 @@
 -- 载荷对象池复用、同帧混合倍率或读不到来源时不补；需要游戏内逐段验证，离线测试不代表实机来源链已验证。
 -- §228 cost 里的 StaggerHits / StaggerSec = 精防硬直（房间设置 stg 开着时）：连续被精防几次触发、触发后关输入几秒（0.2–10）。随 co= 下发；没写 = 3 / 1（2026-11-11 用户定 1 秒，以前 2）。
 return {
-family = { Air = 0.85, Double = 0.85, SlitheringSword = 0.42, YanYueDao = 0.5, ZhanMa = 0.5, ZiMingJian = 0.8 },
+family = { Air = 0.85, Double = 0.85, SlitheringSword = 0.42, YanYueDao = 0.5, ZhanMa = 0.5, ZiMingJian = 0.6 },
 summon = { GA_Hun_AdvancedDash_Double_Jade_C = 3, GA_Hun_Jade_B_Dash_C = 4, GA_Hun_Jade_C_Range_C = 5, GA_Hun_Jade_DB_C = 3, GA_Hun_ZiMingJian_New_AAAAA_C = 4, GA_Hun_ZiMingJian_New_AAABB_C = 4, GA_Hun_ZiMingJian_New_AABB_C = 4, GA_Hun_ZiMingJian_New_ABB_C = 4, GA_Hun_ZiMingJian_New_BBB_C = 4, GA_Hun_ZiMingJian_New_CCC_C = 15, GA_Hun_ZiMingJian_New_CC_C = 15, GA_Hun_ZiMingJian_New_DB_C = 15 },
 cooldown = { JueYingTrack = 1, ShunYingDodge = 10, ZiMingJian_HuoQiang = 0.1 },
 cost = { Dodge = 50, SnakeDodge = 50, StaggerHits = 3, StaggerSec = 1, SwitchKeepShachi = 1 },
-dot = { ChiRen = 0.25, GA_GlobalActionAbility_LieZhan_CB_C = 0.05, GA_GlobalActionAbility_LieZhan_C_C = 0.05, GA_Hun_ChiRen_AAAABB_C = 0.25, GA_Hun_ChiRen_AAAAB_C = 0.25, GA_Hun_ChiRen_AAAA_C = 0.25, GA_Hun_ChiRen_AAABB_C = 0.25, GA_Hun_ChiRen_AAAB_C = 0.33, GA_Hun_ChiRen_AAA_C = 0.16, GA_Hun_ChiRen_AABB_C = 0.16, GA_Hun_ChiRen_AAB_C = 0.25, GA_Hun_ChiRen_AA_C = 0.16, GA_Hun_ChiRen_ABB_C = 0.25, GA_Hun_ChiRen_AB_C = 0.25, GA_Hun_ChiRen_A_C = 0.16, GA_Hun_ChiRen_A_Draw_C = 0.16, GA_Hun_ChiRen_A_Snap_C = 0.25, GA_Hun_ChiRen_BBB_C = 0.25, GA_Hun_ChiRen_BB_C = 0.25, GA_Hun_ChiRen_BD_C = 0.25, GA_Hun_ChiRen_BSup_C = 0.5, GA_Hun_ChiRen_B_DashDraw_C = 0.25, GA_Hun_ChiRen_B_Dash_C = 0.25, GA_Hun_ChiRen_B_Draw_C = 0.33, GA_Hun_ChiRen_B_Snap_C = 0.25, GA_Hun_ChiRen_C_C = 0.54, GA_Hun_ChiRen_SWT_C = 0.16, GA_Hun_Iron_AAAAA_C = 0.59, GA_Hun_Iron_AAAA_C = 0.66, GA_Hun_Iron_AAABB_C = 0.78, GA_Hun_Iron_AAAB_C = 0.78, GA_Hun_Iron_AAA_C = 0.59, GA_Hun_Iron_AABB_C = 0.78, GA_Hun_Iron_AAB_C = 0.78, GA_Hun_Iron_AA_C = 0.66, GA_Hun_Iron_ABB_C = 0.78, GA_Hun_Iron_AB_C = 0.7, GA_Hun_Iron_A_C = 0.59, GA_Hun_Iron_A_DashDraw_C = 0.59, GA_Hun_Iron_A_Dash_C = 0.59, GA_Hun_Iron_A_Draw_C = 0.59, GA_Hun_Iron_A_Snap_C = 0.59, GA_Hun_Iron_BBB_C = 0.78, GA_Hun_Iron_BB_C = 0.78, GA_Hun_Iron_BChargeAttack_C = 1.0, GA_Hun_Iron_BCharge_C = 0.52, GA_Hun_Iron_B_C = 0.7, GA_Hun_Iron_B_DashDraw_C = 0.7, GA_Hun_Iron_B_Dash_C = 0.7, GA_Hun_Iron_B_Draw_C = 0.78, GA_Hun_Iron_BreakAct_02_C = 1.0, GA_Hun_Iron_C_C = 0.38, GA_Hun_Iron_SWT_C = 1.0, Iron = 1.0 },
+dot = { ChiRen = 0.25, GA_GlobalActionAbility_LieZhan_CB_C = 0.05, GA_GlobalActionAbility_LieZhan_C_C = 0.05, GA_Hun_ChiRen_AAAABB_C = 0.25, GA_Hun_ChiRen_AAAAB_C = 0.25, GA_Hun_ChiRen_AAAA_C = 0.25, GA_Hun_ChiRen_AAABB_C = 0.25, GA_Hun_ChiRen_AAAB_C = 0.33, GA_Hun_ChiRen_AAA_C = 0.16, GA_Hun_ChiRen_AABB_C = 0.16, GA_Hun_ChiRen_AAB_C = 0.25, GA_Hun_ChiRen_AA_C = 0.16, GA_Hun_ChiRen_ABB_C = 0.25, GA_Hun_ChiRen_AB_C = 0.25, GA_Hun_ChiRen_A_C = 0.16, GA_Hun_ChiRen_A_Draw_C = 0.16, GA_Hun_ChiRen_A_Snap_C = 0.25, GA_Hun_ChiRen_BBB_C = 0.22, GA_Hun_ChiRen_BB_C = 0.22, GA_Hun_ChiRen_BD_C = 0.2, GA_Hun_ChiRen_BSup_C = 0.5, GA_Hun_ChiRen_B_DashDraw_C = 0.25, GA_Hun_ChiRen_B_Dash_C = 0.25, GA_Hun_ChiRen_B_Draw_C = 0.33, GA_Hun_ChiRen_B_Snap_C = 0.25, GA_Hun_ChiRen_C_C = 0.54, GA_Hun_ChiRen_SWT_C = 0.16, GA_Hun_Iron_AAAAA_C = 0.531, GA_Hun_Iron_AAAA_C = 0.594, GA_Hun_Iron_AAABB_C = 0.702, GA_Hun_Iron_AAAB_C = 0.702, GA_Hun_Iron_AAA_C = 0.531, GA_Hun_Iron_AABB_C = 0.702, GA_Hun_Iron_AAB_C = 0.702, GA_Hun_Iron_AA_C = 0.594, GA_Hun_Iron_ABB_C = 0.702, GA_Hun_Iron_AB_C = 0.63, GA_Hun_Iron_A_C = 0.531, GA_Hun_Iron_A_DashDraw_C = 0.531, GA_Hun_Iron_A_Dash_C = 0.66375, GA_Hun_Iron_A_Draw_C = 0.531, GA_Hun_Iron_A_Snap_C = 0.531, GA_Hun_Iron_BBB_C = 0.6318, GA_Hun_Iron_BB_C = 0.6318, GA_Hun_Iron_BChargeAttack_C = 0.9, GA_Hun_Iron_BCharge_C = 0.468, GA_Hun_Iron_B_C = 0.567, GA_Hun_Iron_B_DashDraw_C = 0.63, GA_Hun_Iron_B_Dash_C = 0.63, GA_Hun_Iron_B_Draw_C = 0.702, GA_Hun_Iron_BreakAct_02_C = 0.9, GA_Hun_Iron_C_C = 0.342, GA_Hun_Iron_SWT_C = 0.9, Iron = 0.9 },
 ctrl = { frost = 1 },
 chill = { dmg = 0 },
 sdmg = { ZiMingJian_HuoQiang = 2.1 },
-segments = { JueYingClone = 0.25, B_Hun_Horizontal_BladeWave_Stand_01 = 1.75, B_Hun_Horizontal_BladeWave_Stand_02 = 1.75, B_Hun_Horizontal_BladeWave_DashIn_02 = 3.8, B_Hun_JigSaw_C_01 = 1.5, B_Hun_JigSaw_C_02 = 1.5, B_Hun_JigSaw_C_03 = 1.5, BD_Hun_BronzeSword_HoldB_Release_02_03 = 1.145, BD_Hun_BronzeSword_BA_02 = 1.5, TipsyLight = 0.72, TipsyHeavy = 0.71, DrunkHeavy = 1.63, ChaosFireHeavy = 1.5, BD_Hun_BrutalAxe_Release_01_01 = 0.67213, BD_Hun_BrutalAxe_Release_02_Shock = 0.393443, BD_Hun_BrutalAxe_Release_03_Shock_01 = 0.393443, BD_Hun_BrutalAxe_Release_03_Shock_02 = 0.393443, B_TigerCannon_Normal = 1.6, B_TigerCannon_Explosion_Normal = 1.6, B_TigerCannon_Ultimate_01 = 0.08, B_LionHead_Start = 0.083333, B_LionHead_Start_Chaos = 0.083333, BD_GA_DuYan_Bow_Normal_P1_01 = 1.36744, BD_GA_DuYan_Bow_Normal_P3_01 = 0.930233, B_YouLongCha_Normal = 1.57424, BulletData_JinGua_RoAttack_03 = 0.550847, BulletData_TanLang_Normal_03 = 0.294118, BD_ZhuoBiDun_CounterAttack_Wave = 0.48, BD_ZhuoBiDun_CounterAttack_Wave_02 = 0.48, BD_ZhuoBiDun_CounterAttack_Wave_Sub = 0.48, BD_ZhuoBiDun_CounterAttack_Wave_Sub_02 = 0.48, BD_Hun_HuoLiuXing_DB_GroundFire_01 = 1.35135, BD_NiTouChe_Overlap_TurnAttack = 0.0816, BulletData_JinGua_ExtraAttack_02 = 2.22222, BD_Hun_JinGua_Release_03_Charge2 = 0.43, BD_Hun_JinGua_Release_03_Charge3 = 0.64, BulletData_TieKuangQuanTao_Charge_A_Lv2_02 = 0.83, BulletData_TieKuangQuanTao_Charge_AA_Lv2 = 0.83, BulletData_TieKuangQuanTao_Charge_AAA_Lv2 = 0.83, BD_Hun_BrutalAxe_Release_02_01 = 0.5, BD_Hun_BrutalAxe_Release_02_02 = 0.5, BD_Hun_BrutalAxe_Release_03_01 = 0.7, BD_Hun_BrutalAxe_Release_03_02 = 0.7, BD_Hun_BrutalAxe_Release_03_03 = 0.7, B_GA_UnnamedBow_Dash_L_01 = 0.566667, B_GA_UnnamedBow_Dash_L_02 = 0.566667, B_GA_UnnamedBow_Dash_L_03 = 0.566667, B_GA_UnnamedBow_Dash_R_01 = 0.566667, B_GA_UnnamedBow_Dash_R_02 = 0.566667, BD_GA_Hun_Double_JueYing_C_Crow_Summon = 0.25, BD_GA_Hun_Double_JueYing_C_Crow_Near_Summon = 0.25, BD_GA_Hun_Double_JueYing_C_Sweep_Summon = 0.25, BD_GA_Hun_JueYing_C_End_Summon = 0.25, B_Hun_JueYing_C_01_Summon = 0.25, B_Hun_JueYing_C_02_Summon = 0.25, BulletData_TanLang_ExtraAttack_01 = 0.613426, BulletData_TanLang_ExtraAttack_02 = 0.8, B_GA_UnnamedBow_Dash_B_01 = 2.361671 },
+segments = { JueYingClone = 0.25, B_Hun_Horizontal_BladeWave_Stand_01 = 1.75, B_Hun_Horizontal_BladeWave_Stand_02 = 1.75, B_Hun_Horizontal_BladeWave_DashIn_02 = 3.8, B_Hun_JigSaw_C_01 = 1.5, B_Hun_JigSaw_C_02 = 1.5, B_Hun_JigSaw_C_03 = 1.5, BD_Hun_BronzeSword_HoldB_Release_02_03 = 1.145, BD_Hun_BronzeSword_BA_02 = 1.5, TipsyLight = 0.72, TipsyHeavy = 0.71, DrunkHeavy = 1.63, ChaosFireHeavy = 1.5, BD_Hun_BrutalAxe_Release_01_01 = 0.67213, BD_Hun_BrutalAxe_Release_02_Shock = 0.393443, BD_Hun_BrutalAxe_Release_03_Shock_01 = 0.393443, BD_Hun_BrutalAxe_Release_03_Shock_02 = 0.393443, B_TigerCannon_Normal = 1.6, B_TigerCannon_Explosion_Normal = 1.6, B_TigerCannon_Ultimate_01 = 0.08, B_LionHead_Start = 0.083333, B_LionHead_Start_Chaos = 0.083333, BD_GA_DuYan_Bow_Normal_P1_01 = 1.36744, BD_GA_DuYan_Bow_Normal_P3_01 = 0.930233, B_YouLongCha_Normal = 1.57424, BulletData_JinGua_RoAttack_03 = 0.550847, BulletData_TanLang_Normal_03 = 0.294118, BD_ZhuoBiDun_CounterAttack_Wave = 0.48, BD_ZhuoBiDun_CounterAttack_Wave_02 = 0.48, BD_ZhuoBiDun_CounterAttack_Wave_Sub = 0.48, BD_ZhuoBiDun_CounterAttack_Wave_Sub_02 = 0.48, BD_Hun_HuoLiuXing_DB_GroundFire_01 = 1.35135, BD_NiTouChe_Overlap_TurnAttack = 0.0816, BulletData_JinGua_ExtraAttack_02 = 2.22222, BD_Hun_JinGua_Release_03_Charge2 = 0.43, BD_Hun_JinGua_Release_03_Charge3 = 0.64, BulletData_TieKuangQuanTao_Charge_A_Lv2_02 = 0.83, BulletData_TieKuangQuanTao_Charge_AA_Lv2 = 0.83, BulletData_TieKuangQuanTao_Charge_AAA_Lv2 = 0.83, BD_Hun_BrutalAxe_Release_02_01 = 0.5, BD_Hun_BrutalAxe_Release_02_02 = 0.5, BD_Hun_BrutalAxe_Release_03_01 = 0.7, BD_Hun_BrutalAxe_Release_03_02 = 0.7, BD_Hun_BrutalAxe_Release_03_03 = 0.7, B_GA_UnnamedBow_Dash_L_01 = 0.72, B_GA_UnnamedBow_Dash_L_02 = 0.72, B_GA_UnnamedBow_Dash_L_03 = 0.72, B_GA_UnnamedBow_Dash_R_01 = 0.72, B_GA_UnnamedBow_Dash_R_02 = 0.72, BD_GA_Hun_Double_JueYing_C_Crow_Summon = 0.25, BD_GA_Hun_Double_JueYing_C_Crow_Near_Summon = 0.25, BD_GA_Hun_Double_JueYing_C_Sweep_Summon = 0.25, BD_GA_Hun_JueYing_C_End_Summon = 0.25, B_Hun_JueYing_C_01_Summon = 0.25, B_Hun_JueYing_C_02_Summon = 0.25, BulletData_TanLang_ExtraAttack_01 = 0.613426, BulletData_TanLang_ExtraAttack_02 = 0.8, B_GA_UnnamedBow_Dash_B_01 = 0.25 },
 moves = {
 
 -- ==== 黑伤双刃 · 空中（Air，3 招）
@@ -138,66 +138,66 @@ moves = {
   GA_Hun_BronzeSword_ABB_C = 0.27,
   GA_Hun_BronzeSword_AB_C = 0.35,
   GA_Hun_BronzeSword_A_C = 0.54,
-  GA_Hun_BronzeSword_A_Dash_C = 0.98,
+  GA_Hun_BronzeSword_A_Dash_C = 0.686,
   GA_Hun_BronzeSword_A_Draw_C = 0.82,
   GA_Hun_BronzeSword_A_Snap_C = 0.72,
   GA_Hun_BronzeSword_BA_C = 0.55,
-  GA_Hun_BronzeSword_BBB_C = 0.94,
-  GA_Hun_BronzeSword_BB_C = 0.53,
-  GA_Hun_BronzeSword_B_C = 0.56,  -- 实测 n=1，一下约 87% 血
-  GA_Hun_BronzeSword_B_Dash_C = 0.66,
+  GA_Hun_BronzeSword_BBB_C = 0.564,
+  GA_Hun_BronzeSword_BB_C = 0.318,
+  GA_Hun_BronzeSword_B_C = 0.336,  -- 实测 n=1，一下约 87% 血
+  GA_Hun_BronzeSword_B_Dash_C = 0.462,
   GA_Hun_BronzeSword_B_Hold_C = 0.5,
   GA_Hun_BronzeSword_B_Snap_C = 0.81,
-  GA_Hun_BronzeSword_C_C = 2.22,
+  GA_Hun_BronzeSword_C_C = 2.442,
   GA_Hun_BronzeSword_SWT_C = 0.792,  -- 实测 n=3，一下约 13% 血
 
 -- ==== 刺骨混沌（Chaos，46 招）
-  GA_Hun_Chaos_AAAAA_C = 0.65,  -- 实测 n=1，一下约 19% 血
-  GA_Hun_Chaos_AAAA_C = 0.52,
-  GA_Hun_Chaos_AAABB_Fire_C = 0.435,
-  GA_Hun_Chaos_AAABB_Ice_C = 0.18,
-  GA_Hun_Chaos_AAABB_Physics_C = 0.31,
-  GA_Hun_Chaos_AAAB_Fire_C = 0.435,
-  GA_Hun_Chaos_AAAB_Ice_C = 0.18,
-  GA_Hun_Chaos_AAAB_Physics_C = 0.31,
-  GA_Hun_Chaos_AAA_C = 0.5,  -- 实测 n=2，一下约 15% 血
-  GA_Hun_Chaos_AABB_Fire_C = 0.18,
-  GA_Hun_Chaos_AABB_Ice_C = 0.38,
-  GA_Hun_Chaos_AABB_Physics_C = 0.58,
-  GA_Hun_Chaos_AAB_Fire_C = 0.375,
-  GA_Hun_Chaos_AAB_Ice_C = 0.43,
-  GA_Hun_Chaos_AAB_Physics_C = 0.59,
-  GA_Hun_Chaos_AA_C = 0.38,  -- 实测 n=4，一下约 12% 血
-  GA_Hun_Chaos_ABB_Fire_C = 0.33,
-  GA_Hun_Chaos_ABB_Ice_C = 0.43,
-  GA_Hun_Chaos_ABB_Physics_C = 0.44,
-  GA_Hun_Chaos_AB_Fire_C = 0.525,  -- 实测 n=1，一下约 47% 血
-  GA_Hun_Chaos_AB_Ice_C = 0.43,  -- 实测 n=1，一下约 72% 血
-  GA_Hun_Chaos_AB_Physics_C = 0.69,
-  GA_Hun_Chaos_A_C = 0.6,  -- 实测 n=3，一下约 28% 血
-  GA_Hun_Chaos_A_DashDraw_C = 0.46,
-  GA_Hun_Chaos_A_Dash_C = 0.46,
-  GA_Hun_Chaos_A_Draw_C = 0.39,
-  GA_Hun_Chaos_BBB_Fire_C = 0.36,  -- 实测 n=1，一下约 17% 血
-  GA_Hun_Chaos_BBB_Ice_C = 0.43,
-  GA_Hun_Chaos_BBB_Physics_C = 0.58,  -- 实测 n=1，一下约 1% 血
-  GA_Hun_Chaos_BB_Fire_C = 0.165,  -- 实测 n=1，一下约 14% 血
-  GA_Hun_Chaos_BB_Ice_C = 0.43,
-  GA_Hun_Chaos_BB_Physics_C = 0.28,  -- 实测 n=1，一下约 6% 血
-  GA_Hun_Chaos_B_DashDraw_C = 0.35,
-  GA_Hun_Chaos_B_Dash_C = 0.15,
-  GA_Hun_Chaos_B_Draw_C = 0.34,
-  GA_Hun_Chaos_B_Fire_C = 0.465,  -- 实测 n=5，一下约 2% 血
-  GA_Hun_Chaos_B_Hold_Fire_C = 1.09,
-  GA_Hun_Chaos_B_Hold_Ice_C = 0.61,  -- 实测 n=1，一下约 71% 血
-  GA_Hun_Chaos_B_Hold_Physics_C = 0.6916,
-  GA_Hun_Chaos_B_Ice_C = 0.43,  -- 实测 n=2，一下约 46% 血
-  GA_Hun_Chaos_B_Physics_C = 0.4,  -- 实测 n=2，一下约 25% 血
-  GA_Hun_Chaos_C_C = 0.25,  -- 实测 n=5，一下约 15% 血
-  GA_Hun_Chaos_SWT_Power_C = 0.87,
-  GA_Hun_Chaos_SwitchFormFire_SWT_C = 0.7,
-  GA_Hun_Chaos_SwitchFormIce_SWT_C = 0.7,
-  GA_Hun_Chaos_SwitchFormPhysic_SWT_C = 0.21,  -- 实测 n=2，一下约 12% 血
+  GA_Hun_Chaos_AAAAA_C = 0.715,  -- 实测 n=1，一下约 19% 血
+  GA_Hun_Chaos_AAAA_C = 0.572,
+  GA_Hun_Chaos_AAABB_Fire_C = 0.4785,
+  GA_Hun_Chaos_AAABB_Ice_C = 0.198,
+  GA_Hun_Chaos_AAABB_Physics_C = 0.341,
+  GA_Hun_Chaos_AAAB_Fire_C = 0.4785,
+  GA_Hun_Chaos_AAAB_Ice_C = 0.198,
+  GA_Hun_Chaos_AAAB_Physics_C = 0.341,
+  GA_Hun_Chaos_AAA_C = 0.55,  -- 实测 n=2，一下约 15% 血
+  GA_Hun_Chaos_AABB_Fire_C = 0.198,
+  GA_Hun_Chaos_AABB_Ice_C = 0.418,
+  GA_Hun_Chaos_AABB_Physics_C = 0.638,
+  GA_Hun_Chaos_AAB_Fire_C = 0.4125,
+  GA_Hun_Chaos_AAB_Ice_C = 0.473,
+  GA_Hun_Chaos_AAB_Physics_C = 0.649,
+  GA_Hun_Chaos_AA_C = 0.418,  -- 实测 n=4，一下约 12% 血
+  GA_Hun_Chaos_ABB_Fire_C = 0.363,
+  GA_Hun_Chaos_ABB_Ice_C = 0.473,
+  GA_Hun_Chaos_ABB_Physics_C = 0.484,
+  GA_Hun_Chaos_AB_Fire_C = 0.5775,  -- 实测 n=1，一下约 47% 血
+  GA_Hun_Chaos_AB_Ice_C = 0.473,  -- 实测 n=1，一下约 72% 血
+  GA_Hun_Chaos_AB_Physics_C = 0.759,
+  GA_Hun_Chaos_A_C = 0.66,  -- 实测 n=3，一下约 28% 血
+  GA_Hun_Chaos_A_DashDraw_C = 0.506,
+  GA_Hun_Chaos_A_Dash_C = 0.506,
+  GA_Hun_Chaos_A_Draw_C = 0.429,
+  GA_Hun_Chaos_BBB_Fire_C = 0.396,  -- 实测 n=1，一下约 17% 血
+  GA_Hun_Chaos_BBB_Ice_C = 0.473,
+  GA_Hun_Chaos_BBB_Physics_C = 0.638,  -- 实测 n=1，一下约 1% 血
+  GA_Hun_Chaos_BB_Fire_C = 0.1815,  -- 实测 n=1，一下约 14% 血
+  GA_Hun_Chaos_BB_Ice_C = 0.473,
+  GA_Hun_Chaos_BB_Physics_C = 0.308,  -- 实测 n=1，一下约 6% 血
+  GA_Hun_Chaos_B_DashDraw_C = 0.385,
+  GA_Hun_Chaos_B_Dash_C = 0.165,
+  GA_Hun_Chaos_B_Draw_C = 0.374,
+  GA_Hun_Chaos_B_Fire_C = 0.5115,  -- 实测 n=5，一下约 2% 血
+  GA_Hun_Chaos_B_Hold_Fire_C = 1.199,
+  GA_Hun_Chaos_B_Hold_Ice_C = 0.671,  -- 实测 n=1，一下约 71% 血
+  GA_Hun_Chaos_B_Hold_Physics_C = 0.76076,
+  GA_Hun_Chaos_B_Ice_C = 0.473,  -- 实测 n=2，一下约 46% 血
+  GA_Hun_Chaos_B_Physics_C = 0.44,  -- 实测 n=2，一下约 25% 血
+  GA_Hun_Chaos_C_C = 0.275,  -- 实测 n=5，一下约 15% 血
+  GA_Hun_Chaos_SWT_Power_C = 0.957,
+  GA_Hun_Chaos_SwitchFormFire_SWT_C = 0.77,
+  GA_Hun_Chaos_SwitchFormIce_SWT_C = 0.77,
+  GA_Hun_Chaos_SwitchFormPhysic_SWT_C = 0.231,  -- 实测 n=2，一下约 12% 血
 
 -- ==== 炽刃（淬炼长形黑伤）（ChiRen，24 招）
   GA_Hun_ChiRen_AAAABB_C = 0.35,
@@ -214,10 +214,10 @@ moves = {
   GA_Hun_ChiRen_A_C = 0.9,  -- 实测 n=2，一下约 24% 血
   GA_Hun_ChiRen_A_Draw_C = 0.9,
   GA_Hun_ChiRen_A_Snap_C = 0.55,
-  GA_Hun_ChiRen_BBB_C = 0.73,  -- 实测 n=1，一下约 29% 血
-  GA_Hun_ChiRen_BB_C = 0.79,  -- 实测 n=1，一下约 6% 血
-  GA_Hun_ChiRen_BD_C = 0.58,  -- 实测 n=1，一下约 19% 血
-  GA_Hun_ChiRen_B_C = 0.71,  -- 实测 n=1，一下约 11% 血
+  GA_Hun_ChiRen_BBB_C = 0.6424,  -- 实测 n=1，一下约 29% 血
+  GA_Hun_ChiRen_BB_C = 0.6952,  -- 实测 n=1，一下约 6% 血
+  GA_Hun_ChiRen_BD_C = 0.464,  -- 实测 n=1，一下约 19% 血
+  GA_Hun_ChiRen_B_C = 0.6248,  -- 实测 n=1，一下约 11% 血
   GA_Hun_ChiRen_B_DashDraw_C = 0.6,
   GA_Hun_ChiRen_B_Dash_C = 0.63,
   GA_Hun_ChiRen_B_Draw_C = 0.65,
@@ -366,7 +366,7 @@ moves = {
   GA_Hun_FengLeiJian_SWT_Power_C = 0.26,
 
 -- ==== 不算攻击、出手后会打人（§203 残影反打，只记平衡）（非攻击，1 招）
-  GA_Hun_AdvancedDash_Double_Jade_C = 0.14,
+  GA_Hun_AdvancedDash_Double_Jade_C = 0.126,
 
 -- ==== L1+圈 特殊技（影杀 / 瞬杀 / 裂斩，§183）（GlobalActionAbilities，6 招）
   GA_GlobalActionAbilities_YingSha_C_C = 0.15,
@@ -407,28 +407,28 @@ moves = {
   GA_Hun_GuiTouBlade_SWT_C = 0.44,
 
 -- ==== 黑魔伤（淬炼黑伤）（HeiMoShang，27 招）
-  GA_Hun_HeiMoShang_AAAAAA_C = 0.546,  -- 实测 n=1，一下约 38% 血
+  GA_Hun_HeiMoShang_AAAAAA_C = 0.4095,  -- 实测 n=1，一下约 38% 血
   GA_Hun_HeiMoShang_AAAAABB_C = 0.546,
   GA_Hun_HeiMoShang_AAAAAB_C = 0.5985,  -- 实测 n=1，一下约 43% 血
-  GA_Hun_HeiMoShang_AAAAA_C = 0.504,  -- 实测 n=1，一下约 35% 血
+  GA_Hun_HeiMoShang_AAAAA_C = 0.378,  -- 实测 n=1，一下约 35% 血
   GA_Hun_HeiMoShang_AAAAB_Alt_C = 0.8715,
-  GA_Hun_HeiMoShang_AAAA_C = 0.6405,  -- 实测 n=2，一下约 53% 血
-  GA_Hun_HeiMoShang_AAABB_C = 1.218,
-  GA_Hun_HeiMoShang_AAAB_C = 0.7875,  -- 实测 n=1，一下约 16% 血
-  GA_Hun_HeiMoShang_AAA_C = 1.05,  -- 实测 n=5，一下约 12% 血
+  GA_Hun_HeiMoShang_AAAA_C = 0.480375,  -- 实测 n=2，一下约 53% 血
+  GA_Hun_HeiMoShang_AAABB_C = 0.609,
+  GA_Hun_HeiMoShang_AAAB_C = 0.4725,  -- 实测 n=1，一下约 16% 血
+  GA_Hun_HeiMoShang_AAA_C = 0.84,  -- 实测 n=5，一下约 12% 血
   GA_Hun_HeiMoShang_AABB_C = 0.4515,  -- 实测 n=1，一下约 12% 血
   GA_Hun_HeiMoShang_AAB_C = 0.3465,  -- 实测 n=2，一下约 15% 血
-  GA_Hun_HeiMoShang_AA_C = 0.5775,  -- 实测 n=6，一下约 16% 血
-  GA_Hun_HeiMoShang_ABB_C = 0.7665,  -- 实测 n=1，一下约 66% 血
-  GA_Hun_HeiMoShang_AB_C = 1.1235,  -- 实测 n=9，一下约 18% 血
-  GA_Hun_HeiMoShang_A_C = 0.7245,  -- 实测 n=9，一下约 22% 血
+  GA_Hun_HeiMoShang_AA_C = 0.433125,  -- 实测 n=6，一下约 16% 血
+  GA_Hun_HeiMoShang_ABB_C = 0.498225,  -- 实测 n=1，一下约 66% 血
+  GA_Hun_HeiMoShang_AB_C = 0.56175,  -- 实测 n=9，一下约 18% 血
+  GA_Hun_HeiMoShang_A_C = 0.543375,  -- 实测 n=9，一下约 22% 血
   GA_Hun_HeiMoShang_A_DashDraw_C = 0.6405,
   GA_Hun_HeiMoShang_A_Dash_C = 0.8505,  -- 实测 n=4，一下约 25% 血
   GA_Hun_HeiMoShang_A_Draw_C = 0.9765,
-  GA_Hun_HeiMoShang_BBBB_C = 0.567,  -- 实测 n=4，一下约 30% 血
-  GA_Hun_HeiMoShang_BBB_C = 1.134,  -- 实测 n=7，一下约 21% 血
-  GA_Hun_HeiMoShang_BB_C = 0.6405,  -- 实测 n=11，一下约 20% 血
-  GA_Hun_HeiMoShang_B_C = 0.7455,  -- 实测 n=15，一下约 7% 血
+  GA_Hun_HeiMoShang_BBBB_C = 0.36855,  -- 实测 n=4，一下约 30% 血
+  GA_Hun_HeiMoShang_BBB_C = 0.7371,  -- 实测 n=7，一下约 21% 血
+  GA_Hun_HeiMoShang_BB_C = 0.416325,  -- 实测 n=11，一下约 20% 血
+  GA_Hun_HeiMoShang_B_C = 0.484575,  -- 实测 n=15，一下约 7% 血
   GA_Hun_HeiMoShang_B_DashDraw_C = 0.5145,
   GA_Hun_HeiMoShang_B_Dash_C = 0.315,  -- 实测 n=1，一下约 14% 血
   GA_Hun_HeiMoShang_B_Draw_C = 0.84,
@@ -464,62 +464,62 @@ moves = {
   GA_HorseCart_Charge_C = 1.2,
 
 -- ==== 残钢刃（Iron，27 招）
-  GA_Hun_Iron_AAAAA_C = 0.65,
-  GA_Hun_Iron_AAAA_C = 0.56,  -- 实测 n=1，一下约 14% 血
-  GA_Hun_Iron_AAABB_C = 0.48,
-  GA_Hun_Iron_AAAB_C = 0.55,
-  GA_Hun_Iron_AAA_C = 0.57,
-  GA_Hun_Iron_AABB_C = 0.36,
-  GA_Hun_Iron_AAB_C = 0.46,  -- 实测 n=2，一下约 24% 血
-  GA_Hun_Iron_AA_C = 0.9,  -- 实测 n=4，一下约 18% 血
-  GA_Hun_Iron_ABB_C = 0.37,
-  GA_Hun_Iron_AB_C = 0.52,  -- 实测 n=1，一下约 35% 血
-  GA_Hun_Iron_A_C = 0.49,
-  GA_Hun_Iron_A_DashDraw_C = 0.38,
-  GA_Hun_Iron_A_Dash_C = 0.63,  -- 实测 n=2，一下约 5% 血
-  GA_Hun_Iron_A_Draw_C = 0.41,
-  GA_Hun_Iron_A_Snap_C = 0.66,
-  GA_Hun_Iron_BBB_C = 0.74,
-  GA_Hun_Iron_BB_C = 0.72,  -- 实测 n=3，一下约 9% 血
-  GA_Hun_Iron_BChargeAttack_C = 0.55,
-  GA_Hun_Iron_BCharge_C = 1.17,
-  GA_Hun_Iron_B_C = 0.43,  -- 实测 n=5，一下约 21% 血
-  GA_Hun_Iron_B_DashDraw_C = 0.67,
-  GA_Hun_Iron_B_Dash_C = 0.67,
-  GA_Hun_Iron_B_Draw_C = 0.94,
-  GA_Hun_Iron_B_Snap_C = 0.78,
-  GA_Hun_Iron_BreakAct_02_C = 0.3,
-  GA_Hun_Iron_C_C = 0.49,  -- 实测 n=1，一下约 216% 血
-  GA_Hun_Iron_SWT_C = 0.83,  -- 实测 n=1，一下约 6% 血
+  GA_Hun_Iron_AAAAA_C = 0.585,
+  GA_Hun_Iron_AAAA_C = 0.504,  -- 实测 n=1，一下约 14% 血
+  GA_Hun_Iron_AAABB_C = 0.432,
+  GA_Hun_Iron_AAAB_C = 0.495,
+  GA_Hun_Iron_AAA_C = 0.513,
+  GA_Hun_Iron_AABB_C = 0.324,
+  GA_Hun_Iron_AAB_C = 0.414,  -- 实测 n=2，一下约 24% 血
+  GA_Hun_Iron_AA_C = 0.81,  -- 实测 n=4，一下约 18% 血
+  GA_Hun_Iron_ABB_C = 0.333,
+  GA_Hun_Iron_AB_C = 0.468,  -- 实测 n=1，一下约 35% 血
+  GA_Hun_Iron_A_C = 0.441,
+  GA_Hun_Iron_A_DashDraw_C = 0.342,
+  GA_Hun_Iron_A_Dash_C = 0.70875,  -- 实测 n=2，一下约 5% 血
+  GA_Hun_Iron_A_Draw_C = 0.369,
+  GA_Hun_Iron_A_Snap_C = 0.594,
+  GA_Hun_Iron_BBB_C = 0.5994,
+  GA_Hun_Iron_BB_C = 0.5832,  -- 实测 n=3，一下约 9% 血
+  GA_Hun_Iron_BChargeAttack_C = 0.495,
+  GA_Hun_Iron_BCharge_C = 1.053,
+  GA_Hun_Iron_B_C = 0.3483,  -- 实测 n=5，一下约 21% 血
+  GA_Hun_Iron_B_DashDraw_C = 0.603,
+  GA_Hun_Iron_B_Dash_C = 0.603,
+  GA_Hun_Iron_B_Draw_C = 0.846,
+  GA_Hun_Iron_B_Snap_C = 0.702,
+  GA_Hun_Iron_BreakAct_02_C = 0.27,
+  GA_Hun_Iron_C_C = 0.441,  -- 实测 n=1，一下约 216% 血
+  GA_Hun_Iron_SWT_C = 0.747,  -- 实测 n=1，一下约 6% 血
 
 -- ==== 玉双环（Jade，27 招）
-  GA_Hun_Jade_AAAAAA_C = 0.966,
-  GA_Hun_Jade_AAAAA_C = 0.819,
-  GA_Hun_Jade_AAAA_C = 0.777,
-  GA_Hun_Jade_AAABB_C = 0.336,
-  GA_Hun_Jade_AAAB_C = 0.2835,  -- 实测 n=1，一下约 21% 血
-  GA_Hun_Jade_AAA_C = 0.378,  -- 实测 n=2，一下约 12% 血
-  GA_Hun_Jade_AABB_C = 0.315,
-  GA_Hun_Jade_AAB_C = 0.1995,
-  GA_Hun_Jade_AA_C = 0.651,  -- 实测 n=2，一下约 10% 血
-  GA_Hun_Jade_ABB_C = 0.6195,
-  GA_Hun_Jade_AB_C = 0.357,  -- 实测 n=2，一下约 29% 血
-  GA_Hun_Jade_A_C = 0.651,  -- 实测 n=3，一下约 24% 血
-  GA_Hun_Jade_A_DashDraw_C = 0.777,
-  GA_Hun_Jade_A_Dash_C = 0.651,
-  GA_Hun_Jade_A_Draw_C = 0.4725,
-  GA_Hun_Jade_A_Snap_C = 0.6405,
-  GA_Hun_Jade_BBBB_C = 0.3255,  -- 实测 n=3，一下约 22% 血
-  GA_Hun_Jade_BBB_C = 0.7665,  -- 实测 n=3，一下约 6% 血
-  GA_Hun_Jade_BB_C = 0.5145,  -- 实测 n=6，一下约 18% 血
-  GA_Hun_Jade_B_C = 0.5145,  -- 实测 n=5，一下约 8% 血
-  GA_Hun_Jade_B_DashDraw_C = 1.554,
-  GA_Hun_Jade_B_Dash_C = 0.252,
-  GA_Hun_Jade_B_Draw_C = 0.7875,
-  GA_Hun_Jade_B_Snap_C = 0.5775,
-  GA_Hun_Jade_C_Range_C = 0.7965,
-  GA_Hun_Jade_PerfectDodge_C = 0.9,
-  GA_Hun_Jade_SWT_C = 0.11,  -- 实测 n=1，一下约 35% 血
+  GA_Hun_Jade_AAAAAA_C = 0.8694,
+  GA_Hun_Jade_AAAAA_C = 0.7371,
+  GA_Hun_Jade_AAAA_C = 0.6993,
+  GA_Hun_Jade_AAABB_C = 0.3024,
+  GA_Hun_Jade_AAAB_C = 0.25515,  -- 实测 n=1，一下约 21% 血
+  GA_Hun_Jade_AAA_C = 0.3402,  -- 实测 n=2，一下约 12% 血
+  GA_Hun_Jade_AABB_C = 0.2835,
+  GA_Hun_Jade_AAB_C = 0.17955,
+  GA_Hun_Jade_AA_C = 0.5859,  -- 实测 n=2，一下约 10% 血
+  GA_Hun_Jade_ABB_C = 0.55755,
+  GA_Hun_Jade_AB_C = 0.3213,  -- 实测 n=2，一下约 29% 血
+  GA_Hun_Jade_A_C = 0.5859,  -- 实测 n=3，一下约 24% 血
+  GA_Hun_Jade_A_DashDraw_C = 0.6993,
+  GA_Hun_Jade_A_Dash_C = 0.5859,
+  GA_Hun_Jade_A_Draw_C = 0.42525,
+  GA_Hun_Jade_A_Snap_C = 0.57645,
+  GA_Hun_Jade_BBBB_C = 0.29295,  -- 实测 n=3，一下约 22% 血
+  GA_Hun_Jade_BBB_C = 0.68985,  -- 实测 n=3，一下约 6% 血
+  GA_Hun_Jade_BB_C = 0.46305,  -- 实测 n=6，一下约 18% 血
+  GA_Hun_Jade_B_C = 0.46305,  -- 实测 n=5，一下约 8% 血
+  GA_Hun_Jade_B_DashDraw_C = 1.3986,
+  GA_Hun_Jade_B_Dash_C = 0.2268,
+  GA_Hun_Jade_B_Draw_C = 0.70875,
+  GA_Hun_Jade_B_Snap_C = 0.51975,
+  GA_Hun_Jade_C_Range_C = 0.71685,
+  GA_Hun_Jade_PerfectDodge_C = 0.81,
+  GA_Hun_Jade_SWT_C = 0.099,  -- 实测 n=1，一下约 35% 血
 
 -- ==== 断肢锯（另一套名字）（JigSaw，4 招）
   GA_Hun_JigSaw_AAAA_C = 0.4,
@@ -558,28 +558,28 @@ moves = {
 
 -- ==== L1+三角 特殊技（近战 450/秒、远程 225/秒，§185）（Stance+HeavyAttack，23 招）
   GA_Hun_BaiYing_BuffAtk_C = 0.78,
-  GA_Hun_Chaos_SwitchFormFire_C = 1.11,
-  GA_Hun_Chaos_SwitchFormIce_C = 0.43,
-  GA_Hun_Chaos_SwitchFormPhysic_C = 0.22,
+  GA_Hun_Chaos_SwitchFormFire_C = 1.221,
+  GA_Hun_Chaos_SwitchFormIce_C = 0.473,
+  GA_Hun_Chaos_SwitchFormPhysic_C = 0.242,
   GA_Hun_ChiRen_BSup_C = 0.34,
-  GA_Hun_DualHook_DB_C = 0.61,
+  GA_Hun_DualHook_DB_C = 0.366,
   GA_Hun_FengLeiJian_FengLeiState_SpecailAttack_02_C = 0.35,
-  GA_Hun_Horizontal_BladeWave_C = 0.46,
-  GA_Hun_Iron_Buff_C = 0.84,
-  GA_Hun_Jade_DB_C = 0.225,
+  GA_Hun_Horizontal_BladeWave_C = 0.437,
+  GA_Hun_Iron_Buff_C = 0.756,
+  GA_Hun_Jade_DB_C = 0.2025,
   GA_Hun_Long_BSup_C = 0.95,
   GA_Hun_LuanYing_Buff_C = 0.51,
-  GA_Hun_LuanYing_P2_Buff_C = 0.41,
+  GA_Hun_LuanYing_P2_Buff_C = 0.2993,
   GA_Hun_PoJun_DB_02_C = 0.24,  -- 实测 n=1，一下约 109% 血
   GA_Hun_PoJun_DB_C = 0.3,
   GA_Hun_ShuangYue_DB_C = 0.36,
-  GA_Hun_SlitheringSword_DB4_C = 0.4,  -- 实测 n=1，一下约 32% 血
-  GA_Hun_SlitheringSword_DB5_C = 0.4,
-  GA_Hun_SnakeDual_DB_C = 0.16,
-  GA_Hun_XieShan_DB_C = 0.48,  -- 实测 n=1，一下约 8% 血
+  GA_Hun_SlitheringSword_DB4_C = 0.52,  -- 实测 n=1，一下约 32% 血
+  GA_Hun_SlitheringSword_DB5_C = 0.52,
+  GA_Hun_SnakeDual_DB_C = 0.136,
+  GA_Hun_XieShan_DB_C = 0.384,  -- 实测 n=1，一下约 8% 血
   GA_Hun_YanYueDao_SpecialSkill_C = 0.435,
   GA_Hun_ZhanMa_DB_C = 1.18,  -- 实测 n=2，一下约 118% 血
-  GA_Hun_ZiMingJian_New_DB_C = 0.3,
+  GA_Hun_ZiMingJian_New_DB_C = 0.225,
 
 -- ==== 长形黑伤（Long，34 招）
   GA_Hun_Long_AAAAB_C = 1.0,
@@ -645,13 +645,13 @@ moves = {
   GA_Hun_LuanYing_SWT_P2_C = 0.57,
 
 -- ==== 破军（PoJun，22 招）
-  GA_Hun_PoJun_AAAA_C = 0.36,
+  GA_Hun_PoJun_AAAA_C = 0.3348,
   GA_Hun_PoJun_AAAB_C = 0.52,
-  GA_Hun_PoJun_AAA_C = 0.64,
+  GA_Hun_PoJun_AAA_C = 0.5952,
   GA_Hun_PoJun_AAB_C = 0.45,
-  GA_Hun_PoJun_AA_C = 0.63,
+  GA_Hun_PoJun_AA_C = 0.5859,
   GA_Hun_PoJun_AB_C = 0.35,
-  GA_Hun_PoJun_A_C = 0.64,
+  GA_Hun_PoJun_A_C = 0.5952,
   GA_Hun_PoJun_A_DashDraw_C = 0.6,
   GA_Hun_PoJun_A_Dash_C = 0.4,
   GA_Hun_PoJun_A_Draw_C = 0.33,
@@ -701,22 +701,22 @@ moves = {
   GA_Hun_ShuangYue_SWT_C = 0.18,
 
 -- ==== 灵蛇软剑（SlitheringSword，26 招）
-  GA_Hun_SlitheringSword_AAAAA_C = 0.33,  -- 实测 n=3，一下约 5% 血
-  GA_Hun_SlitheringSword_AAAA_C = 0.38,  -- 实测 n=5，一下约 5% 血
+  GA_Hun_SlitheringSword_AAAAA_C = 0.363,  -- 实测 n=3，一下约 5% 血
+  GA_Hun_SlitheringSword_AAAA_C = 0.418,  -- 实测 n=5，一下约 5% 血
   GA_Hun_SlitheringSword_AAABB_C = 0.25,
   GA_Hun_SlitheringSword_AAAB_C = 0.36,  -- 实测 n=1，一下约 2% 血
-  GA_Hun_SlitheringSword_AAA_C = 0.57,  -- 实测 n=7，一下约 5% 血
+  GA_Hun_SlitheringSword_AAA_C = 0.627,  -- 实测 n=7，一下约 5% 血
   GA_Hun_SlitheringSword_AABB_C = 0.5,
   GA_Hun_SlitheringSword_AAB_C = 0.34,
-  GA_Hun_SlitheringSword_AA_C = 0.44,  -- 实测 n=2，一下约 25% 血
-  GA_Hun_SlitheringSword_ABB_C = 0.89,  -- 实测 n=1，一下约 27% 血
+  GA_Hun_SlitheringSword_AA_C = 0.484,  -- 实测 n=2，一下约 25% 血
+  GA_Hun_SlitheringSword_ABB_C = 0.712,  -- 实测 n=1，一下约 27% 血
   GA_Hun_SlitheringSword_AB_C = 0.32,
-  GA_Hun_SlitheringSword_A_C = 0.42,  -- 实测 n=10，一下约 18% 血
+  GA_Hun_SlitheringSword_A_C = 0.462,  -- 实测 n=10，一下约 18% 血
   GA_Hun_SlitheringSword_A_DashDraw_C = 0.68,
   GA_Hun_SlitheringSword_A_Dash_C = 0.51,  -- 实测 n=2，一下约 26% 血
   GA_Hun_SlitheringSword_A_Snap_C = 0.75,
   GA_Hun_SlitheringSword_BBB_C = 0.49,  -- 实测 n=3，一下约 18% 血
-  GA_Hun_SlitheringSword_BB_C = 0.75,  -- 实测 n=7，一下约 5% 血
+  GA_Hun_SlitheringSword_BB_C = 0.675,  -- 实测 n=7，一下约 5% 血
   GA_Hun_SlitheringSword_B_C = 0.48,  -- 实测 n=3，一下约 5% 血
   GA_Hun_SlitheringSword_B_DashDraw_C = 0.4,
   GA_Hun_SlitheringSword_B_Dash_C = 0.53,
@@ -729,60 +729,60 @@ moves = {
   GA_Hun_SlitheringSword_SWT_C = 0.72,
 
 -- ==== 白蟒赤练（SnakeDual，54 招）
-  GA_Hun_SnakeDual_AAA_C = 1.14,
-  GA_Hun_SnakeDual_AA_C = 0.76,
-  GA_Hun_SnakeDual_ABAA_C = 0.81,
-  GA_Hun_SnakeDual_ABABAA_C = 1.32,
-  GA_Hun_SnakeDual_ABABA_C = 1.73,
-  GA_Hun_SnakeDual_ABABB_C = 0.56,
-  GA_Hun_SnakeDual_ABAB_C = 0.78,
-  GA_Hun_SnakeDual_ABA_C = 0.94,
-  GA_Hun_SnakeDual_ABB_C = 0.35,
-  GA_Hun_SnakeDual_AB_C = 0.49,
-  GA_Hun_SnakeDual_A_C = 0.7,
-  GA_Hun_SnakeDual_A_Dash_C = 1.1,
-  GA_Hun_SnakeDual_A_Fast_C = 0.87,
-  GA_Hun_SnakeDual_A_Snap_C = 1.15,
-  GA_Hun_SnakeDual_Air_A_Double_C = 1.31,
-  GA_Hun_SnakeDual_Air_A_Draw_Double_C = 1.31,
-  GA_Hun_SnakeDual_Air_A_Draw_Tang_C = 1.15,
-  GA_Hun_SnakeDual_Air_A_Tang_C = 1.15,
-  GA_Hun_SnakeDual_Air_B_Double_C = 0.46,
-  GA_Hun_SnakeDual_Air_B_Draw_Double_C = 0.46,
-  GA_Hun_SnakeDual_Air_B_Draw_Tang_C = 0.66,
-  GA_Hun_SnakeDual_Air_B_Tang_C = 0.66,
-  GA_Hun_SnakeDual_BAA_C = 0.76,
-  GA_Hun_SnakeDual_BABAA_C = 1.73,
-  GA_Hun_SnakeDual_BABABB_C = 0.51,
-  GA_Hun_SnakeDual_BABAB_C = 0.62,
-  GA_Hun_SnakeDual_BABA_C = 1.12,
-  GA_Hun_SnakeDual_BABB_C = 0.45,
-  GA_Hun_SnakeDual_BAB_C = 0.51,
-  GA_Hun_SnakeDual_BA_C = 1.14,
-  GA_Hun_SnakeDual_BB_C = 0.49,
-  GA_Hun_SnakeDual_B_C = 0.6,
-  GA_Hun_SnakeDual_B_Dash_C = 1.28,
-  GA_Hun_SnakeDual_B_Fast_C = 0.41,
-  GA_Hun_SnakeDual_B_Snap_C = 0.66,
-  GA_Hun_SnakeDual_C_C = 0.37,
-  GA_Hun_SnakeDual_DA_C = 0.6,
-  GA_Hun_SnakeDual_PerfectDodge_C = 1.15,
-  GA_Hun_SnakeDual_RAAAA_C = 0.92,
-  GA_Hun_SnakeDual_RAAABB_C = 0.53,
-  GA_Hun_SnakeDual_RAAAB_C = 0.53,
-  GA_Hun_SnakeDual_RAAA_C = 0.92,
-  GA_Hun_SnakeDual_RAABB_C = 0.53,
-  GA_Hun_SnakeDual_RAAB_C = 0.53,
-  GA_Hun_SnakeDual_RAA_C = 0.92,
-  GA_Hun_SnakeDual_RABB_C = 0.53,
-  GA_Hun_SnakeDual_RAB_C = 0.53,
-  GA_Hun_SnakeDual_RA_C = 0.92,
-  GA_Hun_SnakeDual_RA_Snap_C = 0.92,
-  GA_Hun_SnakeDual_RBBB_C = 0.53,
-  GA_Hun_SnakeDual_RBB_C = 0.53,
-  GA_Hun_SnakeDual_RB_C = 0.53,
-  GA_Hun_SnakeDual_RB_Snap_C = 0.53,
-  GA_Hun_SnakeDual_SWT_C = 0.39,
+  GA_Hun_SnakeDual_AAA_C = 0.969,
+  GA_Hun_SnakeDual_AA_C = 0.646,
+  GA_Hun_SnakeDual_ABAA_C = 0.6885,
+  GA_Hun_SnakeDual_ABABAA_C = 1.122,
+  GA_Hun_SnakeDual_ABABA_C = 1.4705,
+  GA_Hun_SnakeDual_ABABB_C = 0.476,
+  GA_Hun_SnakeDual_ABAB_C = 0.663,
+  GA_Hun_SnakeDual_ABA_C = 0.799,
+  GA_Hun_SnakeDual_ABB_C = 0.2975,
+  GA_Hun_SnakeDual_AB_C = 0.4165,
+  GA_Hun_SnakeDual_A_C = 0.595,
+  GA_Hun_SnakeDual_A_Dash_C = 0.935,
+  GA_Hun_SnakeDual_A_Fast_C = 0.7395,
+  GA_Hun_SnakeDual_A_Snap_C = 0.9775,
+  GA_Hun_SnakeDual_Air_A_Double_C = 1.1135,
+  GA_Hun_SnakeDual_Air_A_Draw_Double_C = 1.1135,
+  GA_Hun_SnakeDual_Air_A_Draw_Tang_C = 0.9775,
+  GA_Hun_SnakeDual_Air_A_Tang_C = 0.9775,
+  GA_Hun_SnakeDual_Air_B_Double_C = 0.391,
+  GA_Hun_SnakeDual_Air_B_Draw_Double_C = 0.391,
+  GA_Hun_SnakeDual_Air_B_Draw_Tang_C = 0.561,
+  GA_Hun_SnakeDual_Air_B_Tang_C = 0.561,
+  GA_Hun_SnakeDual_BAA_C = 0.646,
+  GA_Hun_SnakeDual_BABAA_C = 1.4705,
+  GA_Hun_SnakeDual_BABABB_C = 0.4335,
+  GA_Hun_SnakeDual_BABAB_C = 0.527,
+  GA_Hun_SnakeDual_BABA_C = 0.952,
+  GA_Hun_SnakeDual_BABB_C = 0.3825,
+  GA_Hun_SnakeDual_BAB_C = 0.4335,
+  GA_Hun_SnakeDual_BA_C = 0.969,
+  GA_Hun_SnakeDual_BB_C = 0.4165,
+  GA_Hun_SnakeDual_B_C = 0.51,
+  GA_Hun_SnakeDual_B_Dash_C = 1.088,
+  GA_Hun_SnakeDual_B_Fast_C = 0.3485,
+  GA_Hun_SnakeDual_B_Snap_C = 0.561,
+  GA_Hun_SnakeDual_C_C = 0.424575,
+  GA_Hun_SnakeDual_DA_C = 0.51,
+  GA_Hun_SnakeDual_PerfectDodge_C = 0.9775,
+  GA_Hun_SnakeDual_RAAAA_C = 0.782,
+  GA_Hun_SnakeDual_RAAABB_C = 0.4505,
+  GA_Hun_SnakeDual_RAAAB_C = 0.4505,
+  GA_Hun_SnakeDual_RAAA_C = 0.782,
+  GA_Hun_SnakeDual_RAABB_C = 0.4505,
+  GA_Hun_SnakeDual_RAAB_C = 0.4505,
+  GA_Hun_SnakeDual_RAA_C = 0.782,
+  GA_Hun_SnakeDual_RABB_C = 0.4505,
+  GA_Hun_SnakeDual_RAB_C = 0.4505,
+  GA_Hun_SnakeDual_RA_C = 0.782,
+  GA_Hun_SnakeDual_RA_Snap_C = 0.782,
+  GA_Hun_SnakeDual_RBBB_C = 0.4505,
+  GA_Hun_SnakeDual_RBB_C = 0.4505,
+  GA_Hun_SnakeDual_RB_C = 0.4505,
+  GA_Hun_SnakeDual_RB_Snap_C = 0.4505,
+  GA_Hun_SnakeDual_SWT_C = 0.3315,
 
 -- ==== 黑伤（唐刀）（Tang，35 招）
   GA_Hun_Tang_AAAAAA_C = 1.0,
@@ -861,41 +861,41 @@ moves = {
   GA_Hun_YanYueDao_B_Reinforced_C = 0.39,
   GA_Hun_YanYueDao_B_Snap_C = 0.36,
   GA_Hun_YanYueDao_B_Snap_Reinforced_C = 0.29,
-  GA_Hun_YanYueDao_C_C = 0.36,
+  GA_Hun_YanYueDao_C_C = 0.252,
   GA_Hun_YanYueDao_PerfectDodge_C = 0.5,
   GA_Hun_YanYueDao_SWT_C = 0.8,  -- 实测 n=6，一下约 74% 血
   GA_Hun_YanYueDao_Stance_C = 0.5,  -- §249 估：无实测；同武器架势 / C / SWT 都 0.5，先按 0.5，待实测
 
 -- ==== 妖锯（YuuBlade，25 招）
-  GA_Hun_YuuBlade_AAAAA_C = 1.071,  -- 实测 n=4，一下约 38% 血
-  GA_Hun_YuuBlade_AAAAB_C = 0.777,
-  GA_Hun_YuuBlade_AAAA_C = 0.5985,  -- 实测 n=5，一下约 16% 血
-  GA_Hun_YuuBlade_AAAB_C = 0.5355,
-  GA_Hun_YuuBlade_AAA_C = 0.672,  -- 实测 n=2，一下约 15% 血
-  GA_Hun_YuuBlade_AAB_C = 0.6405,
-  GA_Hun_YuuBlade_AA_C = 0.5355,  -- 实测 n=3，一下约 10% 血
-  GA_Hun_YuuBlade_AB_C = 0.9135,  -- 实测 n=2，一下约 18% 血
-  GA_Hun_YuuBlade_A_C = 0.672,  -- 实测 n=1，一下约 6% 血
-  GA_Hun_YuuBlade_A_DashDraw_C = 0.5145,
-  GA_Hun_YuuBlade_A_Dash_C = 0.7035,
-  GA_Hun_YuuBlade_A_Draw_C = 1.218,
-  GA_Hun_YuuBlade_A_Snap_C = 0.903,
-  GA_Hun_YuuBlade_BBBB_C = 0.966,  -- 实测 n=1，一下约 4% 血
-  GA_Hun_YuuBlade_BBB_C = 0.8085,  -- 实测 n=4，一下约 9% 血
-  GA_Hun_YuuBlade_BB_C = 0.3675,  -- 实测 n=2，一下约 34% 血
-  GA_Hun_YuuBlade_B_C = 0.8295,  -- 实测 n=2，一下约 8% 血
-  GA_Hun_YuuBlade_B_DashDraw_C = 0.7245,
-  GA_Hun_YuuBlade_B_Dash_C = 0.7245,
-  GA_Hun_YuuBlade_B_Draw_C = 0.693,
-  GA_Hun_YuuBlade_B_Snap_C = 1.2075,
-  GA_Hun_YuuBlade_C_C = 0.315,
-  GA_Hun_YuuBlade_FastHeavyAttack_C = 0.735,
-  GA_Hun_YuuBlade_FastLightAttack_C = 0.672,
-  GA_Hun_YuuBlade_SWT_C = 1.092,  -- 实测 n=4，一下约 8% 血
+  GA_Hun_YuuBlade_AAAAA_C = 1.01745,  -- 实测 n=4，一下约 38% 血
+  GA_Hun_YuuBlade_AAAAB_C = 0.73815,
+  GA_Hun_YuuBlade_AAAA_C = 0.568575,  -- 实测 n=5，一下约 16% 血
+  GA_Hun_YuuBlade_AAAB_C = 0.508725,
+  GA_Hun_YuuBlade_AAA_C = 0.6384,  -- 实测 n=2，一下约 15% 血
+  GA_Hun_YuuBlade_AAB_C = 0.608475,
+  GA_Hun_YuuBlade_AA_C = 0.508725,  -- 实测 n=3，一下约 10% 血
+  GA_Hun_YuuBlade_AB_C = 0.867825,  -- 实测 n=2，一下约 18% 血
+  GA_Hun_YuuBlade_A_C = 0.6384,  -- 实测 n=1，一下约 6% 血
+  GA_Hun_YuuBlade_A_DashDraw_C = 0.488775,
+  GA_Hun_YuuBlade_A_Dash_C = 0.668325,
+  GA_Hun_YuuBlade_A_Draw_C = 1.1571,
+  GA_Hun_YuuBlade_A_Snap_C = 0.85785,
+  GA_Hun_YuuBlade_BBBB_C = 0.9177,  -- 实测 n=1，一下约 4% 血
+  GA_Hun_YuuBlade_BBB_C = 0.768075,  -- 实测 n=4，一下约 9% 血
+  GA_Hun_YuuBlade_BB_C = 0.349125,  -- 实测 n=2，一下约 34% 血
+  GA_Hun_YuuBlade_B_C = 0.788025,  -- 实测 n=2，一下约 8% 血
+  GA_Hun_YuuBlade_B_DashDraw_C = 0.688275,
+  GA_Hun_YuuBlade_B_Dash_C = 0.688275,
+  GA_Hun_YuuBlade_B_Draw_C = 0.65835,
+  GA_Hun_YuuBlade_B_Snap_C = 1.147125,
+  GA_Hun_YuuBlade_C_C = 0.29925,
+  GA_Hun_YuuBlade_FastHeavyAttack_C = 0.69825,
+  GA_Hun_YuuBlade_FastLightAttack_C = 0.6384,
+  GA_Hun_YuuBlade_SWT_C = 1.0374,  -- 实测 n=4，一下约 8% 血
 
 -- ==== 亡命斩马刀（ZhanMa，25 招）
   GA_Hun_ZhanMa_AAAA_C = 0.76,
-  GA_Hun_ZhanMa_AAAB_C = 1.1,
+  GA_Hun_ZhanMa_AAAB_C = 0.715,
   GA_Hun_ZhanMa_AAA_C = 0.77,
   GA_Hun_ZhanMa_AAB_C = 0.6,
   GA_Hun_ZhanMa_AA_C = 0.48,  -- 实测 n=2，一下约 22% 血
@@ -921,34 +921,34 @@ moves = {
   GA_Hun_ZhanMa_SWT_C = 0.56,
 
 -- ==== 紫冥剑（ZiMingJian，28 招）
-  GA_Hun_ZiMingJian_New_AAAAA_C = 0.93,  -- 实测 n=1，一下约 135% 血
-  GA_Hun_ZiMingJian_New_AAAA_C = 0.46,  -- 实测 n=1，一下约 18% 血
-  GA_Hun_ZiMingJian_New_AAABB_C = 0.31,
-  GA_Hun_ZiMingJian_New_AAAB_C = 0.47,  -- 实测 n=1，一下约 42% 血
-  GA_Hun_ZiMingJian_New_AAA_C = 0.66,  -- 实测 n=2，一下约 27% 血
-  GA_Hun_ZiMingJian_New_AABB_C = 0.41,
-  GA_Hun_ZiMingJian_New_AAB_C = 0.53,
-  GA_Hun_ZiMingJian_New_AA_C = 0.74,  -- 实测 n=2，一下约 104% 血
-  GA_Hun_ZiMingJian_New_ABB_C = 0.33,  -- 实测 n=2，一下约 12% 血
-  GA_Hun_ZiMingJian_New_AB_C = 0.51,  -- 实测 n=3，一下约 41% 血
-  GA_Hun_ZiMingJian_New_A_C = 0.47,  -- 实测 n=2，一下约 62% 血
-  GA_Hun_ZiMingJian_New_A_DashDraw_C = 0.69,
-  GA_Hun_ZiMingJian_New_A_Dash_C = 0.69,
-  GA_Hun_ZiMingJian_New_A_Draw_C = 0.64,
-  GA_Hun_ZiMingJian_New_A_Snap_C = 0.64,
-  GA_Hun_ZiMingJian_New_BBB_C = 0.54,  -- 实测 n=6，一下约 19% 血
-  GA_Hun_ZiMingJian_New_BB_C = 0.28,  -- 实测 n=8，一下约 16% 血
-  GA_Hun_ZiMingJian_New_B_C = 0.54,  -- 实测 n=8，一下约 31% 血
-  GA_Hun_ZiMingJian_New_B_DashDraw_C = 0.38,
-  GA_Hun_ZiMingJian_New_B_Dash_C = 0.5,  -- 实测 n=2，一下约 55% 血
-  GA_Hun_ZiMingJian_New_B_Draw_C = 0.54,
-  GA_Hun_ZiMingJian_New_B_Snap_C = 0.5,
-  GA_Hun_ZiMingJian_New_CCC_C = 0.6,
-  GA_Hun_ZiMingJian_New_CC_C = 0.6,
-  GA_Hun_ZiMingJian_New_C_C = 0.63,  -- 实测 n=5，一下约 115% 血
-  GA_Hun_ZiMingJian_New_PerfectDodge_C = 0.64,
-  GA_Hun_ZiMingJian_New_SWT_C = 0.76,
-  GA_Hun_ZiMingJian_New_SWT_Power_C = 0.46,  -- 实测 n=8，一下约 42% 血
+  GA_Hun_ZiMingJian_New_AAAAA_C = 0.6975,  -- 实测 n=1，一下约 135% 血
+  GA_Hun_ZiMingJian_New_AAAA_C = 0.345,  -- 实测 n=1，一下约 18% 血
+  GA_Hun_ZiMingJian_New_AAABB_C = 0.2325,
+  GA_Hun_ZiMingJian_New_AAAB_C = 0.3525,  -- 实测 n=1，一下约 42% 血
+  GA_Hun_ZiMingJian_New_AAA_C = 0.495,  -- 实测 n=2，一下约 27% 血
+  GA_Hun_ZiMingJian_New_AABB_C = 0.3075,
+  GA_Hun_ZiMingJian_New_AAB_C = 0.3975,
+  GA_Hun_ZiMingJian_New_AA_C = 0.555,  -- 实测 n=2，一下约 104% 血
+  GA_Hun_ZiMingJian_New_ABB_C = 0.2475,  -- 实测 n=2，一下约 12% 血
+  GA_Hun_ZiMingJian_New_AB_C = 0.3825,  -- 实测 n=3，一下约 41% 血
+  GA_Hun_ZiMingJian_New_A_C = 0.3525,  -- 实测 n=2，一下约 62% 血
+  GA_Hun_ZiMingJian_New_A_DashDraw_C = 0.5175,
+  GA_Hun_ZiMingJian_New_A_Dash_C = 0.5175,
+  GA_Hun_ZiMingJian_New_A_Draw_C = 0.48,
+  GA_Hun_ZiMingJian_New_A_Snap_C = 0.48,
+  GA_Hun_ZiMingJian_New_BBB_C = 0.405,  -- 实测 n=6，一下约 19% 血
+  GA_Hun_ZiMingJian_New_BB_C = 0.21,  -- 实测 n=8，一下约 16% 血
+  GA_Hun_ZiMingJian_New_B_C = 0.405,  -- 实测 n=8，一下约 31% 血
+  GA_Hun_ZiMingJian_New_B_DashDraw_C = 0.285,
+  GA_Hun_ZiMingJian_New_B_Dash_C = 0.375,  -- 实测 n=2，一下约 55% 血
+  GA_Hun_ZiMingJian_New_B_Draw_C = 0.405,
+  GA_Hun_ZiMingJian_New_B_Snap_C = 0.375,
+  GA_Hun_ZiMingJian_New_CCC_C = 0.45,
+  GA_Hun_ZiMingJian_New_CC_C = 0.45,
+  GA_Hun_ZiMingJian_New_C_C = 0.4725,  -- 实测 n=5，一下约 115% 血
+  GA_Hun_ZiMingJian_New_PerfectDodge_C = 0.48,
+  GA_Hun_ZiMingJian_New_SWT_C = 0.57,
+  GA_Hun_ZiMingJian_New_SWT_Power_C = 0.345,  -- 实测 n=8，一下约 42% 血
 
 -- ==== 通用完美闪避反击（对特定敌人招）（PerfectDodge，2 招）
   GA_Hun_PerfectDodge_FireBallCounter_C = 1.0,
@@ -957,15 +957,15 @@ moves = {
 -- ==== 木制黑伤（序章）（WoodenSword，29 招）
   GA_Hun_WoodenSword_AAAAA_C = 0.58,
   GA_Hun_WoodenSword_AAAA_C = 0.73,
-  GA_Hun_WoodenSword_AAABB_C = 0.71,
-  GA_Hun_WoodenSword_AAAB_C = 1.43,
-  GA_Hun_WoodenSword_AAA_C = 0.64,
+  GA_Hun_WoodenSword_AAABB_C = 0.852,
+  GA_Hun_WoodenSword_AAAB_C = 0.7865,
+  GA_Hun_WoodenSword_AAA_C = 0.768,
   GA_Hun_WoodenSword_AABB_C = 0.79,
-  GA_Hun_WoodenSword_AAB_C = 0.74,
-  GA_Hun_WoodenSword_AA_C = 0.32,
-  GA_Hun_WoodenSword_ABB_C = 1.24,
-  GA_Hun_WoodenSword_AB_C = 0.62,
-  GA_Hun_WoodenSword_A_C = 0.4,
+  GA_Hun_WoodenSword_AAB_C = 0.629,
+  GA_Hun_WoodenSword_AA_C = 0.384,
+  GA_Hun_WoodenSword_ABB_C = 0.806,
+  GA_Hun_WoodenSword_AB_C = 0.496,
+  GA_Hun_WoodenSword_A_C = 0.48,
   GA_Hun_WoodenSword_A_DashDraw_C = 0.62,
   GA_Hun_WoodenSword_A_Dash_C = 0.46,
   GA_Hun_WoodenSword_A_Draw_C = 0.4,
@@ -1047,8 +1047,8 @@ moves = {
 
 -- ==== 影之武装 · 长柄金瓜（JinGua，4 招）
   GA_JinGua_Air_C = 0.4248,
-  GA_JinGua_ExtraAttack_C = 0.27,
-  GA_JinGua_Normal_C = 0.64,
+  GA_JinGua_ExtraAttack_C = 0.243,
+  GA_JinGua_Normal_C = 0.576,
   GA_JinGua_RoAttack_C = 0.649,
 
 -- ==== 影之武装 · 苦叶寺珠串（KuYeSiZhuChuan，1 招）
@@ -1118,9 +1118,9 @@ moves = {
   GA_ThunderSpear_SpecialAttack_04_C = 1.1,
 
 -- ==== 影之武装 · 铁矿拳套（TieKuangQuanTao，4 招）
-  GA_TieKuangQuanTao_Charge_AAA_C = 0.26,  -- 实测 n=41，一下约 340% 血
-  GA_TieKuangQuanTao_Charge_AA_C = 0.26,  -- 实测 n=18，一下约 204% 血
-  GA_TieKuangQuanTao_Charge_A_C = 0.26,  -- 实测 n=31，一下约 204% 血
+  GA_TieKuangQuanTao_Charge_AAA_C = 0.2366,  -- 实测 n=41，一下约 340% 血
+  GA_TieKuangQuanTao_Charge_AA_C = 0.2366,  -- 实测 n=18，一下约 204% 血
+  GA_TieKuangQuanTao_Charge_A_C = 0.2366,  -- 实测 n=31，一下约 204% 血
   GA_TieKuangQuanTao_GuardPoint_C = 0.26,  -- §249 估：无实测；影武铁矿拳套其余招 0.13，先按 0.13，待实测（被打算触发）
 
 -- ==== 影之武装 · 虎炮（TigerCannon，5 招）
@@ -1155,7 +1155,7 @@ moves = {
 
 -- ==== 影之武装 · 游龙头（YouLongHead，2 招）
   GA_YouLongHead_WaterCannon_C = 0.211554,
-  GA_YouLongHead_Water_C = 3.00984,
+  GA_YouLongHead_Water_C = 3.7623,
 
 -- ==== 影之武装 · 拙壁盾（ZhuoBiDun，2 招）
   GA_ZhuoBiDun_C = 0.35,

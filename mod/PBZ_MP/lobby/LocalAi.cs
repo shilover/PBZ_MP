@@ -86,7 +86,9 @@ namespace ForNet
             new Lv { Zh = "普通", En = "Normal", Gap = 1.0,  Chain = 1.0,  Hit = 60, Parry = 20, Block = 20, StanceP = 0.3,  GuardParry = 0.5 },
             new Lv { Zh = "困难", En = "Hard",   Gap = 0.55, Chain = 0.85, Hit = 35, Parry = 40, Block = 25, StanceP = 0.45, GuardParry = 0.7 },
             // §342 测伤木桩（用户 11-16，0.34.1）：只在 1v1 本地 AI 用；多人房的 AI 选到它按普通（MpLocalAi.Level）
-            new Lv { Zh = "木桩", En = "Dummy",  Gap = 1.0,  Chain = 1.0,  Hit = 100, Parry = 0, Block = 0, StanceP = 0,  GuardParry = 0, Dummy = true } };
+            new Lv { Zh = "木桩", En = "Dummy",  Gap = 1.0,  Chain = 1.0,  Hit = 100, Parry = 0, Block = 0, StanceP = 0,  GuardParry = 0, Dummy = true },
+            new Lv { Zh = "4级难度", En = "Level 4", Gap = 0.40, Chain = 0.75, Hit = 18, Parry = 52, Block = 30, StanceP = 0.60, GuardParry = 0.82 },
+            new Lv { Zh = "5级难度", En = "Level 5", Gap = 0.25, Chain = 0.65, Hit = 3, Parry = 65, Block = 32, StanceP = 0.75, GuardParry = 0.92 } };
         public const int DummyLevel = 3;
         internal static Lv LevelOf(int i) { return Levels[Math.Max(0, Math.Min(Levels.Length - 1, i))]; }
         public static string LevelName(int i) { var l = LevelOf(i); return L.T(l.Zh, l.En); }

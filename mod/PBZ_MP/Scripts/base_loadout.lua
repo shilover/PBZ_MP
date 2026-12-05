@@ -96,6 +96,7 @@ BAL = { on = true, HOLD = 2.5, TAIL = 1.0, last = nil, lastAt = -100, prev = nil
 -- 马车 = CHG.VEHICLE.MAX 30
 -- 火力全开 12：11.22 实机 21:46:44 放招、21:46:47 开炮 -529（3 秒后，系数已回到 ×20% 不带 ×1.2 和标准数值），后面每跳到 6 秒以后
 BAL.HOLD_FOR = {
+    GA_Hun_YanYueDao_C_C = 8, -- 覆盖开场冲击波和延迟释放。
     GA_HorseCart_Charge_C = 30, GA_TigerCannon_C = 12, GA_TigerCannon_QuickCharge_C = 12, GA_TigerCannon_Ultimate_C = 12, GA_UnnamedBow_C = 12,
     GA_BrutalAxe_Normal_C = 8, GA_BrutalAxe_Sprint_C = 8, GA_DuYan_Bow_Normal_C = 8, GA_DuYan_Bow_Laser_C = 8,
     GA_YouLongCha_Normal_C = 8, GA_JinGua_Normal_C = 8, GA_JinGua_RoAttack_C = 8, GA_JinGua_Air_C = 8,
@@ -278,6 +279,8 @@ end
 --   黑魔伤 L1+圈 瞬杀 ShunSha（单手共用）：第三轮 +25%（§346 没做）× 第六轮"瞬杀（防御+处决）"+50%（§379）= ×1.875
 -- _C_C 和接着出的 _CB_C 都乘（一招里的几段）。旧版客户端（0.33 等）没有这段，同一份下发表照原样（不乘）
 BAL.WPN = {
+    { pat = "^GA_Hun_Long_CounterA?_C$", wc = { Weapon_Hun_ChiRen = true },
+      mult = 0.80, why = "炽刃反击两段 -20%" },
     { pat = "^GA_GlobalActionAbilit%a*_YingSha_", wc = { Weapon_Hun_Double = true, Weapon_Hun_JueYing = true },
       mult = 1.10 * 1.50, why = "绝影 L1+圈 第四轮 +10% × 第五轮 +50%" },
     { pat = "^GA_GlobalActionAbilit%a*_ShunSha_", wc = { Weapon_Hun_HeiMoShang = true },

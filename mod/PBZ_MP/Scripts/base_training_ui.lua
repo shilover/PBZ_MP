@@ -79,8 +79,19 @@ U.GUARD = { {"none", "通常状态", "NORMAL"}, {"hold", "按住格挡", "HOLD G
 -- 11-26 AI 木桩 V2：加"通常"（normal = 模组不补也不定数，按游戏原样用 / 攒）
 U.ULT = { {"normal", "通常", "NORMAL"}, {"inf", "无限", "INFINITE"}, {"3", "3个", "3"}, {"2", "2个", "2"}, {"1", "1个", "1"} }
 U.SP = { {"normal", "通常", "NORMAL"}, {"inf", "无限", "INFINITE"}, {"3", "3个", "3"}, {"2", "2个", "2"}, {"1", "1个", "1"}, {"6", "6个", "6"} }
--- 11-26 AI 木桩 V2：AI 行为状态（= 联机程序的 ailevel：3 木桩 / 0 简单 / 1 普通 / 2 困难），按 测试木桩 → 1 级 → 2 级 → 3 级 轮换
-U.LEVELS = { {3, "测试木桩", "TRAINING DUMMY"}, {0, "1级难度", "LEVEL 1"}, {1, "2级难度", "LEVEL 2"}, {2, "3级难度", "LEVEL 3"} }
+-- ailevel=3 保留给测试木桩，训练菜单按显示顺序轮换。
+U.LEVELS = {
+    {3, "测试木桩", "TRAINING DUMMY"},
+    {0, "1级难度", "LEVEL 1"}, {1, "2级难度", "LEVEL 2"}, {2, "3级难度", "LEVEL 3"},
+    {4, "4级难度", "LEVEL 4"}, {5, "5级难度", "LEVEL 5"},
+}
+
+function U.levelLabel(level)
+    for _, item in ipairs(U.LEVELS) do
+        if item[1] == level then return T(item[2], item[3]) end
+    end
+    return "?"
+end
 
 -- 11-26 AI 木桩 V2：这一页改名"AI 训练设置"，所有难度都能进；AI 行为状态 / 跟随 / 装备 从 AI 首页挪进来，
 -- 木桩那几项（重复出招、HP、杀气、格挡、闪避、精纯杀气、暗源、自动归位）只在"测试木桩"时显示

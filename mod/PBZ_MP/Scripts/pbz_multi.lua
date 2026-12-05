@@ -4990,10 +4990,12 @@ function MP.rulesRows(items, pT)
                               act = actIfIdle(function() MP.stepAi() end) }
         local aiLv = (ctx.aiLevel and tonumber(ctx.aiLevel())) or 1
         local lvName = ({ [0] = T_("简单", "EASY"), [1] = T_("普通", "NORMAL"), [2] = T_("困难", "HARD"),
-                          [3] = T_("普通（木桩只在 1v1）", "NORMAL (DUMMY IS 1V1 ONLY)") })[aiLv] or "?"     -- §342 多人房的 AI 选到木桩按普通
+                          [3] = T_("普通（木桩只在 1v1）", "NORMAL (DUMMY IS 1V1 ONLY)"),
+                          [4] = T_("4级难度", "LEVEL 4"), [5] = T_("5级难度", "LEVEL 5") })[aiLv] or "?"     -- §342 多人房的 AI 选到木桩按普通
         items[#items + 1] = { label = string.format(T_("AI 难度：< %s >", "AI LEVEL: < %s >"), lvName),
                               act = actIfIdle(function()
-                                  if ctx.cmd then ctx.cmd("ailevel", "level=" .. tostring((aiLv + 1) % 3) .. "\n") end
+                                  local nextLevel = ({ [0] = 1, [1] = 2, [2] = 4, [3] = 2, [4] = 5, [5] = 0 })[aiLv] or 0
+                                  if ctx.cmd then ctx.cmd("ailevel", "level=" .. nextLevel .. "\n") end
                               end) }
         end
     end
@@ -5067,13 +5069,21 @@ end
 function MP.travelOnHostPkt(tn)
     local s = ses()
     local key = tostring(s and s.mpid) .. "|" .. tostring(s and s.mphost)
-    if MP.travelKey ~= key then MP.travelKey, MP.travelDone, MP.travelNagAt = key, nil, nil end
+    if MP.travelKey ~= key then
+        MP.travelKey, MP.travelDone, MP.travelNagAt, MP.travelHostMap = key, nil, nil, nil
+    end
     local tt = MP.travelTarget()
-    if not MP.travelDone then
-        if not tt then return end
+    if not tt then return end
+    local hostChangedMap = MP.travelHostMap ~= nil and MP.travelHostMap ~= tt.map
+    MP.travelHostMap = tt.map
+    local watchOnly = MP.myWatch
+    if DUEL and DUEL.isDuel() then watchOnly = DUEL.myWatch end
+    -- 已在房里的只观战玩家，房主换图后也自动跟随一次。
+    local follow = watchOnly and hostChangedMap and tt.cross
+    if not MP.travelDone or follow then
         MP.travelDone = true
         if tt.cross or tt.dist > MP.TRAVEL_NEAR then
-            if not MP.travelGo("进房自动") and ctx.notice then
+            if not MP.travelGo(follow and "观战跟随" or "进房自动") and ctx.notice then
                 ctx.notice(T("没能自动传送到房主那里", "COULDN'T AUTO-TRAVEL TO THE HOST"), T("对局外连按两次 F1 再试", "PRESS F1 TWICE (OUT OF A MATCH) TO RETRY"), 4.0)
             end
         end

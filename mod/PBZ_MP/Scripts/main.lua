@@ -8272,8 +8272,9 @@ function NET.rulesBegin(p1, phase, why, first, tn)
     if not valid(p1) then p1 = getP1() end
     if not valid(p1) then return end
     tn = tn or now()
-    local okZ, errZ = pcall(ZMC.apply, p1, why or (phase == "cd" and "倒计时" or "开打"))     -- §372 斩马刀重击不扣自己血（幂等）
-    if not okZ then out("!! §372 斩马刀重击自伤改不了：%s", tostring(errZ)) end
+    UICH.matched = true
+    local okZ, errZ = pcall(ZMC.restore, p1, why or (phase == "cd" and "倒计时" or "开打"))
+    if not okZ then out("!! §372 斩马刀原版自伤参数恢复失败：%s", tostring(errZ)) end
     if phase == "cd" then
         if first == nil then first = (MATCH.round == 1) end
         if first then
@@ -10301,7 +10302,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
     -- 11-26 AI 木桩 V2：AI 难度（改叫"AI 行为状态"）/ §354 跟随 / §114 装备 / 特殊资源 都挪进"AI 训练设置"（原"木桩训练设置"，base_training_ui.lua），
     -- 首页只留一个入口，括号里写当前的行为状态
     local trainBtn = { label = T("AI训练设置…（", "AI TRAINING SETTINGS... (")
-                           .. (({ [0] = T("1级难度", "LEVEL 1"), T("2级难度", "LEVEL 2"), T("3级难度", "LEVEL 3"), T("测试木桩", "TRAINING DUMMY") })[aiLv] or "?")
+                           .. TRAINUI.levelLabel(aiLv)
                            .. T("）", ")"), act = page("training") }
     -- §85 AI 对战时同时开房等真人（开关）+ 开房方式（开关开着才显示；按一下换下一种，跳过 ai）；
     -- 有人进来联机程序就停掉 AI、改成和他联机（lobby.txt 的 mode 跟着变成房间的方式）
@@ -13193,7 +13194,6 @@ local function onTick()
     if ST.ticks % 30 == 0 then
         hpTraceStep()
         keepPuppetAlive()
-        if ZMC then FMATCH.guard(ZMC, "err", "§372 斩马刀自伤守门", ZMC.step, now()) end   -- §389.1 交手中补扫实例 / 虚血结算延后；对局外写回
         if REP.on and REP.lastErr then out("回放跟随误差 %.0f", REP.lastErr) end
     end
 end
