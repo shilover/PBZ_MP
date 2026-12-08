@@ -10,6 +10,28 @@
 --   replayable = replayable, playNamed = playNamed, netCmd = netuiCmd, readKV = fileReadKV, writeFile = fileWrite,
 --   rulesFile = NET.RULES_FILE, flash = netuiFlash, NET = NET })
 
+-- 拆分大文件（docs/SPLIT_FILES.md）：整段原样搬出去的同目录子文件。原位置写 local a, b = PART("子文件名", { 用到的局部变量 })，
+-- 子文件形如 return function(P__) … return 段外要用的名字 end，返回值原样交回来。先按本文件所在目录载入，再试 mod 宿主给的 M.require（玩法 mod 用 M.require 载入时），最后 require；载不进来直接报错。
+local PART_MOD = ...     -- 玩法 mod 的文件经宿主 M.require 载入时，这里是 M（它的 require 按 mod 自己的目录找）
+local PART_DIR = (function()
+    local info = debug and debug.getinfo and debug.getinfo(1, "S")
+    local s = info and info.source or ""
+    return s:sub(1, 1) == "@" and s:sub(2):match("^(.*)[/\\]") or nil
+end)()
+local function PART(name, P)
+    local ok, mk = false, nil
+    if PART_DIR then ok, mk = pcall(dofile, PART_DIR .. "/" .. name .. ".lua") end
+    if not (ok and type(mk) == "function") and type(PART_MOD) == "table" and type(PART_MOD.require) == "function" then
+        local okM, mkM = pcall(PART_MOD.require, name)
+        if okM and type(mkM) == "function" then ok, mk = okM, mkM else mk = tostring(mk) .. " / " .. tostring(mkM) end
+    end
+    if not (ok and type(mk) == "function") then
+        local ok2, mk2 = pcall(require, name)
+        if ok2 and type(mk2) == "function" then ok, mk = ok2, mk2 elseif not ok then mk = tostring(mk) .. " / " .. tostring(mk2) end
+    end
+    if not (ok and type(mk) == "function") then error("少了 " .. name .. ".lua 或载入失败：" .. tostring(mk)) end
+    return mk(P)
+end
 return function(ctx)
 local out, ST, MATCH, G = ctx.out, ctx.ST, ctx.MATCH, ctx.G
 local valid, try, rawProp, now, pathOf, short = G.valid, G.try, G.rawProp, G.now, G.pathOf, G.short
@@ -32,6 +54,12 @@ local SP = {
     CAM_SIDE = 650.0, CAM_UP = 230.0, CAM_BACK = 420.0, CAM_PAD = 40.0,
     TICK = 1 / 30,
 }
+-- 12-08 §520 1c 到点的定时活儿先要一帧一个名额（基础包 SPREAD，经 ctx.spreadOk）：轮不到不记时间、下次再问。
+-- 老基础包没有 = 照旧到点就做。每帧必须做的（摆位置、跟随、镜头平滑）不排
+function SP.spreadOk(name)
+    if ctx.spreadOk then return (ctx.spreadOk(name)) end
+    return true
+end
 local CAM_NAMES = { "侧面中点", "跟 A（看向 B）", "跟 B（看向 A）", "自由视角（鼠标转、WASD 飞、Shift 加速）" }
 local FREE = 4
 local FREE_SPEED, FREE_FAST = 900.0, 2700.0          -- 自由视角飞行速度（厘米 / 秒），按住 Shift 用快的
@@ -42,6 +70,8 @@ local function d2(a, b) return math.sqrt((a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2) end
 
 -- 【适配】SpawnActor(玩家1 的类) + SpawnActor(AIController) + Possess；藏起来的旧的复用（玩家类角色销毁会崩，v0.11.0）
 local function spawnOne(i, pos)
+    -- 12-08 §522 3a 基础包的替身池（PUPPOOL.spawn → 适配层 G.pupSpawn，同下面这段；存哪个还是 SP.store）就用它；老基础包没有 = 下面照旧
+    if ctx and ctx.pool and ctx.pool.spawn and G.pupSpawn then return ctx.pool.spawn(SP.store, i, pos, { what = "spec" }) end
     local p1 = getP1()
     local st = SP.store[i]
     local pup, ctl
@@ -78,6 +108,7 @@ end
 -- 【适配】藏起来留着复用：DisableMovement + SetActorHiddenInGame + 关碰撞（同 removePuppet）
 local function hideOne(pup)
     if not valid(pup) then return end
+    if ctx and ctx.pool and G.pupHide then return ctx.pool.hide(pup) end     -- 12-08 §522 3a 基础包替身池（同下面）；老基础包没有 = 下面照旧
     G.cancelMoves(pup)
     G.cutMontage(pup)
     local cm = rawProp(pup, "CharacterMovement")
@@ -88,9 +119,11 @@ local function hideOne(pup)
 end
 
 -- 【适配】FactionComponent:SetFaction
-SP.INV_GE = "/Game/PBZContent/Blueprint/FlowGraph/GameplayEffect/GE_FlowInvulnerable.GE_FlowInvulnerable_C"
+-- 12-08 §521 2f 无敌效果路径用适配层那一个常量（老适配层没有 = 照旧写在这里）
+SP.INV_GE = (G and G.INV_GE) or "/Game/PBZContent/Blueprint/FlowGraph/GameplayEffect/GE_FlowInvulnerable.GE_FlowInvulnerable_C"
 
 local function setFaction(pup, want)
+    if ctx and ctx.pool and G.pupFaction then return ctx.pool.faction(pup, want) end     -- 12-08 §522 3a（同下面）
     local fc = G.factionComp(pup)
     return valid(fc) and pcall(function() fc:SetFaction({ TagName = FName(want) }) end)
 end
@@ -98,6 +131,13 @@ end
 -- 本地角色：藏起来、冻住、不吃移动 / 视角输入、锁血（锁血在身上时 Esc 菜单打不开，§39，关观战时解除）
 -- 【适配】SetActorHiddenInGame / SetActorEnableCollision / CharacterMovement:DisableMovement / PC:SetIgnoreMoveInput / SetIgnoreLookInput
 local function hideSelf(p1, pc)
+    -- 12-08 §521 2f 基础包有同一份"藏起自己"就用它（这里选：也忽略视角输入、锁血、挂无敌，不摘出招输入，同原来）；老基础包没有 = 下面照旧
+    if ctx.selfHide and ctx.selfHide.hide then
+        local r = ctx.selfHide.hide(p1, pc, { look = true, lock = true, inv = (ctx.LO and ctx.LO.applyGE) and "观战 自己无敌" or nil })
+        SP.locked = r.locked
+        if r.invTried then SP.inv = r.inv end
+        return
+    end
     pcall(function() p1:SetActorHiddenInGame(true) end)
     local cm = rawProp(p1, "CharacterMovement")
     if valid(cm) then pcall(function() cm.Velocity = { X = 0.0, Y = 0.0, Z = 0.0 } end); pcall(function() cm:DisableMovement() end) end
@@ -133,6 +173,13 @@ end
 -- 【适配】SpawnActor(/Script/Engine.CameraActor) + PlayerController:SetViewTargetWithBlend
 local function ensureCam(p1)
     if valid(SP.camActor) then return SP.camActor end
+    -- 12-08 §521 2e 建镜头走基础包 CAM（适配层 G.camCreate）；老基础包没有 = 下面照旧
+    if ctx.cam and ctx.cam.create then
+        SP.camActor = ctx.cam.create(p1, loc(p1) or { X = 0, Y = 0, Z = 0 }, { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 }, "cam")
+        if not valid(SP.camActor) then out("!! 观战镜头：找不到 CameraActor 类"); SP.camActor = nil; return nil end
+        out("观战镜头：%s", short(pathOf(SP.camActor)))
+        return SP.camActor
+    end
     local cls = StaticFindObject("/Script/Engine.CameraActor")
     local world = try("cam world", function() return p1:GetWorld() end)
     if not (valid(cls) and valid(world)) then out("!! 观战镜头：找不到 CameraActor 类"); return nil end
@@ -146,6 +193,12 @@ end
 -- 移动看 WASD / Shift 有没有按着（PlayerController:IsInputKeyDown，角色本身忽略了移动输入、不会动）。离开自由视角再忽略视角输入
 -- 【适配】PC:ResetIgnoreLookInput / SetIgnoreLookInput / SetControlRotation、CameraActor:K2_GetActorLocation / K2_GetActorRotation
 local function freeMode(pc, on)
+    -- 12-08 §521 2e 进 / 出自由视角走基础包 CAM（适配层 G.camFree，同下面的写法）；老基础包没有 = 下面照旧
+    if ctx.cam and ctx.cam.free then
+        ctx.cam.free(pc, SP.camActor, on)
+        if on then SP.freeAt = os.clock() end
+        return
+    end
     if on then
         local r = try("cam rot", function() return SP.camActor:K2_GetActorRotation() end)
         if r then pcall(function() pc:SetControlRotation({ Pitch = r.Pitch, Yaw = r.Yaw, Roll = 0.0 }) end) end
@@ -215,7 +268,7 @@ SP.instHidden, SP.meshHalf = {}, {}
 SP.EYE_T, SP.LOOK_T, SP.TURN_T, SP.CLIP_IN_T, SP.CLIP_OUT_T = 0.6, 0.3, 0.8, 0.08, 0.6
 SP.AUTO_OFFS = { 0.0, 0.6, -0.6, 1.2, -1.2, math.pi, math.pi - 0.6, math.pi + 0.6 }
 SP.hidden, SP.hideOk, SP.camOff, SP.camOffT, SP.clipK = {}, {}, 0.0, 0.0, 1.0
-local HIDE_SKIP = { "Landscape", "HLOD", "WorldPartition", "Water", "Sky", "Character", "Pawn", "Volume", "Renewal", "Hun_C" }
+local HIDE_SKIP = { "Landscape", "HLOD", "WorldPartition", "Water", "Sky", "Character", "Pawn", "Volume", "Renewal", "Hun_C", "Monster", "NPC" }      -- 12-02 加怪：里武林观战时别把打架的怪藏了
 
 -- 能不能藏：类名不在 HIDE_SKIP 里、包围盒不大。按路径缓存（同一个物件只问一次）
 local function hideable(act, comp)
@@ -232,6 +285,21 @@ local function hideable(act, comp)
     return ok
 end
 
+-- 12-02 角色（别的玩家替身 / 怪）挡在中间不算挡：射线穿过去接着找（多人房 / 里武林观战时怪会从镜头前走过，
+-- 以前会当成藏不了的东西把镜头猛拉近）。按路径缓存
+local PASS_CLS = { "Character", "Pawn", "Monster", "Renewal", "Hun_C", "NPC" }
+local function passThrough(act, comp)
+    local key = pathOf(act)
+    SP.passOk = SP.passOk or {}
+    local c = SP.passOk[key]
+    if c ~= nil then return c end
+    local cls = G.actorInfo and G.actorInfo(act, comp) or nil
+    c = false
+    if cls then for _, k in ipairs(PASS_CLS) do if cls:find(k, 1, true) then c = true; break end end end
+    SP.passOk[key] = c
+    return c
+end
+
 -- 从 look 看 eye 能不能看到：返回 true（看得到；挡着的都是能藏的，doHide 时顺手藏掉）/ false + 第一个藏不了的碰撞点
 local function sight(look, eye, a, b, doHide, tn)
     if SP.traceOff or not G.traceActor then return true end
@@ -243,7 +311,9 @@ local function sight(look, eye, a, b, doHide, tn)
         if not hp then return true end
         local hx, hy, hz = hp.X - look.X, hp.Y - look.Y, hp.Z - look.Z
         if hx * hx + hy * hy + hz * hz < 80.0 * 80.0 then return true end    -- 起点就在东西里（替身 / 自己的胶囊）：不算
-        if not (act and hideable(act, comp)) then
+        if act and passThrough(act, comp) then
+            ign[#ign + 1] = act
+        elseif not (act and hideable(act, comp)) then
             -- §167.3 实测（02:12）一次都没藏：记下挡视线的是什么（拿不到物件 / 类名 + 大小），每种只记一次
             local key = act and pathOf(act) or "?"
             SP.blockSeen = SP.blockSeen or {}
@@ -257,8 +327,7 @@ local function sight(look, eye, a, b, doHide, tn)
                 end
             end
             return false, hp
-        end
-        if doHide then
+        elseif doHide then
             local key = pathOf(act)
             local h = SP.hidden[key]
             if not h then
@@ -268,7 +337,7 @@ local function sight(look, eye, a, b, doHide, tn)
             end
             h.at = tn
         end
-        ign[#ign + 1] = act
+        if not passThrough(act, comp) then ign[#ign + 1] = act end      -- 角色上面已经加过
     end
     return true
 end
@@ -297,7 +366,7 @@ local function tubeHide(look, eye, a, b, tn)
     if len < SP.TUBE_R * 2 then return end
     local ign = {}
     for _, x in ipairs({ a and a.pup, b and b.pup, getP1() }) do if valid(x) then ign[#ign + 1] = x end end
-    if not SP.hism or tn - (SP.hismAt or -99) > SP.HISM_SEC then SP.hism, SP.hismAt = G.hismList(), tn end
+    if not SP.hism or (tn - (SP.hismAt or -99) > SP.HISM_SEC and SP.spreadOk("观战·植被列表")) then SP.hism, SP.hismAt = G.hismList(), tn end
     local newInst = 0
     -- 第一个球离两人 1.5×TUBE_R（别把两人脚下的东西藏了），一直到镜头
     local t = SP.TUBE_R * 1.5
@@ -360,7 +429,11 @@ local function tubeHide(look, eye, a, b, tn)
         t = math.min(t + SP.TUBE_R * 2, len)      -- 最后一个球就在镜头上（03:34 截图：贴着镜头的栅栏没包进管子）
     end
 end
-SP.unhideAll = function() unhide(0.0, true); SP.hideOk = {}; SP.hism, SP.meshHalf, SP.probed = nil, {}, nil end
+SP.unhideAll = function()
+    -- 12-08 §522 2e 基础包有同一套（状态就是 SP，字段一样）就用它；老基础包没有 = 下面照旧
+    if ctx.cam and ctx.cam.sideUnhideAll then return ctx.cam.sideUnhideAll(SP) end
+    unhide(0.0, true); SP.hideOk = {}; SP.hism, SP.meshHalf, SP.probed = nil, {}, nil
+end
 
 -- 拉近比例：看不到时拉到碰撞点前面 CAM_PAD
 local function clipK(look, eye, hp)
@@ -378,6 +451,12 @@ local function wrap(x) return (x + math.pi) % (2 * math.pi) - math.pi end
 
 -- 【适配】CameraActor:K2_SetActorLocationAndRotation
 local function placeCam()
+    -- 12-08 §522 2e 侧面镜头 / 避挡 / 平滑挪进了基础包 CAM（状态照旧放在 SP 上：同一组字段，换角度 / 藏了哪些 / 平滑量和原来一样存）；
+    -- 自由视角还是这里的 placeFree（WASD 飞）。老基础包没有 = 下面照旧
+    if ctx.cam and ctx.cam.sidePlace then
+        if not SP.sideReady then SP.sideReady = true; ctx.cam.sideState(SP) end
+        return ctx.cam.sidePlace(SP, SP.camActor, SP.side[1], SP.side[2], SP.cam, now(), function(_, cam) placeFree(cam) end)
+    end
     local cam, a, b = SP.camActor, SP.side[1], SP.side[2]
     if SP.cam == FREE then
         if next(SP.hidden) or next(SP.instHidden) then unhide(0.0, true) end      -- §167.3 自由视角不藏东西
@@ -453,7 +532,7 @@ local function placeCam()
     SP.eyeS, SP.lookS = ease(SP.eyeS, eye, SP.EYE_T), ease(SP.lookS, look, SP.LOOK_T)
     eye, look = SP.eyeS, SP.lookS
     -- §167.3 ① 挡视线的小物件藏起来，藏不了的才拉近（每 SIGHT_SEC 查一次，中间沿用上次的拉近比例）
-    if tn - (SP.sightAt or 0) >= SP.SIGHT_SEC then
+    if tn - (SP.sightAt or 0) >= SP.SIGHT_SEC and SP.spreadOk("观战·镜头避挡") then      -- §520 1c
         SP.sightAt = tn
         -- §167.6 观战开始 3 秒后探一次镜头附近有什么（竹子到底是哪类东西）
         if not SP.probed and G.tubeProbe and tn - (SP.statAt or tn) > 3.0 then SP.probed = true; pcall(G.tubeProbe, eye) end
@@ -642,6 +721,7 @@ local function pktApply(s, p, tn)
     if s.live then
         s.hp, s.hpm = tonumber(p.hp) or s.hp, tonumber(p.hpm) or s.hpm
         s.sh, s.shm = tonumber(p.sq) or s.sh, tonumber(p.shm) or s.shm      -- §276 杀气是 sq=（sh= 是身份哈希）
+        s.vd = tonumber(p.vd)                                                -- §489 斩马刀虚血量（旧版本 / 没拿斩马刀 = nil）
         return
     end
     local first = s.evMax == nil
@@ -741,7 +821,11 @@ end
 
 local function liveStep(s, other, tn)
     local p = s.last
-    if not p or tn - (s.lastAt or 0) > LIVE_IDLE then setIdle(s, true); return end
+    -- 12-08 §522 3e 多久没包算藏：基础包同一份（阈值照旧 LIVE_IDLE）；老基础包没有 = 照旧自己比
+    local idle
+    if ctx and ctx.roomKeep and ctx.roomKeep.online then idle = ctx.roomKeep.online(s.lastAt, tn, LIVE_IDLE) == "idle"
+    else idle = tn - (s.lastAt or 0) > LIVE_IDLE end
+    if not p or idle then setIdle(s, true); return end
     -- §223.2 位置 / 跑步 / 朝向 / 掉地保护都在 PEER（对战替身的 NET.drive + NPM.frame，和对战完全同一份）
 end
 
@@ -759,7 +843,10 @@ local function bossBarStep(s, tn)
     if s.idle then return end
     local first = SP.side[1]
     if s.idx == 2 and not valid(first.bar) and not first.idle then return end
-    if not s.barReg then
+    -- 12-08 §522 3c 注册那一步用基础包的（BARCLAIM.register，同下面）；老基础包没有 = 下面照旧
+    if ctx and ctx.barClaim and ctx.barClaim.register then
+        if ctx.barClaim.register(s, tn, "观战原型") then return end
+    elseif not s.barReg then
         if tn < (s.barTryAt or 0) then return end
         s.barTryAt = tn + 2.0
         local ok, err = G.bossBarShow(s.pup)
@@ -824,6 +911,7 @@ local function bossBarStep(s, tn)
     end
     local ok = G.bossBarSet(s.bar, v)
     if not ok and not s.setErr then s.setErr = true; out("!! 观战原型 %s 血条：写数值失败", s.tag) end
+    if G.bossBarVd and v.hp and hm and hm > 0 then pcall(G.bossBarVd, s.bar, v.hp, (s.vd or 0) / hm, s) end   -- §489 斩马刀虚血（vd=）
     if tn - (s.barDiagAt or -100) > 15.0 then      -- §276 诊断：每 15 秒记一次写进血条的数（0.33 内测"观战黄条不对、偶尔不扣血"）
         s.barDiagAt = tn
         out("观战 %s 血条诊断：%s 血 %s/%s 杀气 %s/%s → 写 血 %s 杀气 %s（%s）", s.tag, tostring(s.name), tostring(hp), tostring(hm),
@@ -840,7 +928,7 @@ local function logic()
     if not (valid(a.pup) and valid(b.pup)) then SP.stop("替身没了"); return end
     for _, s in ipairs(SP.side) do
         local o = SP.side[3 - s.idx]
-        if not s.frames and not s.live and tn - (s.dressAt or 0) > 0.25 then s.dressAt = tn; if s.pkt then dressPkt(s) else dress(s) end end
+        if not s.frames and not s.live and tn - (s.dressAt or 0) > 0.25 and SP.spreadOk("观战·换装") then s.dressAt = tn; if s.pkt then dressPkt(s) else dress(s) end end
         -- §223 联机观战：两个替身各自走对战替身的驱动（NET.drive：锁定 / 瞄准、闪避方向、异常状态、空中、补播、蓄力、紫冥剑、
         -- 换装 / 武器效果 / 被动 …），"你" = 另一个替身；位置 / 跑步 / 朝向在 liveStep（同 drivePuppet / NPM）
         if s.live and s.peer and valid(o.pup) and (not s.idle or (s.inbox and #s.inbox > 0)) then
@@ -861,9 +949,12 @@ local function logic()
             end
         end
         -- 锁定对方（出招追踪、朝向用）；血量低于 40% 补满，杀气补满（放影之武装要）。§223.2 联机观战这些都由对战替身那一套按包做
-        if not s.live and tn - (s.lockAt or 0) > 1.0 then
+        if not s.live and tn - (s.lockAt or 0) > 1.0 and SP.spreadOk("观战·锁定补血") then
             s.lockAt = tn
             G.setLockTarget(s.pup, o.pup)
+            if ctx and ctx.roomKeep and ctx.roomKeep.refillLow then     -- 12-08 §522 3e 基础包同一份（血 40% / 杀气 20%，同下面）
+                if ctx and ctx.roomKeep.refillLow(s.pup, 0.4, 0.2) then s.refills = (s.refills or 0) + 1 end
+            else
             local hp, mx = G.attrOf(s.pup, "Health"), G.attrOf(s.pup, "Health_Max")
             if hp and mx and hp < mx * 0.4 then
                 G.setAttr(s.pup, "Health", mx)
@@ -871,13 +962,14 @@ local function logic()
             end
             local sm, sc = G.attrOf(s.pup, "Shachi_Max"), G.attrOf(s.pup, "Shachi")
             if sm and sc and sc < sm * 0.2 then G.setAttr(s.pup, "Shachi", sm) end
+            end
             if G.hpOf(s.pup) and G.hpOf(s.pup) <= 0 then
                 out("!! 观战原型 %s 倒下了（锁血没挡住）", s.tag)
             end
         end
     end
     -- 两条 Boss 血条：A / B 各一条（§68 对手血条那套，RegisterBossHPBar 两次）。第 1 步起按状态包写，现在按替身自己的属性写
-    if tn - (SP.barAt or 0) > 0.2 then
+    if tn - (SP.barAt or 0) > 0.2 and SP.spreadOk("观战·血条") then
         SP.barAt = tn
         for _, s in ipairs(SP.side) do bossBarStep(s, tn) end
     end
@@ -886,7 +978,7 @@ local function logic()
         SP.stop(string.format("%.0f 秒没收到主机转发的包", LIVE_LOST))
         return
     end
-    if tn - (SP.statAt or 0) > 10.0 and a.live then
+    if tn - (SP.statAt or 0) > 10.0 and a.live and SP.spreadOk("观战·统计行") then
         SP.statAt = tn
         out("观战（联机）| A 主机 包 %d 招 %d 失败 %d 事件 %d 血 %s/%s 偏差 %.0f 直接摆 %d | B 对手 包 %d 招 %d 失败 %d 事件 %d 血 %s/%s 偏差 %.0f 直接摆 %d | 两人相距 %s | 镜头 %s",
             a.n or 0, a.peer and a.peer.fired or 0, a.peer and a.peer.failed or 0, a.peer and ctx.peer.get(a.peer, "NET", "evIn") or 0,
@@ -926,6 +1018,19 @@ function SP.tagFrame()
         paused = SP.gs:IsGamePaused(pc) == true
     end)
     local tn = now()
+    -- 12-08 §522 3d 基础包带缓存的头顶条（建不起来 5 秒再试、名字没变不写、投到头顶，同下面）；老基础包没有 = 下面照旧
+    local OH = ctx.ohTag
+    if OH and OH.ensure then
+        for _, s in ipairs(SP.side) do
+            OH.ensure(s, pc, tn, { checkW = true, tryKey = "nameTagTry", every = 5.0, made = function() out("观战头顶名字 %s：界面已建好", s.tag) end })
+            if s.nameTag then
+                OH.name(s.nameTag, headName(s))
+                local l = (not paused and not s.idle and valid(s.pup)) and loc(s.pup) or nil
+                OH.place(s.nameTag, pc, l, SP.TAG_UP, UIM and UIM.hideMod())     -- §314 界面三态 1 / 2 档藏名字
+            end
+        end
+        return
+    end
     for _, s in ipairs(SP.side) do
         if not (s.nameTag and valid(s.nameTag.w)) and tn >= (s.nameTagTry or 0) then
             s.nameTagTry = tn + 5.0                     -- 建不起来别每帧重试
@@ -1064,7 +1169,10 @@ function SP.start()
     if SP.lock and SP.lock.acquire then SP.lock.acquire() end      -- L3 占"对局"：观战时角色藏着、冻着，基础联机包据此不挪它、不解锁血
     SP.gen = SP.gen + 1
     local gen = SP.gen
-    if type(LoopInGameThreadAfterFrames) == "function" then
+    -- 12-08 §521 2d 基础包的每帧循环（同一写法，不包 pcall，同原来）；老基础包没有 = 下面照旧
+    if ctx.loop and ctx.loop("观战原型", function() return SP.on and SP.gen == gen end, function() frame() end) then
+        -- 起来了
+    elseif type(LoopInGameThreadAfterFrames) == "function" then
         LoopInGameThreadAfterFrames(1, function()
             if not SP.on or SP.gen ~= gen or ST.travel then return true end
             frame()
@@ -1228,7 +1336,11 @@ function SP.feed(t, tn)
     -- §223 这个包交给这个替身自己那份"对战替身"（NET.recvOne：出招、受击 / 破防 / 喝药 / 技能内动作、换装、皮肤、武器效果、被动、
     -- 锁定、空中、闪避方向、异常状态、蓄力松手 …），"你" = 另一个替身
     -- 攒着，下次逻辑里和驱动一起在一次 PEER 交换里做完（同 netStep：先收包再驱动，30 次 / 秒）
-    if s.peer then s.inbox = s.inbox or {}; s.inbox[#s.inbox + 1] = t end
+    -- 12-08 §520 1d 以前一直攒没上限（逻辑停了也攒）：基础包有 PEER.push 就用它，最多 90 个（同多人）；只收最新那个不用（观战照旧逐个收）
+    if s.peer then
+        if ctx.peer and ctx.peer.push then s.inbox = ctx.peer.push(s.inbox, t, 90)
+        else s.inbox = s.inbox or {}; s.inbox[#s.inbox + 1] = t end
+    end
     s.last, s.lastAt, s.n = t, tn, (s.n or 0) + 1
     if s.idle then setIdle(s, false) end
     if t.nm and t.nm ~= "" then s.nick = t.nm end
@@ -1264,332 +1376,14 @@ SP.STATE_NAME = { cd = "倒计时", fight = "交手中", rend = "回合结束", 
 -- 观战会话结束 / 换了会话：下次再收到包可以重新自动开
 function SP.liveReset() SP.sticky, SP.seqOf, SP.dzAt = {}, {}, nil; SP.live.userStop = false; SP.live.mapGo, SP.live.mapGoN = false, 0; SP.live.groundAt, SP.live.groundOk = nil, nil end
 
--- ============================================================ §141.7 排队 / 打完换人（房间规矩由主机定，存 net\rules.txt）
--- rot：0 = 不换（默认），1 = 每打完一场客机位就换给队首，2 = 客机输了才换（主机是房主，不下场）
--- rotw：客机位连赢几场强制换（0 = 不限；只在 rot ≠ 0 时看）
--- 换人由联机程序做（cmd=rotate：对手下场排到队尾、队首上场）；对手掉线后的补位联机程序自己做，不用规矩
--- rdyto：轮到的对手多久不按准备算放弃（秒，0 = 不限）：主机自己准备好了、对方迟迟不准备、有人排队 → 换下一位
-SP.Q = { cfg = { rot = 0, rotw = 0, rdyto = 0 }, streak = 0, ROT = { 0, 1, 2 }, ROTW = { 0, 2, 3, 5 }, RDYTO = { 0, 30, 60, 120 },
-         ROT_NAME = { [0] = { "不换", "OFF" }, [1] = { "每场换", "EVERY MATCH" }, [2] = { "客机输了换", "WHEN THE GUEST LOSES" } } }
-
-function SP.Q.load()
-    local t = ctx.readKV and ctx.readKV(ctx.rulesFile) or nil
-    for _, k in ipairs({ "rot", "rotw", "rdyto" }) do
-        local n = t and tonumber(t[k])
-        if n then SP.Q.cfg[k] = n end
-    end
-end
-
-function SP.Q.set(k, n)
-    SP.Q.cfg[k] = n
-    local lines, done, f = {}, false, io.open(ctx.rulesFile, "r")
-    if f then
-        for line in (f:read("*a") or ""):gmatch("[^\r\n]+") do
-            if line:match("^" .. k .. "=") then
-                if not done then lines[#lines + 1] = k .. "=" .. n; done = true end
-            else
-                lines[#lines + 1] = line
-            end
-        end
-        f:close()
-    end
-    if not done then lines[#lines + 1] = k .. "=" .. n end
-    ctx.writeFile(ctx.rulesFile, table.concat(lines, "\n") .. "\n")
-end
-
-local function nextOf(list, v)
-    for i, x in ipairs(list) do if x == v then return list[i % #list + 1] end end
-    return list[1]
-end
-
--- 房间设置页：排队几项（主机 / 没联机时点一下换下一档；客机 / 观战者只看）。
--- 观战人数上限存在联机程序里（netcfg.txt maxspec=，lobby.txt 报回来），改的时候发 cmd=maxspec
-SP.Q.MAXSPEC = { 0, 2, 4, 6, 8, 12, 16 }     -- 旧 1v1 观战超过 8 按 8。§295 新版 1v1 也拿这一项当观众上限，11-15 起不用了：新版 1v1 的观众 = 房间人数 − 2
--- 11-18 用户"现在的房间设置里有些选项是旧版 1v1 专用的，重新整理一版分类"：下面这几项（我观战时 / 观战人数上限 /
--- 主机只观战 / 打完换人 / 不准备算放弃 / 连赢强制换）只对旧版 1v1 有意义。多人房 / 对决有自己的"只看不上场"
--- （房间面板 + 玩法设置），这里不再混显示；联机省流三种玩法都用，挪到 main.lua 的"联机"分类（不依赖观战 mod）。
-local function classicOnly()
-    local s = MATCH.session
-    if not s then return true end
-    if not s.role or s.role == "" or s.role == "none" then return true end     -- 不在房间里：按旧版 1v1 的默认设置显示
-    return not (s.mp == "1" or s.duel == "1")
-end
-function SP.Q.items(items, T, notHost, flash, lb, cmd)
-    if not classicOnly() then return end
-    local c = SP.Q.cfg
-    if lb and cmd then
-        -- §141 我自己观战时：排队上场 / 只观战（个人设置，不是房间规矩，谁都能改）
-        local noq = lb.specnoq == "1"
-        items[#items + 1] = { label = T("我观战时：", "WHEN I WATCH: ") .. (noq and T("只观战，不排队上场", "WATCH ONLY") or T("排队等上场", "QUEUE TO PLAY")),
-                              act = function() cmd("specq", "on=" .. (noq and "1" or "0") .. "\n") end }
-        local m = tonumber(lb.maxspec) or 4
-        items[#items + 1] = { label = T("观战 / 排队人数上限：", "SPECTATOR / QUEUE LIMIT: ") .. (m == 0 and T("不让观战", "NO SPECTATORS") or tostring(m))
-                                      .. (m > 8 and T("（旧版 1v1 最多 8）", " (CLASSIC 1V1: MAX 8)") or "")
-                                      .. (notHost and T("（主机设置）", " (HOST'S SETTING)") or T("（主机设置）", " (HOST)")),
-                              act = function()
-                                  if notHost then flash(T("观战人数由主机设置", "THE HOST DECIDES THIS")); return end
-                                  local n = nextOf(SP.Q.MAXSPEC, m)
-                                  cmd("maxspec", "n=" .. n .. "\n")
-                                  out("联机面板：观战人数上限设为 %s", n == 0 and "不让观战" or tostring(n))
-                              end }
-        local hs = (lb.hostspec == "1")
-        items[#items + 1] = { label = T("主机只观战（解说模式）：", "HOST SPECTATE ONLY (CASTER): ") .. (hs and T("开", "ON") or T("关", "OFF"))
-                                      .. (notHost and T("（主机设置）", " (HOST'S SETTING)") or T("（主机设置）", " (HOST)")),
-                              act = function()
-                                  if notHost then flash(T("解说模式由主机设置", "THE HOST DECIDES THIS")); return end
-                                  cmd("hostspec", "on=" .. (hs and "0" or "1") .. "\n")
-                                  out("联机面板：主机只观战（解说模式）设为 %s", hs and "关" or "开")
-                              end }
-    end
-    local rn = SP.Q.ROT_NAME[c.rot] or SP.Q.ROT_NAME[0]
-    local function rotwText(n) return n == 0 and T("不限", "NO LIMIT") or string.format(T("%d 场", "%d"), n) end
-    local tail = notHost and T("（主机设置）", " (HOST'S SETTING)") or T("（主机设置）", " (HOST)")
-    items[#items + 1] = { label = T("观战排队，打完换人：", "QUEUE ROTATION: ") .. T(rn[1], rn[2]) .. tail,
-                          act = function()
-                              if notHost then flash(T("排队规矩由主机设置", "THE HOST DECIDES THIS RULE")); return end
-                              local n = nextOf(SP.Q.ROT, c.rot)
-                              SP.Q.set("rot", n)
-                              out("联机面板：打完换人设为 %s", SP.Q.ROT_NAME[n][1])
-                          end }
-    items[#items + 1] = { label = T("轮到的人不准备多久算放弃：", "SKIP A GUEST WHO IS NOT READY AFTER: ")
-                                  .. (c.rdyto == 0 and T("不限", "NEVER") or string.format(T("%d 秒", "%ds"), c.rdyto)) .. tail,
-                          act = function()
-                              if notHost then flash(T("排队规矩由主机设置", "THE HOST DECIDES THIS RULE")); return end
-                              local n = nextOf(SP.Q.RDYTO, c.rdyto)
-                              SP.Q.set("rdyto", n)
-                              out("联机面板：不准备算放弃设为 %s", n == 0 and "不限" or (n .. " 秒"))
-                          end }
-    items[#items + 1] = { label = T("客机连赢几场强制换：", "GUEST WIN STREAK LIMIT: ") .. rotwText(c.rotw) .. tail,
-                          act = function()
-                              if notHost then flash(T("排队规矩由主机设置", "THE HOST DECIDES THIS RULE")); return end
-                              local n = nextOf(SP.Q.ROTW, c.rotw)
-                              SP.Q.set("rotw", n)
-                              out("联机面板：客机连赢强制换设为 %s", n == 0 and "不限" or (n .. " 场"))
-                          end }
-end
-
--- 主机每次驱动调（main.lua lobbyStep）：对手不准备超时 → 换下一位。只在没开打、我已准备、对方连着、有人排队时计时
-function SP.Q.tick(tn)
-    local c, ses, NET = SP.Q.cfg, MATCH.session, ctx.NET
-    local specs = tonumber(ses and ses.specs) or 0
-    local fresh = NET and (tn - (NET.lastRecvAt or -100)) < 2.0
-    local waiting = c.rdyto > 0 and (ses and ses.role) == "host" and specs > 0 and fresh and MATCH.state == "idle"
-                    and not MATCH.role and MATCH.ready and (NET.rrdy or 0) == 0
-    if not waiting then SP.Q.waitAt = nil; return end
-    SP.Q.waitAt = SP.Q.waitAt or tn
-    if tn - SP.Q.waitAt >= c.rdyto then
-        SP.Q.waitAt = nil
-        SP.Q.streak = 0
-        out("排队：对手 %d 秒没准备，换下一位", c.rdyto)
-        if ctx.netCmd then ctx.netCmd("rotate", "why=对手没准备\n") end
-    end
-end
-
--- §141.8 主机下场（两位对打、主机转发）时一场打完：按规矩让输的下（主机观战，不打，所以 SP.matchOver 不会被调）。
--- 输的 = 最后一回合倒下的（包里的 dead= 等于那一回合）；A = 第一位（h）、B = 第二位（c）。规矩不换（rot = 0）就不换
-function SP.relayOver(sc)
-    local ses = MATCH.session
-    if not (ses and ses.relay == "1") then return end
-    local c = SP.Q.cfg
-    local a, b = SP.side[1], SP.side[2]
-    local function lost(s) return s and s.last and tonumber(s.last.dead) == sc.rd end
-    local la, lb = lost(a), lost(b)
-    local who = (la and not lb) and "h" or (lb and not la) and "c" or nil
-    out("排队（主机下场）：这场打完，%s", who == "h" and "第一位输" or who == "c" and "第二位输" or "分不出谁输（平局 / 没收到倒下）")
-    if c.rot == 0 or not who or (tonumber(ses.specs) or 0) == 0 then return end
-    -- 连赢：赢的那位连赢 rotw 场也下
-    SP.Q.rstreak = SP.Q.rstreak or { h = 0, c = 0 }
-    local win = who == "h" and "c" or "h"
-    SP.Q.rstreak[win], SP.Q.rstreak[who] = SP.Q.rstreak[win] + 1, 0
-    if c.rotw > 0 and SP.Q.rstreak[win] >= c.rotw then
-        SP.Q.rstreak[win] = 0
-        if ctx.netCmd then ctx.netCmd("rotate", "why=连赢 " .. c.rotw .. " 场\nwho=" .. win .. "\n") end
-        return
-    end
-    if ctx.netCmd then ctx.netCmd("rotate", "why=输了下场\nwho=" .. who .. "\n") end
-end
-
--- 联机面板（连着时）：房主"换下一位上场" / "我也下场" / "我回来打"、对手"我下去观战"
-function SP.Q.panel(items, T, lb, cmd, flash)
-    local ses = MATCH.session
-    -- §306 T9：多人房里这几行是旧版 1v1 观战排队按钮（我下去观战 / 换下一位），多人用不上还会误导
-    if ses and ses.mp == "1" then return end
-    local specs = tonumber(ses and ses.specs) or 0
-    if lb.role == "host" and ses and ses.relay == "1" then
-        items[#items + 1] = { label = T("我回来打（第二位回去观战）", "I'M BACK (SECOND PLAYER WATCHES)"), act = function() cmd("hostup") end }
-    elseif lb.role == "host" and specs > 0 and (lb.connected == "1") then
-        items[#items + 1] = { label = T("我也下场（排队第一位上场，我观战）", "STEP DOWN (OPPONENT VS NEXT IN QUEUE)"),
-                              act = function() cmd("hostdown"); flash(T("你下场观战了", "YOU ARE WATCHING NOW")) end }
-    end
-    if lb.role == "host" and specs > 0 then
-        items[#items + 1] = { label = string.format(T("换下一位上场（排队 %d 人）", "NEXT IN QUEUE PLAYS (%d WAITING)"), specs),
-                              act = function() SP.Q.streak = 0; cmd("rotate", "why=房主换人\n") end }
-    elseif lb.role == "client" and lb.connected == "1" then     -- 还在"正在连接"时没有主机可下，不给这个按钮
-        -- §141 自己下去 = 观战开关自动切成"只观战"，想再打自己切回"排队"（房主换人 / 补位不碰这个开关）
-        items[#items + 1] = { label = T("我下去观战（想打再切回排队）", "STEP DOWN AND WATCH (SWITCH BACK TO QUEUE TO PLAY AGAIN)"),
-                              act = function() cmd("tospec"); flash(T("下去观战了（只观战）", "YOU ARE WATCHING NOW (WATCH ONLY)")) end }
-    elseif lb.role == "spec" then
-        items[#items + 1] = { label = T("换视角：PgUp / PgDn（或小键盘 *）", "CAMERA: PGUP / PGDN WITH THE PANEL CLOSED (OR NUMPAD *)") }
-        local qp = ses and tonumber(ses.qpos)
-        local noq = lb.specnoq == "1"
-        items[#items + 1] = { label = noq and T("只观战（不排队）", "WATCHING ONLY (NOT IN QUEUE)")
-                                          or (qp and qp > 0) and string.format(T("观战中，排第 %d / %s", "WATCHING, #%d OF %s IN QUEUE"), qp, tostring(ses.qlen or "?"))
-                                          or T("观战中", "WATCHING") }
-    end
-    -- §141 观战者自己选：排队上场 / 只观战（不在观战时也能先设好，记在联机程序里）
-    if lb.role == "spec" then
-        local noq = lb.specnoq == "1"
-        items[#items + 1] = { label = T("观战时：", "WHEN WATCHING: ") .. (noq and T("只观战，不排队上场", "WATCH ONLY") or T("排队等上场", "QUEUE TO PLAY")),
-                              act = function() cmd("specq", "on=" .. (noq and "1" or "0") .. "\n") end }
-    end
-end
-
--- 主机打完一场（M4 回到 idle 前调）：按规矩决定要不要让联机程序换人
-function SP.matchOver(hostWon)
-    local c, ses = SP.Q.cfg, MATCH.session
-    local specs = tonumber(ses and ses.specs) or 0
-    if hostWon then SP.Q.streak = 0 else SP.Q.streak = SP.Q.streak + 1 end
-    if c.rot == 0 or specs == 0 then
-        out("排队：这场打完（%s），规矩 %s、观战 %d 人，不换", hostWon and "主机赢" or "客机赢", SP.Q.ROT_NAME[c.rot][1], specs)
-        return
-    end
-    local why = nil
-    if c.rot == 1 then why = "每场换"
-    elseif c.rot == 2 and hostWon then why = "客机输了"
-    end
-    if not why and c.rotw > 0 and SP.Q.streak >= c.rotw then why = string.format("客机连赢 %d 场", SP.Q.streak) end
-    if not why then
-        out("排队：这场打完（%s），按规矩不换（客机连赢 %d 场）", hostWon and "主机赢" or "客机赢", SP.Q.streak)
-        return
-    end
-    SP.Q.streak = 0
-    out("排队：这场打完，换人（%s）", why)
-    if ctx.netCmd then ctx.netCmd("rotate", "why=" .. why .. "\n") end
-end
-
--- 联机会话角色变了（main.lua lobbyStep 调）：观战者轮到上场 → 收起观战，按普通客机走；下场 → 收到转发包后自动开观战
-function SP.onRole(old, new)
-    SP.liveReset()
-    -- 用户 2026-11-07："为啥不是走离开房间？"：面板"断开"（离开房间）后会话变成 none → 马上收起观战、把角色还回来（以前要等 8 秒没包）
-    if old == "spec" and new ~= "spec" and new ~= "client" and SP.on then SP.stop("离开房间") end
-    if old == "spec" and new == "client" then
-        if SP.on then SP.stop("轮到你上场了") end
-        out("排队：轮到你上场了")
-        if ctx.flash then ctx.flash("轮到你上场了") end
-    elseif old == "client" and new == "spec" then
-        out("排队：你下场观战了")
-        if ctx.flash then ctx.flash("你下场观战了") end
-    end
-end
-
-SP._pkt = { load = loadPkt, apply = pktApply, step = pktStep, world = pktWorld }   -- 给 tests/test_spec_pkt.py 用
--- 多人混战 ②b（pbz_multi.lua）借用：按包放招 / 播动作 / 换装、严格跟随、走路动画、转身。s 只要有 pup / ctl / sub / cnt / tag
-SP._live = { apply = pktApply, dress = dressPkt, steer = steer, turn = turn }     -- §251.2 跟随搬进 pbz_multi 本地
-SP._cam = { place = placeCam }                       -- 给 tests/test_spec_cam.py 用
-
--- 11-17 用户："观战功能不对吧，原有的第三视角和自由视角，PgUp / PgDn 切换都没了"：多人房 / 新版对决的观战借这套镜头。
--- 镜头和两位选手由调用方给（多人房的 NETP 替身：只用 .pup / .idle），这里临时换上 SP.camActor / SP.side / SP.cam 跑一遍 placeCam。
--- 旧版 1v1 观战（SP.on）开着时不借，免得两边抢一个状态。
-SP.extCam = { names = CAM_NAMES, FREE = FREE }
-function SP.extCam.place(cam, a, b, mode)
-    if SP.on then return false end
-    local oc, oa, ob, om = SP.camActor, SP.side[1], SP.side[2], SP.cam
-    SP.camActor, SP.side[1], SP.side[2], SP.cam = cam, a, b, mode
-    local ok, err = pcall(placeCam)
-    SP.camActor, SP.side[1], SP.side[2], SP.cam = oc, oa, ob, om
-    if not ok and not SP.extErr then SP.extErr = true; out("!! 多人观战借镜头出错：%s", tostring(err)) end
-    return ok
-end
--- 进 / 出自由视角（鼠标转视角要恢复视角输入）；cam = 当前镜头，进自由视角时控制器朝向对齐它
-function SP.extCam.free(cam, on)
-    local pc = getP1PC()
-    if not valid(pc) then return end
-    local oc = SP.camActor
-    SP.camActor = cam
-    pcall(freeMode, pc, on)
-    SP.camActor = oc
-end
--- 观战结束：藏掉的场景物件显示回来、平滑 / 转角状态清掉
-function SP.extCam.reset()
-    if SP.on then return end
-    pcall(SP.unhideAll)
-    SP.camOff, SP.camOffT, SP.clipK, SP.blockedAt, SP.turnedAt = 0.0, 0.0, 1.0, nil, nil
-    SP.eyeS, SP.lookS, SP.clipS, SP.smAt, SP.turnAt = nil, nil, nil, nil, nil
-end
-
--- 小键盘 .：换动作来源（AI 对打 ↔ 录像包）；开着时立刻重开
-SP.src = "ai"
-function SP.nextSrc()
-    SP.src = SP.src == "ai" and "pkt" or "ai"
-    out("观战原型动作来源 → %s", SP.src == "pkt" and "录像包（rec\\spec_a.pkt / spec_b.pkt）" or "AI 对打")
-    if SP.on then SP.stop("换动作来源"); SP.start() end
-end
-
-function SP.nextCam() SP.stepCam(1) end
-
--- 换视角：d = 1 下一个（PgDn / 小键盘 *）、-1 上一个（PgUp）。没在观战什么都不做
-function SP.stepCam(d)
-    if not SP.on then return end
-    SP.cam = (SP.cam - 1 + d) % #CAM_NAMES + 1
-    viewCam()
-end
-
--- §223.2 观战时给自己挂的无敌：正常结束在 showSelf 撤；切图 / 玩家1 无效时没撤成，这里补（同锁血的"补解"）
-function SP.uninv()
-    if not SP.inv then return end
-    local p1 = getP1()
-    if valid(p1) and ctx.LO and ctx.LO.removeGE then
-        ctx.LO.removeGE(p1, SP.INV_GE, "观战结束 撤自己无敌（补）")
-        SP.inv = nil
-    end
-end
-
--- 切图：旧世界里的替身 / 镜头都没了，别再碰
-function SP.onMapLoad()
-    if SP.on then
-        SP.on = false; SP.side = {}; out("观战原型：切图，结束")
-        if SP.lock and SP.lock.release then SP.lock.release() end
-    end
-    SP.store, SP.camActor = {}, nil
-end
-
--- L3（docs/FORNET_LAYERS.md）：观战自己挂到基础联机包发出的事件上（基础联机包不再按名字调观战）。
--- opts.on(ev, fn) / opts.ask(ev, fn)：登记事件处理（mod 机制下是 M.on，老布局 / 测试是基础联机包自带的小总线）
--- opts.bind(key, fn, label)：绑键；opts.activity = { acquire, release, owner }：对局占用锁（没有就不占）；opts.panelOpen / opts.multi：换镜头键要看的
-function SP.attach(opts)
-    local on, ask = opts.on, opts.ask or opts.on
-    local A = opts.activity
-    if A then
-        SP.lock = {
-            busy = function() local h = A.owner("match"); if h and h ~= opts.me then return h end end,
-            acquire = function() local ok, who = A.acquire("match"); if not ok then out("!! 观战：占对局失败（%s 占着），照常观战", tostring(who)) end end,
-            release = function() A.release("match") end,
-        }
-    end
-    on("base.feedSrc", function(t, tn) SP.feed(t, tn) end)                       -- 主机转发来的两路包（src=h / src=c）
-    on("base.tick", function(tn) SP.Q.tick(tn) end)                               -- §141.7 对手不准备超时 → 换下一位
-    on("base.session", function(was, kv, wasRelay)                                -- 联机会话变了（每 30 拍读一次 session.txt）
-        if kv and wasRelay == "1" and kv.relay ~= "1" and SP.on then SP.stop("主机回来打") end     -- §141.8
-        if kv and kv.role ~= was then SP.onRole(was, kv.role) end               -- §141 / §141.7 上场 / 下场
-    end)
-    on("base.mapLoad", function() SP.onMapLoad() end)
-    on("base.matchOver", function(won, role) if role ~= "client" then SP.matchOver(won) end end)     -- §141.7 打完换人；§276 代主机开的不管排队
-    on("base.roomRows", function(items, T, lb, cmd, flash) SP.Q.panel(items, T, lb, cmd, flash) end)  -- 房间里：换下一位 / 我下去观战 / 排第几
-    on("base.roomCat.spec", function(sub, T, notHost, flash, lb, cmd) SP.Q.items(sub, T, notHost, flash, lb, cmd) end)   -- 房间设置：排队规矩
-    ask("base.navKey", function(what)                                             -- 观战中、面板关着：PgDn / PgUp 换视角
-        if SP.on and (what == "up" or what == "down") then SP.stepCam(what == "down" and 1 or -1); return true end
-    end)
-    ask("base.rdyto", function() return SP.Q.cfg.rdyto end)                       -- 新版 1v1 对决借用的准备超时（§293）
-    pcall(SP.Q.load)                                                              -- §141.7 排队规矩（net/rules.txt 的 rot= / rotw=）
-    if opts.bind and Key then
-        opts.bind(Key.MULTIPLY, function()
-            if opts.panelOpen and opts.panelOpen() then return end
-            local m = opts.multi and opts.multi()
-            if m and m.nextView and m.nextView() then return end                   -- 多人混战 ②d：出局观战时换人看
-            SP.nextCam()
-        end, "观战 换镜头")
-    end
-end
-
+-- ↓ 这一段搬到 pbz_spec_queue.lua（拆分大文件，docs/SPLIT_FILES.md）
+PART("pbz_spec_queue", {
+    ctx = ctx, out = out, MATCH = MATCH, valid = valid,
+    now = now, getP1 = getP1, getP1PC = getP1PC, SP = SP,
+    CAM_NAMES = CAM_NAMES, FREE = FREE, freeMode = freeMode, viewCam = viewCam,
+    sight = sight, unhide = unhide, tubeHide = tubeHide, clipK = clipK,
+    placeCam = placeCam, steer = steer, turn = turn, loadPkt = loadPkt,
+    pktWorld = pktWorld, pktApply = pktApply, pktStep = pktStep, dressPkt = dressPkt,
+})
 return SP
 end

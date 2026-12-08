@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- F4c-3：排位（武林盟主）的联机程序插件 lobby_ranked.dll（NativeAOT 原生库，docs/EXTENSIONS.md §4.3）。
+       基底 Ext.cs 用 LoadLibrary 装它、只认 pbzx_* 四个导出；它和基底 pbz_lobby.dll 是两个独立映像，不共享任何托管对象。
+       编：build_ranked.bat（.NET 8 SDK + MSVC 生成工具，同 ..\aot\build_aot.bat）。 -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <AssemblyName>lobby_ranked</AssemblyName>
+    <RootNamespace>ForNet</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <NoWarn>$(NoWarn);CS0618;CS0649;CS0169;CS0414;CS0067</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Ranked.cs;RankedPlugin.cs" />
+  </ItemGroup>
+</Project>

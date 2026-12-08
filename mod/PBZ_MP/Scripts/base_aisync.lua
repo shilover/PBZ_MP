@@ -5,6 +5,7 @@
 --                     （真人那边是替身还在播这一招就接着等，LAT.stillPlaying；以前 AI 固定 1.5 秒，紫冥剑大招 2–4 秒才打到 → §351）
 --   pst=0/1           替身在我游戏里正在播受击 / 倒地 / 起身动作（LO.isHitMontage），或身上有控制类异常（BAL.CTRL 里的类型，冰冻）
 --                     → AI 这段时间不出招、不喝药、不举架势，被打中也防不了（真人挨打硬直里一样动不了）
+--   pstk=hit/brk/ctrl §508 pst=1 的原因：受击动作（多半是模组先预测着播的）/ 破防挣脱 / 冻住；AI 只把 brk / ctrl 和自己真回报过中招后的受击当硬直
 --   psq=<杀气>        §353 替身在我游戏里的实际杀气。联机程序回 sqp=1 时，交手中不再把替身杀气补满（main.lua 每 10 帧那段），
 --                     挨打掉、放技能花、打中涨都是游戏自己算；打空了替身在我这边真的破防（不掐，pst=1 让 AI 停手）
 --   tbrk=<招式号,...> / tbrkon=0/1  木桩用（用户 11-23"普通格挡开了就无敌"）：哪几招把替身打破防了（*Break* 动作，KEEP 秒内）、
@@ -163,15 +164,15 @@ end
 function A.busyWhy(pup)
     if not (G.valid(pup)) then return nil end
     local m = LAT and LAT.activeMontage and select(3, LAT.activeMontage(pup)) or nil
-    if m and LO and LO.isHitMontage(m) then return m end
+    if m and LO and LO.isHitMontage(m) then return m, "hit" end
     if m and A.ownShachi() then
-        for _, k in ipairs(A.BREAK) do if m:find(k, 1, true) then return m end end      -- §353 破防 / 挣脱
+        for _, k in ipairs(A.BREAK) do if m:find(k, 1, true) then return m, "brk" end end      -- §353 破防 / 挣脱
     end
     if not m then A.brkM = nil end
     if INF and INF.levels and BAL and BAL.CTRL and next(BAL.CTRL) then
         local lv = INF.levels(pup)
         for ty in pairs(BAL.CTRL) do
-            if (lv[ty] or 0) > 0 then return ty end
+            if (lv[ty] or 0) > 0 then return ty, "ctrl" end
         end
     end
     return nil
@@ -179,8 +180,9 @@ end
 
 function A.wirePst(tn)
     if ST.ticks % A.EVERY == 0 then
-        local why = A.busyWhy(G.puppet())
+        local why, kind = A.busyWhy(G.puppet())
         local v = why and "1" or "0"
+        A.pstk = kind or ""
         if v ~= A.pst then
             if v == "1" then A.n.busy = A.n.busy + 1 end
             A.log("§352 替身%s（%s）→ 本地 AI %s", why and "挨打 / 被控" or "能动了", tostring(why or A.why or "-"),
@@ -194,7 +196,7 @@ end
 -- 状态包里接在 tc= / td= 后面；对手不是本地 AI 时什么都不发（省流）
 function A.wire(tn)
     if not A.on() then return "" end
-    local s = "act=" .. A.wireAct(tn) .. "\npst=" .. A.wirePst(tn) .. "\n"
+    local s = "act=" .. A.wireAct(tn) .. "\npst=" .. A.wirePst(tn) .. "\npstk=" .. (A.pstk or "") .. "\n"     -- §508 hit / brk / ctrl
     if ST.ticks % A.EVERY == 0 or A.trainBusy == nil then A.trainBusy = A.trainingBusy() end
     s = s .. "tred=" .. A.wireRed(tn) .. "\ntrainBusy=" .. (A.trainBusy and "1" or "0") .. "\n"
     if NET.rdummy then s = s .. A.wireBreak(tn) .. "tunb=" .. A.wireUnb(tn) .. "\n" end     -- §456

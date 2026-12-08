@@ -3,6 +3,7 @@
 -- 用到基础联机包的服务 pvp：multiCtx（构造上下文）、setMp（登记成多人房查询口：基础联机包"在不在多人房"这类查询只问它）、panelOpen。
 -- 多人 / 对决对局开打时占"对局"（4net 对局占用锁，基础联机包的 ST.mpLock）。
 -- 多人房间的收包借观战的驱动（wants=spec：装了观战就排在它后面；没装观战时多人照样加载，只是出局观战没有）。
+-- 别的玩法 mod 可以往多人房加玩法：用服务 multi 的 MP.addMode（比如 mods\royale 的庞镇生存；pbz_multi.lua 开头 MODEX）。
 local M = ...
 local mk = M.require("pbz_multi")
 if type(mk) ~= "function" then error("pbz_multi.lua 没有返回构造函数") end
@@ -26,7 +27,8 @@ local MP = mk(P.multiCtx())
 if not MP then error("多人构造失败") end
 P.setMp(MP)     -- 登记成基础联机包的多人房查询口（BASEHOOK.mp）
 -- 11-17 多人房 / 对决的观战借观战 mod 的镜头（侧面 / 跟 A / 跟 B / 自由视角）；没装观战就只有多人房自己的跟随镜头
-do local ok, SPM = pcall(M.use, "spec"); if ok and type(SPM) == "table" and SPM.extCam then MP.specCam = SPM.extCam end end
+-- 12-08 §522：基础包已经给了多人自己的一份（MP.specCam.base，CAM.sideOwn）就不再借观战 mod 的
+do local ok, SPM = pcall(M.use, "spec"); if ok and type(SPM) == "table" and SPM.extCam and not (MP.specCam and MP.specCam.base) then MP.specCam = SPM.extCam end end
 -- §309 房间成员单独一页（房间面板里只留一行入口；以前直接列，房主面板 3 人以上挤掉"房间设置… / 系统设置…"）
 if UIS and UIS.addPage and UIS.go then
     MP.membersPage = UIS.addPage({ id = "members", title = "房间成员", titleEn = "ROOM MEMBERS", back = "main", room = true,     -- 11-15 room：房间里的页，不列进"已装的玩法"

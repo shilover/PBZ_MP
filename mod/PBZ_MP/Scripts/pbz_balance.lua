@@ -95,7 +95,7 @@ dot = { ChiRen = 0.25, GA_GlobalActionAbility_LieZhan_CB_C = 0.05, GA_GlobalActi
 ctrl = { frost = 1 },
 chill = { dmg = 0 },
 sdmg = { ZiMingJian_HuoQiang = 2.1 },
-segments = { JueYingClone = 0.25, B_Hun_Horizontal_BladeWave_Stand_01 = 1.75, B_Hun_Horizontal_BladeWave_Stand_02 = 1.75, B_Hun_Horizontal_BladeWave_DashIn_02 = 3.8, B_Hun_JigSaw_C_01 = 1.5, B_Hun_JigSaw_C_02 = 1.5, B_Hun_JigSaw_C_03 = 1.5, BD_Hun_BronzeSword_HoldB_Release_02_03 = 1.145, BD_Hun_BronzeSword_BA_02 = 1.5, TipsyLight = 0.72, TipsyHeavy = 0.71, DrunkHeavy = 1.63, ChaosFireHeavy = 1.5, BD_Hun_BrutalAxe_Release_01_01 = 0.67213, BD_Hun_BrutalAxe_Release_02_Shock = 0.393443, BD_Hun_BrutalAxe_Release_03_Shock_01 = 0.393443, BD_Hun_BrutalAxe_Release_03_Shock_02 = 0.393443, B_TigerCannon_Normal = 1.6, B_TigerCannon_Explosion_Normal = 1.6, B_TigerCannon_Ultimate_01 = 0.08, B_LionHead_Start = 0.083333, B_LionHead_Start_Chaos = 0.083333, BD_GA_DuYan_Bow_Normal_P1_01 = 1.36744, BD_GA_DuYan_Bow_Normal_P3_01 = 0.930233, B_YouLongCha_Normal = 1.57424, BulletData_JinGua_RoAttack_03 = 0.550847, BulletData_TanLang_Normal_03 = 0.294118, BD_ZhuoBiDun_CounterAttack_Wave = 0.48, BD_ZhuoBiDun_CounterAttack_Wave_02 = 0.48, BD_ZhuoBiDun_CounterAttack_Wave_Sub = 0.48, BD_ZhuoBiDun_CounterAttack_Wave_Sub_02 = 0.48, BD_Hun_HuoLiuXing_DB_GroundFire_01 = 1.35135, BD_NiTouChe_Overlap_TurnAttack = 0.0816, BulletData_JinGua_ExtraAttack_02 = 2.22222, BD_Hun_JinGua_Release_03_Charge2 = 0.43, BD_Hun_JinGua_Release_03_Charge3 = 0.64, BulletData_TieKuangQuanTao_Charge_A_Lv2_02 = 0.83, BulletData_TieKuangQuanTao_Charge_AA_Lv2 = 0.83, BulletData_TieKuangQuanTao_Charge_AAA_Lv2 = 0.83, BD_Hun_BrutalAxe_Release_02_01 = 0.5, BD_Hun_BrutalAxe_Release_02_02 = 0.5, BD_Hun_BrutalAxe_Release_03_01 = 0.7, BD_Hun_BrutalAxe_Release_03_02 = 0.7, BD_Hun_BrutalAxe_Release_03_03 = 0.7, B_GA_UnnamedBow_Dash_L_01 = 0.72, B_GA_UnnamedBow_Dash_L_02 = 0.72, B_GA_UnnamedBow_Dash_L_03 = 0.72, B_GA_UnnamedBow_Dash_R_01 = 0.72, B_GA_UnnamedBow_Dash_R_02 = 0.72, BD_GA_Hun_Double_JueYing_C_Crow_Summon = 0.25, BD_GA_Hun_Double_JueYing_C_Crow_Near_Summon = 0.25, BD_GA_Hun_Double_JueYing_C_Sweep_Summon = 0.25, BD_GA_Hun_JueYing_C_End_Summon = 0.25, B_Hun_JueYing_C_01_Summon = 0.25, B_Hun_JueYing_C_02_Summon = 0.25, BulletData_TanLang_ExtraAttack_01 = 0.613426, BulletData_TanLang_ExtraAttack_02 = 0.8, B_GA_UnnamedBow_Dash_B_01 = 0.25 },
+segments = { JueYingClone = 0.25, B_Hun_Horizontal_BladeWave_Stand_01 = 1.75, B_Hun_Horizontal_BladeWave_Stand_02 = 1.75, B_Hun_Horizontal_BladeWave_DashIn_02 = 3.8, B_Hun_JigSaw_C_01 = 1.5, B_Hun_JigSaw_C_02 = 1.5, B_Hun_JigSaw_C_03 = 1.5, BD_Hun_BronzeSword_HoldB_Release_02_03 = 1.145, BD_Hun_BronzeSword_BA_02 = 1.5, TipsyLight = 0.72, TipsyHeavy = 0.71, DrunkHeavy = 1.63, ChaosFireHeavy = 1.5, BD_Hun_BrutalAxe_Release_01_01 = 0.67213, BD_Hun_BrutalAxe_Release_02_Shock = 0.393443, BD_Hun_BrutalAxe_Release_03_Shock_01 = 0.393443, BD_Hun_BrutalAxe_Release_03_Shock_02 = 0.393443, B_TigerCannon_Normal = 1.6, B_TigerCannon_Explosion_Normal = 1.6, B_TigerCannon_Ultimate_01 = 0.08, B_LionHead_Start = 0.083333, B_LionHead_Start_Chaos = 0.083333, BD_GA_DuYan_Bow_Normal_P1_01 = 1.36744, BD_GA_DuYan_Bow_Normal_P3_01 = 0.930233, B_YouLongCha_Normal = 1.57424, BulletData_JinGua_RoAttack_03 = 0.550847, BulletData_TanLang_Normal_03 = 0.294118, BD_ZhuoBiDun_CounterAttack_Wave = 0.48, BD_ZhuoBiDun_CounterAttack_Wave_02 = 0.48, BD_ZhuoBiDun_CounterAttack_Wave_Sub = 0.48, BD_ZhuoBiDun_CounterAttack_Wave_Sub_02 = 0.48, BD_Hun_HuoLiuXing_DB_GroundFire_01 = 1.35135, BD_NiTouChe_Overlap_TurnAttack = 0.0816, BulletData_JinGua_ExtraAttack_02 = 2.22222, BD_Hun_JinGua_Release_03_Charge2 = 0.43, BD_Hun_JinGua_Release_03_Charge3 = 0.64, BulletData_TieKuangQuanTao_Charge_A_Lv2_02 = 0.83, BulletData_TieKuangQuanTao_Charge_AA_Lv2 = 0.83, BulletData_TieKuangQuanTao_Charge_AAA_Lv2 = 0.83, BD_Hun_BrutalAxe_Release_02_01 = 0.5, BD_Hun_BrutalAxe_Release_02_02 = 0.5, BD_Hun_BrutalAxe_Release_03_01 = 0.7, BD_Hun_BrutalAxe_Release_03_02 = 0.7, BD_Hun_BrutalAxe_Release_03_03 = 0.7, B_GA_UnnamedBow_Dash_L_01 = 0.4176, B_GA_UnnamedBow_Dash_L_02 = 0.4176, B_GA_UnnamedBow_Dash_L_03 = 0.4176, B_GA_UnnamedBow_Dash_R_01 = 0.4176, B_GA_UnnamedBow_Dash_R_02 = 0.4176, BD_GA_Hun_Double_JueYing_C_Crow_Summon = 0.25, BD_GA_Hun_Double_JueYing_C_Crow_Near_Summon = 0.25, BD_GA_Hun_Double_JueYing_C_Sweep_Summon = 0.25, BD_GA_Hun_JueYing_C_End_Summon = 0.25, B_Hun_JueYing_C_01_Summon = 0.25, B_Hun_JueYing_C_02_Summon = 0.25, BulletData_TanLang_ExtraAttack_01 = 0.613426, BulletData_TanLang_ExtraAttack_02 = 0.8, B_GA_UnnamedBow_Dash_B_01 = 0.475 },
 moves = {
 
 -- ==== 黑伤双刃 · 空中（Air，3 招）
@@ -142,13 +142,13 @@ moves = {
   GA_Hun_BronzeSword_A_Draw_C = 0.82,
   GA_Hun_BronzeSword_A_Snap_C = 0.72,
   GA_Hun_BronzeSword_BA_C = 0.55,
-  GA_Hun_BronzeSword_BBB_C = 0.564,
+  GA_Hun_BronzeSword_BBB_C = 0.6768,
   GA_Hun_BronzeSword_BB_C = 0.318,
   GA_Hun_BronzeSword_B_C = 0.336,  -- 实测 n=1，一下约 87% 血
-  GA_Hun_BronzeSword_B_Dash_C = 0.462,
+  GA_Hun_BronzeSword_B_Dash_C = 0.6006,
   GA_Hun_BronzeSword_B_Hold_C = 0.5,
   GA_Hun_BronzeSword_B_Snap_C = 0.81,
-  GA_Hun_BronzeSword_C_C = 2.442,
+  GA_Hun_BronzeSword_C_C = 2.63736,
   GA_Hun_BronzeSword_SWT_C = 0.792,  -- 实测 n=3，一下约 13% 血
 
 -- ==== 刺骨混沌（Chaos，46 招）
@@ -1022,7 +1022,7 @@ moves = {
   GA_BrutalAxe_Sprint_C = 0.247,
 
 -- ==== 影之武装 · 操偶铃铛（CaoOuSiXian，1 招）
-  GA_CaoOuSiXian_Normal_01_C = 0.35,
+  GA_CaoOuSiXian_Normal_01_C = 0.0035,
 
 -- ==== 影之武装 · 独眼弓（DuYan，2 招）
   GA_DuYan_Bow_Laser_C = 0.266,
@@ -1043,7 +1043,7 @@ moves = {
   GA_Hun_HuoLiuXing_DB_C = 0.167265,
 
 -- ==== 影之武装 · 剑客召集令（JianKeZhaoJiLing，1 招）
-  GA_JianKeZhaoJiLing_Normal_01_C = 3.0,
+  GA_JianKeZhaoJiLing_Normal_01_C = 0.03,
 
 -- ==== 影之武装 · 长柄金瓜（JinGua，4 招）
   GA_JinGua_Air_C = 0.4248,
@@ -1052,7 +1052,7 @@ moves = {
   GA_JinGua_RoAttack_C = 0.649,
 
 -- ==== 影之武装 · 苦叶寺珠串（KuYeSiZhuChuan，1 招）
-  GA_KuYeSiZhuChuan_Normal_01_C = 0.35,
+  GA_KuYeSiZhuChuan_Normal_01_C = 0.0035,
 
 -- ==== 影之武装 · 烈焰狮头（LionHead，4 招）
   GA_LionHead_C = 1.08,

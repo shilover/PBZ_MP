@@ -1,0 +1,14 @@
+name=ranked
+version=0.36.0
+title=武林盟主（排位）
+titleEn=Ranked
+author=PBZ_MP
+game=pbz
+needsFornet=0.3.0
+needs=base>=0.36.0
+entry=init.lua
+api=2
+lobby=lobby_ranked.dll
+consent=@ranked
+adapter=pbz
+client=client.lua

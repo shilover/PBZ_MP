@@ -1,0 +1,10 @@
+name=royale
+version=0.36.0
+title=里武林（随机PvPvE）
+titleEn=Hidden Wulin (Random PvPvE)
+game=pbz
+needsFornet=0.3.0
+needs=base>=0.36.0,multi>=0.36.0
+entry=init.lua
+consent=@royale
+localstore=1

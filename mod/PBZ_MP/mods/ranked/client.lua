@@ -1,0 +1,570 @@
+-- ext/ranked/client.lua（原 pbz_ranked.lua）—— 武林盟主（排位）的客户端 Lua 部分（F4b；11-13 搬进排位扩展包，HANDOVER §273）。
+-- 排位规则就是影之刃零的对局规则（武器 / 饰品禁用、伤害倍率…），要碰适件内部，所以不走第三方扩展包的沙箱：manifest 写 adapter=pbz / client=client.lua，
+-- 只由影之刃零适件在这个包启用时加载（main.lua 的 RANKED 段）。包删了 / 停用 = 面板里没有任何排位的东西（方式、页、同意文案）。
+-- 从 main.lua 原样搬出：规则来源（lobby.txt 的 rk= / rkrules=，§110）、排行榜 / 账号 / 规则说明 / 统计四页（§110 / §175）、
+-- 客机复核 RKC（§179.3）、倒计时积分行 / 结算提示（§110 / §175）、"规则还没到"的提示、同意文案（0.34）。
+-- 经 fornet 的钩子接回：UI.addMode（方式 / 标签 / 开房按钮 / 主页行 / 同意键）、FMATCH.addRules（规则来源，kind = "locked"）、
+-- FMATCH.addRows（"cd" 积分行 / "idle" 结算提示）、FMATCH.addWire（rkd=）、FMATCH.on("mt")（客机复核）。
+-- 没有这个文件 = 面板没有武林盟主方式（联机程序照常，排位服务端照常）。联机程序那半（Ranked.cs / RankedLink.cs）在 F4c 搬成插件。
+-- 用法（main.lua）：RANKED = dofile("<模组>/ext/ranked/client.lua")({ out=, T=, NET=, MATCH=, RT=, UI=, NETUI=, FMATCH=, GUI=, netuiRead=, netuiCmd=, netuiFlash=, clipText=, lobbyAlive=, now=, VERSION=, WBAN=, ACC=, HUD_ROWS=, COL= })
+return function(ctx)
+local out, T, NET, MATCH, RT, UI, NETUI, FMATCH, GUI = ctx.out, ctx.T, ctx.NET, ctx.MATCH, ctx.RT, ctx.UI, ctx.NETUI, ctx.FMATCH, ctx.GUI
+local netuiRead, netuiCmd, netuiFlash, clipText, lobbyAlive, now, VERSION = ctx.netuiRead, ctx.netuiCmd, ctx.netuiFlash, ctx.clipText, ctx.lobbyAlive, ctx.now, ctx.VERSION
+local WBAN, ACC, HUD_ROWS = ctx.WBAN, ctx.ACC, ctx.HUD_ROWS
+local COL_LABEL, COL_ORANGE, COL_RED, COL_GRAY, COL_GREEN, COL_WHITE = ctx.COL.LABEL, ctx.COL.ORANGE, ctx.COL.RED, ctx.COL.GRAY, ctx.COL.GREEN, ctx.COL.WHITE
+local RK = {}
+if FMATCH and FMATCH.RFP and FMATCH.RFP.NAME then FMATCH.RFP.NAME.rk = { "武林盟主", "RANKED" } end     -- 11-13：规则指纹里 rk 的名字由排位扩展包给（基底是"定死的规则"）
+
+-- ---- 同意文案（0.34 二次确认；tools/gen_privacy.py 也从这张表生成隐私说明的这一节——格式别改）
+local RANKED_TEXT = {
+    ranked = { ver = 2,
+        zh = { "武林盟主（排位）除服务器大厅那些外，还会上传胜负 / 积分 / 常用武器统计和排位身份（本地密钥的哈希，不是任何平台账号）；", "排行榜公开显示昵称（可匿名、可改、可删，见隐私说明）；",
+               "排位规则由服务器定，模组会自动从这台服务器获得最新的数值平衡配置（数值表，只有数字）用于排位对局。" },
+        en = { "Ranked mode also uploads wins / losses / rating / favourite weapons and your ranked id (a hash of a local key, not a platform account);", "the public leaderboard shows your nickname (anonymise / rename / delete: see the privacy notice);",
+               "ranked rules are set by the server, and the mod automatically fetches its latest balance table (numbers only) for ranked matches." } },
+}
+local RANKED_PRIVACY_TITLE = { ranked = { "武林盟主（排位）", "Ranked" } }
+
+-- ---- 规则来源：lobby.txt 的 rk=1（当前连接方式是武林盟主）和 rkrules=bo=3;dm=150;…（服务器下发）。§110：这时 NET.bestOf / dmgPct / allBlock / flag
+-- 一律按 rkrules 返回，主机、客机一样，不看本机 rules.txt / 主机状态包。规则还没拿到（rk=1 但 rkrules 空）时不拿本机设置冒充：主机不让开局。
+-- rkrules 里缺的键按原版默认（NET.RK_DEF），坏值不认（NET.rkParse）
+function RK.lobby() return netuiRead(now()) end     -- lobby.txt（面板那套节流读取）；测试可以换成假的
+function RK.on()            -- 当前连接方式是武林盟主
+    local lb = RK.lobby()
+    return lb ~= nil and lb.rk == "1"
+end
+function RK.rules()         -- 规则表；不在排位 / 还没拿到 = nil
+    local lb = RK.lobby()
+    if not (lb and lb.rk == "1") then return nil end
+    return NET.rkParse(lb.rkrules)
+end
+function RK.waiting() return RK.on() and RK.rules() == nil end
+-- §179.4 禁用饰品由服务器 rkrules 的 accban= 定（"-" = 不禁）；服务器没发 = 默认名单（规则说明页用；取值走 NET.accBanOf → NET.locked()）
+function RK.accBan()
+    local lb = RK.lobby()
+    local v = lb and (lb.rkrules or ""):match("accban=([%w_,%-]+)")
+    return v and NET.accBanNorm(v) or NET.ACCBAN_RK
+end
+-- §180 禁用武器 / 影之武装：服务器 rkrules 发了 wpnban= / edgeban= 就按它（同 accban 的取法），没发 = 不禁（规则说明页用；取值走 WBAN.of → NET.locked()）
+function RK.wbanOf(kind)
+    local lb = RK.lobby()
+    local v = lb and (lb.rkrules or ""):match(kind .. "=([%w_,%-]+)")
+    return v and WBAN.norm(kind, v) or WBAN.DEF
+end
+-- §110 服务器的固定规则还没到，主机不开局（不拿本机房间设置冒充排位规则）：屏幕提示 / 日志
+function RK.waitRows()
+        local lb = RK.lobby() or {}
+        if lb.rkold == "1" then      -- §188 版本低于服务器的最低版本：规则永远不会到，直接说要升级
+            return { { c = string.format(T("为保护平衡性，请最少使用 v%s 版本", "FOR BALANCE, RANKED NEEDS v%s OR NEWER"), lb.rkminver or "?"),
+                       col = COL_RED, size = 1.4 },
+                     { c = string.format(T("你现在是 v%s，升级后才能打武林盟主", "YOU HAVE v%s - UPDATE TO PLAY RANKED"), VERSION), col = COL_GRAY } }
+        end
+        return { { c = T("正在从服务器获取排位规则", "WAITING FOR THE RANKED RULES"), col = COL_ORANGE, size = 1.4 },
+                 { c = T("拿到之前不能开局，稍等再按 F1", "CAN'T START YET - PRESS F1 AGAIN IN A MOMENT"), col = COL_GRAY } }
+end
+function RK.waitLog(kind)
+    return kind == "ready" and "武林盟主：还没拿到服务器的排位规则，不能准备开局" or "武林盟主：还没拿到服务器的排位规则，不能开局"
+end
+function RK.startLog(asClient)
+    if asClient then return string.format("武林盟主：用服务器定的固定规则（%s），不看主机的房间设置", tostring(NET.rkCache.s)) end
+    return string.format("武林盟主：用服务器定的固定规则（%s）", tostring(NET.rkCache.s))
+end
+-- 房间设置页顶上的说明（固定规则 / §188 最低版本 / 正在获取）
+function RK.headerItems(lb, items)
+        if RK.rules() then
+            items[#items + 1] = { label = T("武林盟主固定规则（服务器定）：", "RANKED RULES (SET BY THE SERVER):"), col = COL_LABEL }
+            if (lb.rkminver or "") ~= "" then      -- §188 服务器配了最低版本
+                items[#items + 1] = { label = string.format(T("为保护平衡性，请最少使用 v%s 版本", "FOR BALANCE, RANKED NEEDS v%s OR NEWER"), lb.rkminver), col = COL_LABEL }
+            end
+        elseif lb.rkold == "1" then
+            items[#items + 1] = { label = clipText(lb.rkerr or "", 40), col = COL_RED }
+        else
+            items[#items + 1] = { label = T("（正在从服务器获取排位规则…拿到前不能开局）", "(GETTING THE RANKED RULES FROM THE SERVER...)"), col = COL_ORANGE }
+        end
+end
+FMATCH.addRules({ name = "ranked", kind = "locked", priority = 10, active = RK.on, rules = RK.rules, waiting = RK.waiting,
+                  waitRows = RK.waitRows, waitLog = RK.waitLog, startLog = RK.startLog, headerItems = RK.headerItems,
+                  label = { "武林盟主固定规则", "RANKED FIXED RULES" },
+                  fixedTag = { "：武林盟主固定", ": RANKED, FIXED" },
+                  fixedMsg = { "武林盟主的规则由服务器固定，不能改", "RANKED RULES ARE FIXED BY THE SERVER" },
+                  fpNote = { "（本场武林盟主可能不计分，请双方更新）", " (RANKED MAY NOT COUNT - BOTH UPDATE)" } })
+
+-- §110 用户 2026-11-06"对局的过程看不到我的积分变化么"：倒计时里显示我的积分；打完联机程序收到服务器的结算（rkres=）后
+-- 屏幕上提示一次。rkme=<分数>|<名次>|<胜>|<负>|<称号>|<赛季>；rkres=<序号>|<胜 1 / 负 0 / 作废 ->|<变化>|<分数>|<名次>|<ok / cap / void>
+function RK.scoreRow()
+    local lb = RK.lobby()
+    if not (lb and lb.rk == "1") then return nil end
+    local sc, rank, _, _, title = (lb.rkme or ""):match("^(%-?%d+)|(%d*)|(%d*)|(%d*)|([^|]*)")
+    if not sc then return nil end
+    local s = string.format(T("武林盟主 · 我的积分 %s", "RANKED · RATING %s"), sc)
+    if (tonumber(rank) or 0) > 0 then s = s .. string.format(T("（第 %s 名）", " (#%s)"), rank) end
+    if title and title ~= "" then s = "【" .. title .. "】" .. s end
+    return { c = s, col = COL_LABEL, size = 0.75 }
+end
+RK.resSeen = nil       -- 上次看到的 rkres=（第一次读到的只记下、不提示：那是之前打的）
+function RK.resultRows()
+    local lb = RK.lobby()
+    local r = lb and lb.rkres or ""
+    if RK.resSeen == nil then RK.resSeen = r; return nil end
+    if r == RK.resSeen or r == "" then return nil end
+    RK.resSeen = r
+    local _, win, d, sc, rank, code = r:match("^(%d+)|([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)")
+    if not code then return nil end
+    out("武林盟主结算：%s %s，现在 %s（第 %s 名）", code, d, sc, rank)
+    local tail = (tonumber(rank) or 0) > 0 and string.format(T("现在 %s · 第 %s 名", "NOW %s · #%s"), sc, rank)
+                 or string.format(T("现在 %s", "NOW %s"), sc)
+    if code == "void" then
+        return { { c = T("本局作废", "MATCH VOID"), col = COL_ORANGE, size = 1.6 },
+                 { c = T("两边报的结果对不上，不计分", "THE REPORTS DISAGREED - NOT RATED"), col = COL_LABEL } }
+    elseif code == "rules" or code == "oldmod" then     -- §210 规则指纹：不计分，写清楚不是封号
+        return { { c = T("本局不计分", "NOT RATED"), col = COL_GRAY, size = 1.6 },
+                 { c = code == "rules" and T("双方规则不一致（不是封号）", "THE TWO PLAYERS RAN DIFFERENT RULES (NOT A BAN)")
+                       or T("一方模组太旧、没报规则（不是封号），请更新", "ONE PLAYER'S MOD IS OUTDATED (NOT A BAN) - BOTH PLEASE UPDATE"), col = COL_LABEL },
+                 { c = tail, col = COL_LABEL, size = 0.75 } }
+    elseif code == "cap" then
+        return { { c = T("本局不计分", "NOT RATED"), col = COL_GRAY, size = 1.6 },
+                 { c = T("今天和这位对手已经记了 3 场", "ALREADY 3 RATED MATCHES WITH THIS OPPONENT TODAY"), col = COL_LABEL },
+                 { c = tail, col = COL_LABEL, size = 0.75 } }
+    end
+    -- §179 不认识的 code（以后服务端加的）：分数没变 = 当不计分显示、带上 code；分数变了照常显示变化（原因行换成 code，不再按 ±16 猜）
+    local known = code == "" or code == "ok"      -- 空 = 旧格式没有 code 段，当计分
+    local delta = tonumber((tostring(d):gsub("^%+", "")))
+    if not known and (delta or 0) == 0 then
+        return { { c = T("本局不计分", "NOT RATED"), col = COL_GRAY, size = 1.6 },
+                 { c = string.format(T("服务器说明：%s", "SERVER NOTE: %s"), code), col = COL_LABEL },
+                 { c = tail, col = COL_LABEL, size = 0.75 } }
+    end
+    local rows = { { c = string.format(T("武林盟主积分 %s", "RATING %s"), d), col = win == "1" and COL_GREEN or COL_RED, size = 1.8 } }
+    local why = known and RK.why(win, d)
+             or code == "dispute" and T("判定有异议，已记录（积分照常）", "A RESULT DISPUTE WAS LOGGED (RATING UNAFFECTED)")     -- §179.3
+             or string.format(T("服务器说明：%s", "SERVER NOTE: %s"), code)
+    if why then rows[#rows + 1] = { c = why, col = COL_LABEL, size = 0.75 } end
+    rows[#rows + 1] = { c = tail, col = COL_LABEL }
+    return rows
+end
+-- §175 结算提示里"为什么是这个数"（内测反馈"加分减分机制不明确"）。服务器（pbz-ranked.mjs）用 Elo、K = 32：
+-- 变化 = round(32 ×（1 − 赢家的期望胜率）)，同分是 16，所以光看变化比 16 大还是小就知道赛前谁分高，不用服务器多发对手分数
+RK.EVEN = 16
+function RK.why(win, d)
+    local n = tonumber((tostring(d or ""):gsub("^%+", "")))
+    if not n or n == 0 or (win ~= "1" and win ~= "0") then return nil end
+    n = math.abs(n)
+    local even = RK.EVEN
+    local s
+    if n == even then s = T("双方分数相近", "EVENLY RATED")
+    elseif (win == "1") == (n > even) then s = T("对手分比你高", "OPPONENT WAS RATED HIGHER")
+    else s = T("对手分比你低", "OPPONENT WAS RATED LOWER") end
+    if n ~= even then
+        s = s .. (win == "1" and (n > even and T("，多加", ", MORE GAINED") or T("，少加", ", LESS GAINED"))
+                                  or (n > even and T("，多扣", ", MORE LOST") or T("，少扣", ", LESS LOST")))
+    end
+    return s .. string.format(T("（同分是 ±%d）", " (EVEN = ±%d)"), even)
+end
+FMATCH.addRows("cd", RK.scoreRow)          -- 倒计时：我的积分 / 名次
+FMATCH.addRows("idle", RK.resultRows)      -- 回自由活动：上一局的结算
+
+-- §179.3 武林盟主客机复核（方案 A1；用户 11-09"先只记争议不作废"）：对局流程全由主机定，改过的主机可以每回合都判自己赢。
+-- 客机对照自己知道的事实：主机判我输的回合——倒下判的：我这回合真倒下过没有（MATCH.dead）；时间到判的：主机说我受的伤（rtime 的 c）
+-- 比我自己记的（RT.taken）多出 RKC.TOL 以上；打完时主机的分比我看到它赢的回合多。对不上的次数经状态包 rkd=<对局>:<次数> 给联机程序，
+-- 联机程序上报时 why 写 dsp:<次数>，服务器只记下来（积分照常）。rtime 是可靠事件、可能比 mt= 的 rend 晚到，所以 rend 后等 RKC.WAIT 秒再判
+local RKC = { WAIT = 1.5, TOL = 50, TOL_PCT = 0.2, id = nil, n = 0, seenH = 0, pend = nil, done = {}, ended = false }
+function RKC.reset(id) RKC.id, RKC.n, RKC.seenH, RKC.pend, RKC.done, RKC.ended = id, 0, 0, nil, {}, false end
+function RKC.judge(rd, w)
+    RKC.done[rd] = true
+    if w ~= "h" then return end
+    RKC.seenH = RKC.seenH + 1
+    local bad, why
+    if RT.info and RT.info.round == rd then
+        local mine = RT.round == rd and RT.taken or nil
+        local claim = RT.info.c or 0
+        bad = mine and claim > mine + math.max(RKC.TOL, mine * RKC.TOL_PCT)
+        why = string.format("时间到，主机说我受伤 %.0f、我记的 %s", claim, mine and string.format("%.0f", mine) or "?")
+    else
+        bad = MATCH.dead ~= rd
+        why = "主机判我倒下，我这边没倒"
+    end
+    if bad then
+        RKC.n = RKC.n + 1
+        out("!! 武林盟主复核：第 %d 回合主机判我输，对不上（%s），记一次争议（共 %d）", rd, why, RKC.n)
+    end
+end
+function RKC.follow(s, rd, hs, w, id, tn)
+    if RKC.id ~= id then RKC.reset(id) end
+    if s == "rend" and not RKC.done[rd] and not (RKC.pend and RKC.pend.rd == rd) then RKC.pend = { rd = rd, w = w, at = tn } end
+    local p = RKC.pend
+    if p and (tn - p.at >= RKC.WAIT or s ~= "rend" or rd ~= p.rd) then RKC.pend = nil; RKC.judge(p.rd, p.w) end
+    if s == "end" and not RKC.ended then
+        RKC.ended = true
+        if hs > RKC.seenH then
+            RKC.n = RKC.n + 1
+            out("!! 武林盟主复核：主机报 %d 分，我只看到它赢了 %d 回合，记一次争议（共 %d）", hs, RKC.seenH, RKC.n)
+        end
+    end
+end
+function RKC.wire()
+    if MATCH.role ~= "client" or RKC.id ~= MATCH.id or RKC.n == 0 then return "-" end
+    return string.format("%d:%d", RKC.id, RKC.n)
+end
+
+-- 客机：跟随主机的 mt。返回 false 表示没有要跟随的对局
+FMATCH.addWire(function() return "rkd=" .. RKC.wire() .. "\n" end)     -- §179.3 客机复核对不上的次数（联机程序上报时带上）
+FMATCH.on("mt", function(st, rd, hs, w, id, tn) if RK.rules() and id == MATCH.id then RKC.follow(st, rd, hs, w, id, tn) end end)     -- §179.3
+
+-- ---- §110 武林盟主：排行榜页（NETUI.page = "rank"）和排位账号页（"rankkey"）。数据全是联机程序写的 lobby.txt：
+--   rkme=<分数>|<名次>|<胜>|<负>|<称号>|<赛季>（名次 0 = 还没打过计分局）、rktop=<赛季>|<页>|<总页数>、rkn=<本页行数>、
+--   rkt1..rkt10=<名次>|<昵称>|<分数>|<胜>|<负>|<称号>、rknote=上一局结果一句话、rkerr=错误提示（这几行的 | 是字段分隔）。
+-- 打开 / 翻页时发 cmd=ranktop page=N（不等回话：数据到了列表自己换上，5 秒内页码对不上显示"正在获取"）
+NETUI.RANK_WAIT = 5.0
+function NETUI.rankMe(lb)
+    local sc, rk, w, l, title, season = (lb.rkme or ""):match("^(%-?%d+)|(%d+)|(%d+)|(%d+)|([^|]*)|([^|]*)$")
+    if not sc then return nil end
+    return { score = tonumber(sc), rank = tonumber(rk), w = tonumber(w), l = tonumber(l), title = title, season = season }
+end
+function NETUI.rankTop(lb)       -- 赛季, 页, 总页数（还没有 = nil）
+    local season, pg, pages = (lb.rktop or ""):match("^([^|]*)|(%d+)|(%d+)$")
+    if not season then return nil end
+    return season, tonumber(pg), math.max(1, tonumber(pages))
+end
+function NETUI.rankRows(lb)
+    local rows = {}
+    for i = 1, math.min(tonumber(lb.rkn) or 0, 10) do
+        -- 昵称里万一带 |：昵称取中间贪心那段，后面四段从右往左认
+        local rk, nick, sc, w, l, title = (lb["rkt" .. i] or ""):match("^(%d+)|(.*)|(%-?%d+)|(%d+)|(%d+)|([^|]*)$")
+        if rk then
+            -- 用户 2026-11-06"排行榜里能额外显示这个玩家使用率最高的武器么"：rkw<i> 和 rkt<i> 一一对应（空 = 还没有统计）
+            rows[#rows + 1] = { rank = tonumber(rk), nick = nick, score = tonumber(sc), w = tonumber(w), l = tonumber(l), title = title,
+                                wpn = lb["rkw" .. i] or "" }
+        end
+    end
+    return rows
+end
+function NETUI.rankLine(r)
+    return (r.title ~= "" and ("【" .. r.title .. "】") or "") .. clipText(r.nick, 16)
+        .. string.format(T("  %d 分  %d 胜 %d 负", "  %d PTS  %dW %dL"), r.score, r.w, r.l)
+        .. ((r.wpn or "") ~= "" and ("  · " .. clipText(r.wpn, 8)) or "")
+end
+function NETUI.openRank(pg)
+    pg = math.max(1, pg or 1)
+    NETUI.page, NETUI.rankWant = "rank", { pg = pg, at = now() }
+    netuiCmd("ranktop", "page=" .. pg .. "\n")
+end
+-- 我的排位信息一行（主页 / 排行榜页都用）
+function NETUI.rankMeItem(lb)
+    local me = NETUI.rankMe(lb)
+    if not me then return { label = T("还没连上排位服务器", "NOT CONNECTED TO THE RANKED SERVER YET"), col = COL_ORANGE } end
+    local pos = me.rank > 0 and string.format(T("第 %d 名", "#%d"), me.rank) or T("还没打过计分局", "NO RANKED MATCH YET")
+    return { label = (me.title ~= "" and ("【" .. me.title .. "】") or "")
+                 .. string.format(T("我：%d 分  %s  %d 胜 %d 负  赛季 %s", "ME: %d PTS  %s  %dW %dL  SEASON %s"), me.score, pos, me.w, me.l, me.season)
+                 -- §179.2 本赛季作废次数（lobby.txt 的 rkvoid，服务器 RME 第 10 段；0 / 旧服务端没有 = 不显示）。只显示、不扣分
+                 .. ((tonumber(lb.rkvoid) or 0) > 0 and string.format(T("  作废 %d", "  VOID %d"), tonumber(lb.rkvoid)) or ""),
+             col = me.title ~= "" and COL_LABEL or COL_WHITE }
+end
+-- 规则没到 / 上一局结果 / 错误：说明行（主页、排行榜页）
+function NETUI.rankInfo(lb, items)
+    if (lb.rkrules or "") == "" and lb.rkold ~= "1" then     -- §188 版本太旧：下面 rkerr 那行说要升级，不说"正在获取"
+        items[#items + 1] = { label = T("（正在从服务器获取排位规则…拿到前不能开局）", "(GETTING THE RANKED RULES FROM THE SERVER...)"), col = COL_ORANGE }
+    end
+    if (lb.rknote or "") ~= "" then items[#items + 1] = { label = clipText(lb.rknote, 40), col = COL_GREEN } end
+    if (lb.rkerr or "") ~= "" then items[#items + 1] = { label = clipText(lb.rkerr, 40), col = COL_RED } end
+end
+-- §129 NETUI.upnpInfo（UPnP 结果）是基底功能，§278 搬回 fornet_ui.lua（以前在这里 → 排位包停用时房间面板每帧报 nil）
+-- 排行榜页的行。文字面板（屏幕文字最多 HUD_ROWS 行）两个人挤一行，鼠标面板一人一行
+function NETUI.rankItems(lb, tn, items, toPage)
+    items[#items + 1] = NETUI.rankMeItem(lb)
+    if (lb.cfgh or "") == "" then     -- 0.34 数值表不再自动下发；排位例外（用户 11-12）：同意过武林盟主就自动拉（联机程序每 5 分钟 CFGQ 一次），这里只提示
+        items[#items + 1] = { label = T("（排位按服务器数值表记分，稍等几秒）", "(RANKED USES THE SERVER TABLE: FETCHING IT AUTOMATICALLY, A FEW SECONDS)") }
+    end
+    NETUI.rankInfo(lb, items)
+    local want = NETUI.rankWant or { pg = 1, at = -100 }
+    if tn < want.at then want.at = tn end
+    local season, pg, pages = NETUI.rankTop(lb)
+    local rows = season and NETUI.rankRows(lb) or {}
+    local myRank = (NETUI.rankMe(lb) or {}).rank
+    if not season or (pg ~= want.pg and tn - want.at < NETUI.RANK_WAIT) then
+        items[#items + 1] = { label = T("（正在获取排行榜…）", "(LOADING THE LEADERBOARD...)") }
+    elseif #rows == 0 then
+        items[#items + 1] = { label = T("（这个赛季还没有人上榜）", "(NOBODY ON THE BOARD THIS SEASON YET)") }
+    else
+        local gui = GUI.on and not GUI.failed
+        local i = 1
+        while i <= #rows do
+            local r, r2 = rows[i], (not gui) and rows[i + 1] or nil
+            local line = string.format("%2d. ", r.rank) .. NETUI.rankLine(r)
+            if r2 then line = line .. "    " .. string.format("%2d. ", r2.rank) .. NETUI.rankLine(r2) end
+            local titled = r.title ~= "" or (r2 and r2.title ~= "")
+            local mine = myRank and myRank > 0 and (r.rank == myRank or (r2 and r2.rank == myRank))
+            items[#items + 1] = { label = line, col = titled and COL_LABEL or mine and COL_GREEN or COL_WHITE }
+            i = i + (r2 and 2 or 1)
+        end
+    end
+    pg, pages = pg or want.pg, pages or 1
+    NETUI.rankShown = { season = season, pg = pg, pages = pages }
+    items[#items + 1] = { label = T("排位账号（导出 / 导入密钥）…", "RANKED ACCOUNT (EXPORT / IMPORT KEY)..."), act = toPage("rankkey") }
+    if pg < pages then
+        items[#items + 1] = { label = T("下一页", "NEXT PAGE"), nav = "next", act = function() NETUI.openRank(pg + 1); NETUI.sel = 1 end }
+    end
+    if pg > 1 then
+        items[#items + 1] = { label = T("上一页", "PREVIOUS PAGE"), nav = "prev", act = function() NETUI.openRank(pg - 1); NETUI.sel = 1 end }
+    end
+    items[#items + 1] = { label = T("返回", "BACK"), nav = "back", act = toPage("main") }
+end
+-- 排位账号页：本机随机密钥 = 排位身份（net/rank_key.txt，联机程序管）。导入会换成剪贴板里的账号，要 3 秒内点两次
+function NETUI.rankKeyItems(lb, tn, items, toPage)
+    items[#items + 1] = { label = T("排位身份是本机密钥（不是平台账号）；换电脑：导出 / 导入", "YOUR RANKED ID IS A RANDOM KEY ON THIS PC. EXPORT HERE, IMPORT ON THE NEW PC") }
+    items[#items + 1] = { label = T("密钥等于账号，别发给别人", "THE KEY IS YOUR ACCOUNT - DON'T SHARE IT"), col = COL_ORANGE }
+    items[#items + 1] = { label = T("导出密钥（复制到剪贴板）", "EXPORT KEY (COPY TO CLIPBOARD)"),
+                          act = function()
+                              netuiCmd("rankexport")
+                              netuiFlash(T("排位密钥已复制到剪贴板", "RANKED KEY COPIED TO THE CLIPBOARD"))
+                          end }
+    local armed = NETUI.rkImportArm and tn - NETUI.rkImportArm <= 3 and tn >= NETUI.rkImportArm
+    items[#items + 1] = { label = armed and T("再点一次：确定换账号", "CLICK AGAIN TO SWITCH TO THE KEY IN THE CLIPBOARD")
+                                      or T("从剪贴板导入密钥…", "IMPORT KEY FROM CLIPBOARD..."),
+                          act = function()
+                              local t = now()
+                              if not (NETUI.rkImportArm and t - NETUI.rkImportArm <= 3 and t >= NETUI.rkImportArm) then
+                                  NETUI.rkImportArm = t
+                                  netuiFlash(T("会换成剪贴板里的账号，3 秒内再点一次", "THIS SWITCHES ACCOUNTS - CLICK AGAIN WITHIN 3 S"), COL_ORANGE)
+                                  return
+                              end
+                              NETUI.rkImportArm = nil
+                              netuiCmd("rankimport")
+                              netuiFlash(T("已让联机程序从剪贴板导入密钥", "IMPORTING THE KEY FROM THE CLIPBOARD"))
+                          end }
+    if (lb.rkerr or "") ~= "" then items[#items + 1] = { label = clipText(lb.rkerr, 40), col = COL_RED } end
+    items[#items + 1] = { label = T("返回", "BACK"), act = function() NETUI.openRank((NETUI.rankShown or {}).pg or 1) end }
+end
+-- §175 武林盟主规则说明页（NETUI.page = "rankrules"，用户：内测反馈"加分减分机制不明确"）。内容按服务端 pbz-ranked.mjs 写的
+-- （Elo K=32 起始 1000、两边上报对上才记、同一对人每天前 3 场、满 5 场的第一名是盟主、按月换赛季），服务端改了这里要跟着改；
+-- 固定规则那页按服务器发的 RRULES（RK.rules()）现拼。每页最多 NETUI.RULES_LINES 行（文字面板还要放标题 / 状态 / 翻页 / 说明）
+NETUI.RULES_LINES = 11
+function NETUI.rulesPages(r)
+    local function onOff(v) return v == 1 and { "开", "ON" } or { "关", "OFF" } end
+    local fixed
+    if r then
+        local acc = ({ [0] = { "各自原样", "AS EQUIPPED" }, { "一律未强化", "ALL UNREFINED" }, { "一律强化满", "ALL FULLY REFINED" }, { "失效", "DISABLED" } })[r.acc]
+                    or { "?", "?" }
+        fixed = {
+            { string.format("%d 局 %d 胜；伤害 %d%%", r.bo, r.bo // 2 + 1, r.dm), string.format("BEST OF %d; DAMAGE %d%%", r.bo, r.dm) },
+            { "血瓶：" .. (r.med == 1 and "能用" or "禁用"), "HEALING POTIONS: " .. (r.med == 1 and "ALLOWED" or "BANNED") },
+            { "标准数值：" .. onOff(r.std)[1] .. (r.std == 1 and "（属性统一，不看养成）" or ""),
+              "STANDARD STATS: " .. onOff(r.std)[2] .. (r.std == 1 and " (SAME STATS FOR ALL)" or "") },
+            { "饰品：" .. acc[1] .. ((r.accn or 6) < 6 and ("，只生效前 " .. r.accn .. " 件") or ""),
+              "ACCESSORIES: " .. acc[2] .. ((r.accn or 6) < 6 and (", FIRST " .. r.accn .. " ONLY") or "") },
+            { "禁用饰品：" .. ACC.banText(RK.accBan(), 1), "BANNED ACCESSORIES: " .. ACC.banText(RK.accBan(), 2) },   -- §176 / §179.4 服务器 accban=（没发 = 默认名单）
+            { "武器平衡：" .. onOff(r.bal)[1] .. "；红蓝光反击：" .. onOff(r.ctr)[1], "WEAPON BALANCE: " .. onOff(r.bal)[2] .. "; COUNTERS: " .. onOff(r.ctr)[2] },
+            { "全部可格挡：" .. onOff(r.ab)[1] .. "；对手位置严格跟随：" .. onOff(r.npos)[1], "ALL BLOCKABLE: " .. onOff(r.ab)[2] .. "; STRICT POSITION: " .. onOff(r.npos)[2] },
+            { string.format("精纯杀气获取 %d%%，开局精纯杀气 %d", r.ultx, r.ult0), string.format("ULTIMATE GAIN %d%%, START WITH %d", r.ultx, r.ult0) },
+            { string.format("开局暗源 %d，", r.sp0) .. (r.resm == 1 and "每局重置" or "每场只给一次"),
+              string.format("START WITH %d EDGE CHARGES, ", r.sp0) .. (r.resm == 1 and "EVERY ROUND" or "ONCE PER MATCH") },
+            { (r.tl or 0) > 0 and string.format("每局限时 %d 秒，到时受伤多的判负", r.tl) or "每局不限时",
+              (r.tl or 0) > 0 and string.format("%ds PER ROUND; MORE DAMAGE TAKEN LOSES", r.tl) or "NO ROUND TIME LIMIT" },   -- §173
+            { "自己的房间设置在武林盟主里不起作用", "YOUR OWN ROOM RULES DON'T APPLY HERE" },
+        }
+        for _, k in ipairs(WBAN.KINDS) do     -- §180 服务器 rkrules 发了 wpnban= / edgeban= 才有这行（没发 = 不禁）
+            local b, kn = RK.wbanOf(k), WBAN.KIND_NAME[k]
+            if b ~= "-" then table.insert(fixed, #fixed, { "禁用" .. kn[1] .. "：" .. WBAN.text(k, b, 1), "BANNED " .. kn[2] .. "S: " .. WBAN.text(k, b, 2) }) end
+        end
+    else
+        fixed = { { "（正在从服务器获取规则…）", "(GETTING THE RULES FROM THE SERVER...)" } }
+    end
+    return {
+        { title = { "怎么加减分", "HOW RATING CHANGES" }, lines = {
+            { "新账号 1000 分。一场 = 3 局 2 胜，打完记一次", "NEW ACCOUNTS START AT 1000. RATED ONCE PER MATCH" },
+            { "用 Elo 算（K = 32）：赢家加的 = 输家扣的", "ELO, K = 32: THE WINNER GAINS WHAT THE LOSER LOSES" },
+            { "加减多少只看两人赛前的分差：", "THE AMOUNT DEPENDS ONLY ON THE RATING GAP:" },
+            { "  同分：赢 +16 / 输 -16", "  EVEN: WIN +16 / LOSE -16" },
+            { "  对手高 100：赢 +20 / 输 -12", "  OPPONENT 100 HIGHER: WIN +20 / LOSE -12" },
+            { "  对手高 200：赢 +24 / 输 -8", "  OPPONENT 200 HIGHER: WIN +24 / LOSE -8" },
+            { "  对手低 100：赢 +12 / 输 -20", "  OPPONENT 100 LOWER: WIN +12 / LOSE -20" },
+            { "  对手低 200：赢 +8 / 输 -24", "  OPPONENT 200 LOWER: WIN +8 / LOSE -24" },
+            { "  差 400 以上：赢低分的只 +3 左右", "  400+ APART: BEATING THE LOWER ONE IS ~+3" },
+            { "2:0 和 2:1 一样；没有连胜加成", "2-0 AND 2-1 COUNT THE SAME; NO STREAK BONUS" },
+        } },
+        { title = { "什么时候记分", "WHEN A MATCH COUNTS" }, lines = {
+            { "两边各自向服务器报胜负，对得上才记", "BOTH SIDES REPORT; RATED ONLY IF THEY AGREE" },
+            { "两边都说自己赢 → 作废，不加不减", "BOTH CLAIM THE WIN -> VOID, NO CHANGE" },
+            { "倒计时开始就算开场。之后认输、退出、", "THE MATCH STARTS AT THE COUNTDOWN. AFTER THAT," },
+            { "  断开联机 = 这场输", "  SURRENDER / LEAVE / DISCONNECT = LOSS" },
+            { "联机断了：两边都报赢，服务器看", "LINK LOST: BOTH REPORT A WIN; WHOEVER'S" },
+            { "  谁的心跳先停（早 3 秒以上）谁输；", "  HEARTBEAT STOPPED 3+ S EARLIER LOSES;" },
+            { "  分不出看断线时比分：领先的赢，平分作废", "  ELSE THE SCORE AT THE DROP: LEADER WINS, TIE = VOID" },
+            { "客机会复核主机的判定，对不上只记录、积分照常", "THE GUEST CHECKS THE HOST'S CALLS; DISPUTES ARE LOGGED" },
+            { "对方直接关游戏没报：等 3 分钟按你报的算", "OPPONENT NEVER REPORTS: YOURS COUNTS AFTER 3 MIN" },
+            { "同一对人每天（北京时间）只记前 3 场，", "SAME TWO PLAYERS: ONLY 3 RATED MATCHES A DAY" },
+            { "  之后照打不计分", "  (BEIJING TIME); MORE ARE UNRATED" },
+        } },
+        { title = { "排行榜、盟主、赛季", "BOARD, CHAMPION, SEASONS" }, lines = {
+            { "打过 1 场计分局就上榜：按分数排，", "1 RATED MATCH PUTS YOU ON THE BOARD: BY RATING," },
+            { "  同分比胜场多、再比负场少", "  THEN MORE WINS, THEN FEWER LOSSES" },
+            { "第一名且打满 5 场计分局 = 武林盟主：", "#1 WITH 5+ RATED MATCHES IS THE CHAMPION:" },
+            { "  名字前加【武林盟主】，房间置顶", "  TITLE BEFORE THE NAME, ROOM LISTED FIRST" },
+            { "第一名不满 5 场时暂时没有盟主（不让给第二）", "#1 UNDER 5 MATCHES: NO CHAMPION (NOT PASSED ON)" },
+            { "每月 1 日（北京时间）换赛季：", "NEW SEASON ON THE 1ST (BEIJING TIME):" },
+            { "  所有人回 1000 分、胜负清零，前三名进历届盟主", "  ALL BACK TO 1000, TOP 3 GO TO THE HALL OF FAME" },
+            { "不计分 / 作废的局不算胜负，也不进统计", "UNRATED / VOID MATCHES DON'T COUNT ANYWHERE" },
+            { "作废次数显示在\"我\"那一行（只显示、不扣分）", "YOUR VOID COUNT IS SHOWN (NO PENALTY)" },
+            { "账号是本机密钥，换电脑去排位账号页导出 / 导入", "YOUR ACCOUNT IS A LOCAL KEY: EXPORT / IMPORT IT" },
+        } },
+        { title = { "固定规则（服务器定，所有人一样）", "FIXED RULES (SET BY THE SERVER)" }, lines = fixed },
+    }
+end
+function NETUI.rulesItems(lb, tn, items, toPage)
+    local pages = NETUI.rulesPages(RK.rules())
+    local pg = math.min(math.max(1, NETUI.rulesPg or 1), #pages)
+    local p = pages[pg]
+    NETUI.rulesPg, NETUI.rulesShown = pg, { pg = pg, pages = #pages, title = p.title }
+    for i = 1, math.min(#p.lines, NETUI.RULES_LINES) do
+        local ln = p.lines[i]
+        items[#items + 1] = { label = T(ln[1], ln[2]), col = COL_WHITE }
+    end
+    if pg < #pages then
+        items[#items + 1] = { label = T("下一页", "NEXT PAGE"), nav = "next", act = function() NETUI.rulesPg = pg + 1; NETUI.sel = 1 end }
+    end
+    if pg > 1 then
+        items[#items + 1] = { label = T("上一页", "PREVIOUS PAGE"), nav = "prev", act = function() NETUI.rulesPg = pg - 1; NETUI.sel = 1 end }
+    end
+    items[#items + 1] = { label = T("返回", "BACK"), nav = "back", act = toPage("main") }
+end
+-- §110 武林盟主：武器与招式统计页（NETUI.page = "rankstat"）。数据是联机程序写的 lobby.txt（只在 rk=1 时有）：
+--   rkstat=<种类>|<赛季>|<页>|<总页数>|<本赛季计入的人次>（种类 w 武器 / e 影之武装 / m 招式；还没拿到 = 空）、rksn=<本页行数>、
+--   rks1..rks10：w / e = <名字>|<用了几人次>|<使用率%>|<胜率%>；m = <招式名>|<放出次数>|<命中率%>|<被格挡%>|<平均伤害>（| 是字段分隔）。
+-- 打开 / 换种类 / 翻页时发 cmd=rankstat kind=<w|e|m> page=N（同排行榜页：不等回话，5 秒内种类 / 页对不上显示"正在获取统计"）
+NETUI.STAT_KINDS = { "w", "e", "m" }
+NETUI.STAT_NAME = { w = { "武器", "WEAPONS" }, e = { "影之武装", "PHANTOM EDGES" }, m = { "招式", "MOVES" } }
+function NETUI.statTop(lb)       -- { kind, season, pg, pages, n }（还没有 = nil）
+    local k, season, pg, pages, n = (lb.rkstat or ""):match("^([wem])|([^|]*)|(%d+)|(%d+)|(%d+)$")
+    if not k then return nil end
+    return { kind = k, season = season, pg = tonumber(pg), pages = math.max(1, tonumber(pages)), n = tonumber(n) }
+end
+function NETUI.statRows(lb, kind)
+    local rows = {}
+    for i = 1, math.min(tonumber(lb.rksn) or 0, 10) do
+        local s = lb["rks" .. i] or ""
+        -- 名字里万一带 |：名字取前面贪心那段，后面的数字段从右往左认
+        if kind == "m" then
+            local name, cnt, hit, blk, dmg = s:match("^(.*)|(%d+)|([^|]*)|([^|]*)|([^|]*)$")
+            if name then rows[#rows + 1] = { name = name, cnt = tonumber(cnt), hit = tonumber(hit), blk = tonumber(blk), dmg = tonumber(dmg) } end
+        else
+            local name, cnt, use, win = s:match("^(.*)|(%d+)|([^|]*)|([^|]*)$")
+            if name then rows[#rows + 1] = { name = name, cnt = tonumber(cnt), use = tonumber(use), win = tonumber(win) } end
+        end
+    end
+    return rows
+end
+-- 百分比 / 均伤：整数不带小数，否则一位小数；没给 = "-"
+function NETUI.statNum(v)
+    if not v then return "-" end
+    return v == math.floor(v) and string.format("%d", v) or string.format("%.1f", v)
+end
+-- 一条统计：{ label, col }。武器 / 影之武装按胜率上色（≥ 50 绿、< 50 红），招式白
+function NETUI.statLine(r, kind)
+    local f = NETUI.statNum
+    if kind == "m" then
+        return { label = clipText(r.name, 18) .. string.format(T("  放出 %d  命中 %s%%  被格挡 %s%%  均伤 %s", "  USED %d  HIT %s%%  BLOCKED %s%%  AVG DMG %s"),
+                                                             r.cnt, f(r.hit), f(r.blk), f(r.dmg)), col = COL_WHITE }
+    end
+    return { label = clipText(r.name, 14) .. string.format(T("  使用率 %s%%  胜率 %s%%（%d 人次）", "  USE %s%%  WIN %s%% (%d)"), f(r.use), f(r.win), r.cnt),
+             col = not r.win and COL_WHITE or r.win >= 50 and COL_GREEN or COL_RED }
+end
+function NETUI.openStat(kind, pg)
+    kind = NETUI.STAT_NAME[kind or ""] and kind or (NETUI.statWant or {}).kind or "w"
+    pg = math.max(1, pg or 1)
+    NETUI.page, NETUI.statWant = "rankstat", { kind = kind, pg = pg, at = now() }
+    netuiCmd("rankstat", "kind=" .. kind .. "\npage=" .. pg .. "\n")
+end
+-- 统计页的行。第一行是种类（鼠标面板画成一排标签页 it.tabs，文字面板 End 换下一种）；文字面板屏幕文字最多 HUD_ROWS 行：
+-- 赛季 / 人次那句并进种类行，一页 10 条一条一行
+function NETUI.statItems(lb, tn, items, toPage)
+    local gui = GUI.on and not GUI.failed
+    local want = NETUI.statWant or { kind = "w", pg = 1, at = -100 }
+    if tn < want.at then want.at = tn end
+    local top = NETUI.statTop(lb)
+    local waiting = not top or ((top.kind ~= want.kind or top.pg ~= want.pg) and tn - want.at < NETUI.RANK_WAIT)
+    local shown = not waiting and top or nil
+    local kind = shown and shown.kind or want.kind
+    local tabs, names = {}, {}
+    for i, k in ipairs(NETUI.STAT_KINDS) do
+        local nm = T(NETUI.STAT_NAME[k][1], NETUI.STAT_NAME[k][2])
+        tabs[i] = { label = nm, cur = k == kind, act = function() NETUI.openStat(k, 1); NETUI.sel = 1 end }
+        names[i] = k == kind and ("[" .. nm .. "]") or nm
+    end
+    local head = shown and string.format(T("赛季 %s · 计入 %d 人次", "SEASON %s · %d ENTRIES"), shown.season, shown.n) or nil
+    local nextKind = NETUI.STAT_KINDS[({ w = 1, e = 2, m = 3 })[kind] % 3 + 1]
+    items[#items + 1] = { label = T("种类：", "SHOW: ") .. table.concat(names, " ") .. ((not gui and head) and ("  · " .. head) or ""),
+                          tabs = tabs, act = function() NETUI.openStat(nextKind, 1) end }
+    if gui and head then items[#items + 1] = { label = head, col = COL_LABEL } end
+    local lines = 0
+    if not shown then
+        items[#items + 1] = { label = T("（正在获取统计…）", "(LOADING THE STATS...)") }; lines = 1
+    else
+        local rows = NETUI.statRows(lb, kind)
+        if #rows == 0 then items[#items + 1] = { label = T("（这个赛季还没有数据）", "(NO DATA THIS SEASON YET)") }; lines = 1 end
+        for _, r in ipairs(rows) do items[#items + 1] = NETUI.statLine(r, kind); lines = lines + 1 end
+    end
+    local pg, pages = shown and shown.pg or want.pg, shown and shown.pages or 1
+    NETUI.statShown = { kind = kind, season = shown and shown.season, pg = pg, pages = pages }
+    -- rkerr：鼠标面板总显示；文字面板放得下才显示（种类行 + 数据 + 翻页 / 返回，满 10 条时省掉）
+    local navN = 1 + (pg < pages and 1 or 0) + (pg > 1 and 1 or 0)
+    if (lb.rkerr or "") ~= "" and (gui or 1 + lines + navN + 1 <= HUD_ROWS - 3) then
+        items[#items + 1] = { label = clipText(lb.rkerr, 40), col = COL_RED }
+    end
+    if pg < pages then
+        items[#items + 1] = { label = T("下一页", "NEXT PAGE"), nav = "next", act = function() NETUI.openStat(kind, pg + 1); NETUI.sel = 1 end }
+    end
+    if pg > 1 then
+        items[#items + 1] = { label = T("上一页", "PREVIOUS PAGE"), nav = "prev", act = function() NETUI.openStat(kind, pg - 1); NETUI.sel = 1 end }
+    end
+    items[#items + 1] = { label = T("返回", "BACK"), nav = "back", act = toPage("main") }
+end
+
+-- 鼠标面板底下的提示（原 guiTick 里按 v.rank / v.stat / v.rules 挑的那几句；现在经 head 的 extra.hint 给）
+RK.HINT = { rank = { "每页 10 人，按分数排；分数在每局结束后更新   Esc / Home 关闭", "10 PER PAGE, BY SCORE; UPDATED AFTER EACH MATCH   ESC / HOME CLOSES" },
+            stat = { "本赛季武林盟主的计分局；每局结束后更新   Esc / Home 关闭", "RANKED MATCHES THIS SEASON; UPDATED AFTER EACH MATCH   ESC / HOME CLOSES" },
+            rules = { "按服务器的武林盟主代码写的；翻页看完   Esc / Home 关闭", "FROM THE RANKED SERVER'S CODE; USE THE PAGE BUTTONS   ESC / HOME CLOSES" } }
+-- 四页按名字注册回核心；换走了 ranked 方式（又没在排位房间里）就回主页
+local function rankedGuard(lb, mode)
+    if mode == "ranked" or lb.rk == "1" then return true end
+    NETUI.page = "main"
+    return false
+end
+local function rankHead(shown, zhName, enName, zhTitle, enTitle, flag)     -- §110 排行榜 / §175 规则 / 统计页：名字带赛季 / 小标题，页码走翻页栏
+    return function(lb)
+        local sh = NETUI[shown] or {}
+        local name = sh.season and string.format(T(zhName .. "  赛季 %s", enName .. "  SEASON %s"), sh.season)
+                  or sh.title and (T(zhName, enName) .. (T(sh.title[1], sh.title[2]))) or T(zhName, enName)
+        local title = string.format(T(zhTitle, enTitle), sh.pg or 1, sh.pages or 1)
+        local extra = lobbyAlive(lb) and { paged = true, hint = RK.HINT[flag], roomPage = sh.pg or 1, pages = sh.pages or 1 } or nil
+        return name, title, extra
+    end
+end
+UI.page("rank", function(lb, tn, items, page, mode) if not rankedGuard(lb, mode) then return false end NETUI.rankItems(lb, tn, items, page) end, nil,
+        rankHead("rankShown", "武林盟主排行榜", "RANKED LEADERBOARD", "排行榜  第 %d/%d 页   [Home] 关闭", "LEADERBOARD  PAGE %d/%d   [HOME] CLOSE", "rank"))
+UI.page("rankrules", function(lb, tn, items, page, mode) if not rankedGuard(lb, mode) then return false end NETUI.rulesItems(lb, tn, items, page) end, nil,     -- §175
+        rankHead("rulesShown", "武林盟主规则 · ", "RANKED RULES · ", "规则说明  第 %d/%d 页   [Home] 关闭", "RULES  PAGE %d/%d   [HOME] CLOSE", "rules"))
+UI.page("rankstat", function(lb, tn, items, page, mode) if not rankedGuard(lb, mode) then return false end NETUI.statItems(lb, tn, items, page) end, nil,
+        rankHead("statShown", "武林盟主 · 武器与招式统计", "RANKED STATS", "统计  第 %d/%d 页   [Home] 关闭", "STATS  PAGE %d/%d   [HOME] CLOSE", "stat"))
+UI.page("rankkey", function(lb, tn, items, page, mode) if not rankedGuard(lb, mode) then return false end NETUI.rankKeyItems(lb, tn, items, page) end, { "联机 · 排位账号", "ONLINE · RANKED ACCOUNT" })
+
+-- 主页上的行：排行榜 / 武器与招式统计 / 规则说明 + 规则没到 / 上一局结果 / 错误（没进房间和在排位房间里都有）
+function RK.mainRows(lb, items, page, inRoom)
+    items[#items + 1] = { label = T("排行榜…", "LEADERBOARD..."), act = function() NETUI.sel = 1; NETUI.openRank(1) end }
+    items[#items + 1] = { label = T("武器与招式统计…", "WEAPON & MOVE STATS..."), act = function() NETUI.sel = 1; NETUI.openStat(nil, 1) end }
+    items[#items + 1] = { label = T("规则说明（怎么加减分）…", "RULES (HOW RATING WORKS)..."),       -- §175
+                          act = function() NETUI.sel, NETUI.rulesPg = 1, 1; page("rankrules")() end }
+    NETUI.rankInfo(lb, items)
+end
+-- 方式注册：标签排在服务器大厅后面（§110）；底下走的就是服务器大厅那一套（房间列表 / 建房 / 房间号 / 线路，只是没有 IP 直连）；
+-- 11-19 起也能当"AI 对练同时开房等真人"的房间方式（用户"ai 对练开房支持盟主模式开放等待"）：AI 对打时开一个排位房挂在排位房间列表里，
+-- 真人进来联机程序把房间转正，照常按排位计分。这个选项只有在排位确实激活时才出现（排位包启用 = 联机程序 modes= 里有 ranked；
+-- 大厅服务器开了 --ranked；排位账号已登记）——联机程序开房前会再查一遍，查不过只提示、AI 对战照常。
+-- 同意键 ranked（绑定当时填的服务器地址，0.34）
+UI.addMode({ key = "ranked", zh = "武林盟主", en = "RANKED", after = "server", viaServer = true,
+             noRooms = { "（还没有人开武林盟主房间）", "(NO RANKED ROOMS)" },
+             hostLabel = { "创建武林盟主房间（排位）", "CREATE A RANKED ROOM" },
+             rows = RK.mainRows, inRoom = function(lb) return lb.rk == "1" end,     -- 排位房间里 lobby 的 mode 可能是 server，靠 rk=1 认
+             consent = { key = "ranked", perServer = true, after = "server", title = RANKED_PRIVACY_TITLE.ranked, text = RANKED_TEXT.ranked,
+                         owner = "ranked", mod = true } })     -- 11-13：同意项归排位扩展包，在它的插件页问 / 撤回，不进基底隐私说明
+
+return RK
+end

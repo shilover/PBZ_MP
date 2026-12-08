@@ -8,6 +8,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace ForNet
 {
@@ -18,12 +20,72 @@ namespace ForNet
             ModName = "PBZ_MP";
             TitleZh = "影之刃零 联机"; TitleEn = "Phantom Blade Zero - LAN Battle";
             GameZh = "影之刃零"; GameEn = "Phantom Blade Zero";
-            AppVersion = "0.34.13";     // §360.12 和 main.lua 的 VERSION 一致（以前写在 4net 的 Reliable.cs 里；make_release 会核对）
+            AppVersion = "0.35.08";     // §360.12 和 main.lua 的 VERSION 一致（以前写在 4net 的 Reliable.cs 里；make_release 会核对）
             ProcessName = "PBZ";
             // 4net 0.4.0：备份存档的代码搬进基底（SaveBackup，和以前这里的 PbzBackup 一样：账号子目录、-mp.zip、和上一个一样就跳过、20 个 / 14 天）
             BackupSave = () => SaveBackup.Run(SaveBackup.Resolve(Program.BaseDir, @"..\..\..\..\..\ProjectPBZ\Saved\SaveGames\Steam"),
                                               "PBZSaveGame.sav", "pbz-save-backups", DateTime.Now);
+            LocalStorageIdentity.Resolve = dir => PbzLocalStorageIdentity.Resolve(dir,
+                Bridge.Ready ? Bridge.MyId : 0UL, Environment.GetEnvironmentVariable("PBZ_SAVE_ACCOUNT_DIR"));
             RankedZh = "武林盟主"; RankedLongZh = "武林盟主排位"; RankedModeZh = "武林盟主（排位，经大厅服务器）";     // §360.9 提示文字里的排位名（4net 默认"排位"）
+        }
+    }
+
+    // Only inspect directory names / existence. Save contents must never be read here.
+    static class PbzLocalStorageIdentity
+    {
+        const string Slot = "PBZSaveGame.sav";
+        static string Canonical(string dir)
+        {
+            return Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToUpperInvariant();
+        }
+        static bool AccountName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            foreach (char c in name) if (c < '0' || c > '9') return false;
+            return true;
+        }
+        internal static string Resolve(string netDir, ulong verifiedBridgeId, string configuredAccountDir)
+        {
+            try
+            {
+                var current = new DirectoryInfo(Path.GetFullPath(netDir));
+                string steam = null;
+                while (current != null)
+                {
+                    string candidate = Path.Combine(current.FullName, @"ProjectPBZ\Saved\SaveGames\Steam");
+                    if (Directory.Exists(candidate)) { steam = candidate; break; }
+                    current = current.Parent;
+                }
+                if (steam == null) return "";
+                var accounts = new List<string>();
+                foreach (string dir in Directory.GetDirectories(steam))
+                    if (AccountName(Path.GetFileName(dir)) && File.Exists(Path.Combine(dir, Slot))) accounts.Add(dir);
+                string selected = null;
+                if (!string.IsNullOrWhiteSpace(configuredAccountDir))
+                {
+                    // An explicit local override must name an actual account under this save root.
+                    string configured = Canonical(configuredAccountDir);
+                    foreach (string account in accounts)
+                        if (Canonical(account) == configured) { selected = account; break; }
+                    if (selected == null) return "";
+                }
+                else if (verifiedBridgeId != 0)
+                {
+                    string id = verifiedBridgeId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    foreach (string account in accounts)
+                        if (Path.GetFileName(account) == id) { selected = account; break; }
+                    if (selected == null) return "";
+                }
+                else if (accounts.Count == 1) selected = accounts[0];
+                if (selected == null) return "";
+                using (var sha = SHA256.Create())
+                {
+                    byte[] digest = sha.ComputeHash(Encoding.UTF8.GetBytes(Canonical(selected) + "|" + Slot));
+                    return BitConverter.ToString(digest, 0, 16).Replace("-", "").ToLowerInvariant();
+                }
+            }
+            catch (Exception) { return ""; }
         }
     }
 

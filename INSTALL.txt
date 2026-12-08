@@ -228,6 +228,9 @@ off.
 
 10. Thanks
 ---------
+Special thanks to 伊格尼斯 for the ongoing contributions to damage
+balance.
+
 Players who tested and reported bugs (Bilibili/QQ, sorted by the
 pinyin of the first character):
   成步堂芦苇
@@ -236,7 +239,6 @@ pinyin of the first character):
   化境
   絡訸
   谦逊的刘恒宇
-  伊格尼斯 - for the ongoing contributions to damage balance
   一一清梦以及他的小伙伴们
   亦如黎明中的花朵_
   、 (yes, that's the name)

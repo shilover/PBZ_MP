@@ -2,10 +2,10 @@
 
 [中文](README.zh.md)
 
-An unofficial online-play mod for Phantom Blade Zero (Steam, UE4SS): 1v1, spectating, multiplayer (elimination / points / duel), local AI practice.
+An unofficial online-play mod for Phantom Blade Zero (Steam, UE4SS): 1v1, spectating, multiplayer (elimination / points / duel), Hidden Wulin (random PvPvE), ranked client, local AI practice.
 It is also an **example for [4net](https://github.com/shilover/fornet)**: how a mod that real players already use is built on 4net.
 
-> This repository restarted on 2026-11-16 (old history removed). This edition has no Steam plugin and no ranked mode.
+> This repository restarted on 2026-11-16 (old history removed). This edition has no Steam plugin. The ranked mode client is included; the ranked server is not public, so ranked only works on a lobby server that runs it.
 > Not affiliated with S-GAME or Phantom Blade Zero.
 
 ## Install
@@ -31,7 +31,7 @@ deploy.bat          rem builds the lobby helper (.NET 8 SDK + MSVC build tools) 
 |---|---|---|
 | 4net itself | `fornet/` (submodule) | Host, network layer, lobby helper, lobby server. Deployed as `Scripts\main.lua` + `fornet_lobby.dll` |
 | Adapter | `mod/PBZ_MP/games/pbz/` + `Scripts/pbz_game.lua` etc. | Touches game objects: spawn puppets, play moves, read / write health and attributes, block input, teleport |
-| Play mods | `mod/PBZ_MP/mods/base`, `spec`, `multi` | Base play (panel, 1v1, local AI, room settings), spectating, multiplayer. Sources live in `Scripts/`; `deploy.bat` copies each into its mod folder |
+| Play mods | `mod/PBZ_MP/mods/base`, `spec`, `multi`, `royale`, `ranked` | Base play (panel, 1v1, local AI, room settings), spectating, multiplayer, Hidden Wulin (random PvPvE), ranked client (plugin source in `exts/ranked/lobby`). Sources live in `Scripts/`; `deploy.bat` copies each into its mod folder |
 | The game's part of the lobby helper | `mod/PBZ_MP/lobby/` | `PbzGame.cs`: game name, process name, save backup before a match, version, **wire names** (`WireTag.Configure`); `LocalAi.cs`: local AI opponent |
 | Lobby server | `server/` | Generated from `fornet/server` by `tools/gen_pbz_server.py`; only the wire-names line differs |
 

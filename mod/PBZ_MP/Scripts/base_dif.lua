@@ -529,7 +529,7 @@ CFG.init()
 -- 改盟主规则时同步这几份副本（值必须一致，tests/test_ranked_defaults.py 会核对）：
 --   排位服务端（不公开）的 RULES；fornet/lobby/Program.cs 的 FormatRoomRules 兜底；
 --   fornet/server/fornet-lobby-server.mjs 的 ROOM_RULES。
-NET.RK_RULES = "bo=3;dm=20;med=0;bal=1;ctr=1;ab=0;npos=1;ultx=200;std=1;ult0=0;sp0=3;resm=0;acc=2;accn=3;tl=180;gcd=1;dgc=0;sycd=1;stg=1;swk=0;dif=3;accban=AnimMovement,BreakRegen,HealthResistance,MagicWeapon,SwitchEndure;wpnban=-;edgeban=-"
+NET.RK_RULES = "bo=3;dm=20;med=0;bal=1;ctr=1;ab=0;npos=1;ultx=200;std=1;ult0=0;sp0=3;resm=0;acc=2;accn=3;tl=180;gcd=1;dgc=0;sycd=1;stg=1;swk=0;dif=3;accban=BreakRegen,HealthResistance,MagicWeapon,SwitchEndure;wpnban=-;edgeban=KuYeSiZhuChuan,CuiXinPiPa,CaoOuSiXian,JianKeZhaoJiLing"
 -- rkParse 认的 0/1 键（其余数字键按 bo / dm / RES_MAX 的范围认；accban / wpnban / edgeban / cfgh 原串保留）
 NET.RK_FLAG_KEYS = { med = true, bal = true, ctr = true, ab = true, npos = true, std = true,
                      gcd = true, dgc = true, sycd = true, stg = true, swk = true, pdsh = true }   -- §423 pdsh
@@ -579,8 +579,29 @@ end
 -- F4b：定死的规则（武林盟主排位：lobby.txt 的 rk= / rkrules=）和解说房间规则都是 FMATCH.rules 里登记的"规则来源"（排位那份在 pbz_ranked.lua）。
 -- 这两个包装给上面的取值函数用：fixedRules() = 第一个给出规则表的来源（排位规则还没到时退到解说房间规则，和以前 rkRules() or roomRules() 一样）；
 -- locked() = 有没有"定死规则"的来源在生效（规则还没到也算）, 它的规则表（和以前的 NET.rk() 一样）
-function NET.fixedRules() return FMATCH.fixedRules() end
-function NET.locked() local p = FMATCH.lockedBy(); return p ~= nil, p and p.rules() or nil end
+-- 12-02 拆开计时：问一次要经各规则来源读 lobby（netuiRead(now())，now() 走 GameplayStatics），NET.flag / dmgPct / BAL.active
+--   一帧里被每个替身问几十次（9 个替身时驱动里"攻击力"一段 22 ms/秒，大半在这）。
+--   只在"一次收包 / 一次驱动"里记住（NET.ruleScope 开着时）：这一趟里规则不会变；出了这一趟就清掉，别处照旧每次现问
+function NET.ruleScope(on)
+    NET.ruleMemoOn = on and true or nil
+    NET.frMemo, NET.lkMemo = nil, nil
+end
+function NET.fixedRules()
+    if not NET.ruleMemoOn then return FMATCH.fixedRules() end
+    local m = NET.frMemo
+    if m then return m.r end
+    local r = FMATCH.fixedRules()
+    NET.frMemo = { r = r }
+    return r
+end
+function NET.locked()
+    local m = NET.ruleMemoOn and NET.lkMemo
+    if m then return m.on, m.r end
+    local p = FMATCH.lockedBy()
+    local on, r = p ~= nil, p and p.rules() or nil
+    if NET.ruleMemoOn then NET.lkMemo = { on = on, r = r } end
+    return on, r
+end
 
 -- §181 作弊数据采样（CS 段，含 705 招的招表）0.34 整个删了：TASK_0.34 §2.2 / HANDOVER §250.2。
 

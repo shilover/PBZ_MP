@@ -560,8 +560,11 @@ end
 
 -- 在替身身上激活技能（回放、网络共用）。sub = 本次会话的"武器不匹配替代表"
 -- 返回 okFire, real, pending：real = 技能真的激活了（不是只播动作）；pending = 已排 PRETRY，等前摇再放
-activateOnPuppet = function(pup, n, sub, how)
+activateOnPuppet = function(pup, n, sub, how, residentDraw)
+    local profile = NET and NET.pt
+    local pt = profile and os.clock()
     local asc, map = ascOf(pup), puppetAbMap(pup)
+    if profile then pt = profile("·放·取技能表", pt) end
     local function fire(name)
         local cls = map[name]
         -- 2026-11-05 10:23 崩溃同类风险（见 pbz_game.lua healClass）：缓存的类可能已被回收，失效就重建技能表再查一次
@@ -571,7 +574,9 @@ activateOnPuppet = function(pup, n, sub, how)
             cls = map[name]
         end
         if not (cls and valid(asc) and valid(cls)) then return false end
+        local fireAt = profile and os.clock()
         local ok, r = pcall(function() return asc:TryActivateAbilityByClass(cls, true) end)
+        if profile then profile("·放·原生激活", fireAt) end
         return ok and r == true
     end
     local use = sub[n] or n
@@ -639,6 +644,7 @@ activateOnPuppet = function(pup, n, sub, how)
     end
     -- §348 破军 SWT_02 / 紫冥剑 SWT 被拔刀攻击天赋挡着：放的那一刻先摘，放完挂回（LO.drawTalentOff）
     local drawOff = LO.drawTalentOff and LO.DRAWBLK and LO.DRAWBLK[use] and select(2, pcall(LO.drawTalentOff, pup, use)) == true
+    if profile then profile("·放·激活前准备", pt) end
     local okFire = fire(use)
     if drawOff then pcall(LO.drawTalentBack, pup) end
     if okFire then real = true end
@@ -764,13 +770,13 @@ activateOnPuppet = function(pup, n, sub, how)
     -- v0.23.4 替代不能一直粘着：2026-11-04 23:46:58 双刃切刀斩第一次被换成斩马刀的成功了，之后 13/14 次都是直接放斩马刀的、
     -- 失败也不回头试原招。替代失败（或替身后来换上了对方的武器）就回到原招，原招成了把替代清掉
     if not okFire and sub[n] then
-        if fire(n) or (LO.give(pup, n, map) and fire(n)) then
+        if fire(n) or (LO.give(pup, n, map, nil, residentDraw) and fire(n)) then
             out("  原招 %s 现在放得出了，不再用替代 %s", n, sub[n])
             sub[n], use, okFire, real = nil, n, true, true
         end
     end
     -- v0.17.0：先给替身这个技能再试（替身已经换成对方的武器时，这才是正路），不行再走下面的替代兜底
-    if not okFire and not sub[n] and LO.give(pup, n, map) then
+    if not okFire and not sub[n] and LO.give(pup, n, map, nil, residentDraw) then
         okFire = fire(n)
         if okFire then real = true end
     end

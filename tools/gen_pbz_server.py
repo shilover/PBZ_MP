@@ -9,7 +9,11 @@ import io, os, re, sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 SRC = os.path.join(ROOT, "fornet", "server")
 DST = os.path.join(ROOT, "server")
-PBZ_DEFAULTS = ("const WIRE_DEFAULTS = { server: 'PBZS', peer: 'PBZ', alias: '4N', env: 'PBZ_', ranked: './pbz-ranked.mjs', map: 'PBZ_Server' };"
+# controlHead / controlOps：庞镇生存 mod（mods/royale）的控制信封 @duel:ry|3|<epoch>|<局号>|<操作>|…，拿独立的 control 预算。
+# 服务器不知道谁装了哪个 mod：没装庞镇的玩家不会发这种信封，这两项就不起作用；4net 中性默认是空（不给任何聊天 control 预算）。
+ROYALE_CONTROL_OPS = "cfg,o,c,B_REQ,B_META,B_STATE,B_HIT,B_DEAD,B_GRANT,B_ACK,B_SYNC,B_ABIL,X_PART"
+PBZ_DEFAULTS = ("const WIRE_DEFAULTS = { server: 'PBZS', peer: 'PBZ', alias: '4N', env: 'PBZ_', ranked: './pbz-ranked.mjs', map: 'PBZ_Server', "
+                "controlHead: 'ry|3', controlOps: '" + ROYALE_CONTROL_OPS + "' };"
                 "     // @wire-defaults（影之刃零：tools/gen_pbz_server.py 生成，别手改这个文件）")
 README_HEAD = """> **影之刃零（PBZ_MP）用的服务端**：`pbz-lobby-server.mjs` 由 `tools/gen_pbz_server.py` 从 4net 的 `fornet/server/fornet-lobby-server.mjs` 生成，
 > 只换了协议名那一行（`@wire-defaults`）：控制包 `PBZS|…`（也认 `4N|…`）、转发头 `PBZR|` / `PBZW|` / `PBZV|` / `PBZU|`、环境变量前缀 `PBZ_`、

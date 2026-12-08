@@ -133,15 +133,14 @@ function ACC.offNow(eq)
         #banned > 0 and table.concat(banned, "、") or "-", lim < 6 and tostring(lim) or "不限",
         #cut > 0 and table.concat(cut, "、") or "-", way and ("（格子顺序：" .. way .. "）") or "")
 end
+function ACC.isEffect(n) return n:find("_Accessory_", 1, true) ~= nil end
+
 -- 读 ASC 上全部技能格：返回 { {n=类短名, h=Handle, cls=类}, ... }，pick(n) 为真的才要
 function ACC.specs(asc, pick)
     local specs = {}
     eachArr(rawProp(rawProp(asc, "ActivatableAbilities"), "Items"), function(_, spec)
-        local ab = rawProp(spec, "Ability")
-        local okC, cls = false, nil
-        if valid(ab) then okC, cls = pcall(function() return ab:GetClass() end) end      -- 空对象不调 GetClass（v0.27.7）
-        local n = okC and shortName(full(cls)) or nil
-        if n and pick(n) then specs[#specs + 1] = { n = n, h = rawProp(rawProp(spec, "Handle"), "Handle"), cls = cls } end
+        local ok, name, cls = G.abilitySpecClass(spec)
+        if ok and pick(name) then specs[#specs + 1] = { n = name, h = rawProp(rawProp(spec, "Handle"), "Handle"), cls = cls } end
     end)
     return specs
 end
@@ -162,12 +161,23 @@ function ACC.apply(p1)
         mine = { ga = {}, gaGiven = {}, ge = {}, geAdded = {}, hc = {}, hcList = {}, mode = mode, off = off, ask = ask }; ACC.mine = mine
         ACC.eqMark(mine, eq)
     else
+        local pt = os.clock()
         ACC.recheck(p1, asc, mine)                      -- §176.3 交手中换了饰品：重算要摘的
+        if NET.pt then NET.pt("·饰品·装备查询", pt) end
     end
     local off = mine.off
     if mode == 0 and not next(off) and not ACC.hcOn(mode) then mine.lateNow = nil; return end   -- 只禁不换级、眼下没要摘的：不扫身上（§205 省开销）；§225.1 生效 0 件还要摘周目加成
+    -- 12-09 用户"剩下那两个复查也优化掉"：对局中每 2 秒这里要把全部技能（约 160 格）+ 全部效果走一遍，一次 30–36 ms。
+    -- 上次扫完以后身上效果条数 / 技能格数（只读两个数组长度）没变、装备没变（recheck 没换 off 表）、没有刚装上的 → 不扫；
+    -- 每 ACC.SHAPE_FULL 秒照旧整扫一次兜底（条数不变但换了内容这种少见情况）
+    if not first then
+        local sig = G.arrCounts and G.arrCounts(p1) or nil
+        if sig and sig == mine.shape and off == mine.shapeOff and not mine.lateNow
+            and os.clock() - (mine.shapeAt or -1e9) < ACC.SHAPE_FULL then return end
+    end
     -- ① 技能（先换技能：它自己挂的效果跟着换，下面 ② 再看剩下的）
     local swapped = {}
+    local pt = os.clock()
     -- 11-09 修：先给目标级、给上了再清原来那格（以前先清后给，给不上时这一局身上就少了这件饰品的技能）；
     -- "只试一次"的记录在 pbz_game 的 LO 里，这边清不到 → 用 again 参数
     for _, s in ipairs(ACC.specs(asc, function(n) return not mine.gaGiven[n] and ACC.target(n, mode, off) ~= nil end)) do   -- 遍历完再清
@@ -187,11 +197,12 @@ function ACC.apply(p1)
         swapped[#swapped + 1] = tag
     end
     -- ② 效果：按份数换（§170.2 同一个效果可能生效两份，二周目饰品增伤实测 0.3 × 2；换成目标级也挂同样份数）
-    local cnt = G.geCounts(p1)
-    local geTags = {}
+    if NET.pt then pt = NET.pt("·饰品·技能复查", pt) end
+    local cnt = G.geCounts(p1, ACC.isEffect)
+    local geTags, hasHc = {}, false
     for n, c in pairs(cnt or {}) do
         local t = nil
-        if not ACC.isHc(n) then t = ACC.target(n, mode, off) end   -- §225 周目加成按路径摘不掉（失效模式以前在这里"摘"了个空），归 ACC.hcStrip
+        if ACC.isHc(n) then hasHc = true else t = ACC.target(n, mode, off) end   -- §225 周目加成按路径摘不掉（失效模式以前在这里"摘"了个空），归 ACC.hcStrip
         if t ~= nil and not mine.geAdded[n] then          -- 我们自己挂的不再换
             local base, lv = n:match("^GE_Accessory_(.+)_Lv(%d)$")
             local path = base and ACC.gePath(base, lv) or (ACC.DIR .. n .. "." .. n .. "_C")
@@ -211,7 +222,9 @@ function ACC.apply(p1)
             geTags[#geTags + 1] = tag
         end
     end
-    if ACC.hcOn(mode) then ACC.hcStrip(p1, mine, first) end   -- §225 周目饰品加成
+    -- 当前效果表没有周目饰品且未摘挂效果时，省掉第二遍扫描。
+    if ACC.hcOn(mode) and (not cnt or hasHc or #geTags > 0) then ACC.hcStrip(p1, mine, first) end   -- §225 周目饰品加成
+    if NET.pt then NET.pt("·饰品·效果复查", pt) end
     if #swapped + #geTags > 0 then
         out("饰品（%s）：技能 %s；效果 %s", ACC.MODE_NAME[mode], #swapped > 0 and table.concat(swapped, " ") or "-",
             #geTags > 0 and table.concat(geTags, " ") or "-")
@@ -219,7 +232,10 @@ function ACC.apply(p1)
         out("饰品（%s）：身上没有要换的", ACC.MODE_NAME[mode])
     end
     mine.lateNow = nil                                   -- §176.3 刚装上的只在发现后这一次记份数（之后再出现的是触发出来的临时增益）
+    mine.shape, mine.shapeOff = G.arrCounts and G.arrCounts(p1) or nil, off      -- 12-09 按改完的样子记（见上面"不扫"那段）
+    mine.shapeAt = os.clock()                            -- 走到这里 = 刚整扫过一遍
 end
+ACC.SHAPE_FULL = 30.0      -- 12-09 实测 10 秒那次整扫还是 26–31 ms 的尖峰，拉长到 30 秒
 -- ---- §225 周目饰品加成：GE_Accessory_HighCycle_<类别>_<N>。饰品多周目重复收集后图鉴显示 +N（如慈母护符 +2"受到的伤害减少 3%"），
 -- 存档里没有 +N（饰品只有 CurrentLevel / AcquiredCycle），游戏按周目现算、挂成单独的效果。名字不带 _LvN，ACC.target 认不出，
 -- 以前换级模式下也原样留着。11-10 内测：8 周目对 2 周目开"饰品未强化 + 标准数值"，8 周目满血承伤 0.753（饰品原样时 0.466），
@@ -554,7 +570,10 @@ function ACC.dedupe(p1, tn)
     local b = ACC.base
     if (ACC.mine and ACC.mine.mode ~= 0) or tn - ACC.dedupAt < 1 then return end   -- §176 只摘禁用 / 超出数量的（mode 0）时照常去重：两边不碰同一件
     -- 多人联机（没有 1v1 替身）：只在多人替身刚生成后的一阵子去重（pbz_multi MP.accSkip）。11-10 18:08 实测一直按"有替身"每秒全扫 35–58 ms/秒
-    if BASEHOOK.mp and BASEHOOK.mp.accSkip and BASEHOOK.mp.accSkip(tn) and not valid(puppet()) then return end
+    -- 12-08 §522 3h 基础包自己记"最后一次生成替身"（PUPPOOL，任何玩法生成都算），不再只问多人；PUPPOOL 也看多人自己记的那份
+    local skip
+    if PUPPOOL and PUPPOOL.accSkip then skip = PUPPOOL.accSkip(tn) else skip = BASEHOOK.mp and BASEHOOK.mp.accSkip and BASEHOOK.mp.accSkip(tn) end
+    if skip and not valid(puppet()) then return end
     ACC.dedupAt = tn
     local sig = G.arrCounts and G.arrCounts(p1) or nil
     local pawns = valid(puppet()) or BASEHOOK.otherScene() or (BASEHOOK.mp and (BASEHOOK.mp.on or BASEHOOK.mp.netp.on))
@@ -648,9 +667,16 @@ end
 ACC.at = -100
 function ACC.tick(tn)
     -- 11-17 排查补齐：新版房间（多人 / 对决）对局中也补（以前只认旧版 1v1 的 MATCH.state）
-    if not ACC.mine or not (MATCH.state ~= "idle" or (BASEHOOK.mp and BASEHOOK.mp.inMatch and BASEHOOK.mp.inMatch())) or tn - ACC.at < 2.0 then return end
+    if not ACC.mine or tn - ACC.at < 2.0 then return end
+    -- 标准数值刚做过完整复查时，让饰品维护在之后的驱动帧接着做。
+    local stdAt = math.max(STD.enforceAt or -math.huge, STD.talentCheckAt or -math.huge)
+    if stdAt and tn >= stdAt and tn - stdAt < 0.03 then return end
+    if not (MATCH.state ~= "idle" or (BASEHOOK.mp and BASEHOOK.mp.inMatch and BASEHOOK.mp.inMatch())) then return end
+    if SPREAD and not SPREAD.ok("饰品·定期维护") then return end      -- 12-08 一帧一项（轮不到下次驱动再问）
     ACC.at = tn
+    local pt = os.clock()
     ACC.apply(getP1())
+    if NET.pt then NET.pt("·饰品·定期维护", pt) end
 end
 -- 诊断：换套前后的 Actor / ActorComponent 数（和上一次比），看新建的武器对象会不会被回收（21:07 崩溃 = UObject 撑满）
 function STD.countLog(tag)
@@ -698,43 +724,78 @@ function STD.apply(p1, why)
     if not (STD.active() and valid(p1)) then return end
     if not STD.saved then
         STD.saved, STD.lv = {}, {}
+        local pt = os.clock()     -- 12-09 开战那一帧 88 ms 拆开看（只计时）
         local okV, msg = G.saveVeto(true, STD.VETO_ID)
         STD.veto = okV
         out("标准数值：进否决存档 %s（%s）", okV and "成功" or "失败", tostring(msg))
+        pt = NET.pt("·开战细·标准数值·否决存档", pt)
         STD.added = STD.addTalents(p1, "自己")
+        pt = NET.pt("·开战细·标准数值·补天赋（自己）", pt)
         STD.blockSelf(p1)                    -- §232 屏蔽绝处逢生
+        pt = NET.pt("·开战细·标准数值·摘绝处逢生（自己）", pt)
         STD.gearOn(p1)
+        NET.pt("·开战细·标准数值·装备 30 级效果", pt)
     end
+    local pt = os.clock()
     STD.force(p1)
+    pt = NET.pt("·开战细·标准数值·锁配置", pt)
     local parts = STD.writeAttrs(p1, true)
     if #parts > 0 then out("标准数值（%s）：%s", why, table.concat(parts, "，")) end
+    pt = NET.pt("·开战细·标准数值·写属性", pt)
     local pup = puppet()
     if valid(pup) and not STD.pupAdded[pathOf(pup)] then
         STD.pupAdded[pathOf(pup)] = STD.addTalents(pup, "替身")
+        pt = NET.pt("·开战细·标准数值·补天赋（替身）", pt)
         STD.blockPup(pup)                    -- §232
+        NET.pt("·开战细·标准数值·摘绝处逢生（替身）", pt)
     end
 end
 -- 对局中每 2 秒查一次（游戏重新聚合属性会把值改回去，同 LO.apply 每 2 秒重写替身）
 function STD.tick(tn)
-    if not (STD.saved and (MATCH.state ~= "idle" or (BASEHOOK.mp and BASEHOOK.mp.inMatch and BASEHOOK.mp.inMatch()))) then return end     -- 11-17 新版房间对局中也补
-    if tn - STD.forceAt >= STD.FORCE_EVERY then        -- 对局中换了武器：还原上一把、套这一把（用户"能在玩家切换武器的时候换成切换生成么"）
+    STD.tickTn = tn          -- main.lua 主循环看它：替身那条路没跑时兜底补
+    if not STD.saved then return end
+    local forceDue = tn - STD.forceAt >= STD.FORCE_EVERY
+    local follow = STD.enforceFrame
+    if not follow and not forceDue and tn - STD.enforceAt < 2.0 then return end
+    if not (MATCH.state ~= "idle" or (BASEHOOK.mp and BASEHOOK.mp.inMatch and BASEHOOK.mp.inMatch())) then return end
+    if follow then
+        if ST.ticks == follow then return end   -- 这一游戏帧里可能驱动多个替身
+        if SPREAD and not SPREAD.ok("标准数值·天赋与装备复查") then return end      -- 12-08 一帧一项
+        STD.enforceFrame = nil
+        STD.talentCheckAt = tn
+        local p1 = getP1()
+        if not valid(p1) then return end
+        local pt = os.clock()
+        local p2 = pt
+        STD.blockSelf(p1, true)                -- §232 游戏又挂上绝处逢生就再摘
+        STD.blockPup(puppet(), true)
+        if NET.pt then p2 = NET.pt("·复查细·天赋", p2) end      -- 12-09 拆开看
+        STD.gearCheck(p1)
+        if NET.pt then NET.pt("·复查细·装备", p2); NET.pt("·标准数值·天赋与装备复查", pt) end
+        return
+    end
+    if forceDue then        -- 对局中换了武器：还原上一把、套这一把（用户"能在玩家切换武器的时候换成切换生成么"）
         STD.forceAt = tn
         STD.lastTn = tn
+        local pt = os.clock()
         local p0 = getP1()
         if valid(p0) then STD.force(p0, tn); STD.gearSync(p0) end
+        if NET.pt then NET.pt("·标准数值·装备维护", pt) end
     end
     if tn - STD.enforceAt < 2.0 then return end
+    if SPREAD and not SPREAD.ok("标准数值·属性复查") then return end      -- 12-08 一帧一项（换武器那段 0.3 秒一查、很轻，不排队）
     STD.enforceAt = tn
     local p1 = getP1()
     if not valid(p1) then return end
+    local pt = os.clock()
     local parts = STD.writeAttrs(p1, false)
     if #parts > 0 then out("标准数值：属性被改回去了，重写：%s", table.concat(parts, "，")) end
-    STD.blockSelf(p1, true)                  -- §232 游戏又挂上绝处逢生就再摘
-    STD.blockPup(puppet(), true)
-    STD.gearCheck(p1)
+    if NET.pt then NET.pt("·标准数值·属性复查", pt) end
+    STD.enforceFrame = ST.ticks              -- 天赋和装备放到下一次驱动，避免跟属性重写堆在一起
 end
 -- 回自由活动时调：属性还原、摘掉挂上的天赋、退出否决存档
 function STD.restore(p1)
+    STD.enforceFrame, STD.talentCheckAt = nil, nil
     STD.unforce("对局结束")
     STD.gearOff(p1)
     STD.disabled, STD.forceTimes, STD.seen, STD.settleUntil, STD.verify = false, {}, nil, -100, nil
