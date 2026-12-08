@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>武林盟主排行榜</title>
+<!-- §110.11 排位网页：pbz-stats.mjs 每分钟写 ranked.json，这一页自己拉（不公开源码，随 pbz-ranked.mjs 部署） -->
+<style>
+:root {
+  --bg: #f6f3ec; --card: #ffffff; --ink: #2a2620; --muted: #7a7266; --line: #e4ddd0;
+  --accent: #a3361f; --gold: #b07d12; --bar: #d9c7a4; --win: #2f7d4a; --lose: #a3361f;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15130f; --card: #1f1c17; --ink: #ece6da; --muted: #9a9284; --line: #36312a;
+    --accent: #e0674a; --gold: #e2b24a; --bar: #5a4a2c; --win: #6cc28a; --lose: #e0674a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.55 "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif; }
+main { max-width: 920px; margin: 0 auto; padding: 24px 16px 48px; }
+header h1 { margin: 0; font-size: 28px; letter-spacing: 2px; }
+header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+nav { display: flex; gap: 6px; margin: 20px 0 12px; flex-wrap: wrap; }
+nav button { border: 1px solid var(--line); background: var(--card); color: var(--ink); padding: 6px 14px;
+  border-radius: 999px; font: inherit; cursor: pointer; }
+nav button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 4px 0; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 8px 12px; text-align: right; white-space: nowrap; }
+th { font-size: 12px; color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--line); }
+td:first-child, th:first-child, td.name, th.name { text-align: left; }
+tbody tr + tr td { border-top: 1px solid var(--line); }
+td.name { white-space: normal; min-width: 8em; }
+.title { color: var(--gold); font-weight: 600; }
+.champ td { background: color-mix(in srgb, var(--gold) 10%, transparent); }
+.bar { position: relative; min-width: 90px; }
+.bar i { position: absolute; left: 12px; top: 50%; height: 6px; margin-top: -3px; border-radius: 3px; background: var(--bar); }
+.bar span { position: relative; }
+.win { color: var(--win); } .lose { color: var(--lose); }
+.empty { padding: 28px 16px; text-align: center; color: var(--muted); }
+.note { color: var(--muted); font-size: 12px; margin: 10px 4px 0; }
+.rules { padding: 6px 18px 16px; }
+.rules h2 { font-size: 16px; margin: 16px 0 6px; }
+.rules ul { margin: 0; padding-left: 1.3em; }
+.rules li + li { margin-top: 3px; }
+.rules table { width: auto; margin: 6px 0 2px; }
+.rules td, .rules th { padding: 4px 14px 4px 0; text-align: left; }
+.rules .num { text-align: right; }
+.rules details { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 8px; }
+.rules summary { cursor: pointer; color: var(--muted); }
+@media (max-width: 560px) { th, td { padding: 7px 8px; } .hide-sm { display: none; } header h1 { font-size: 23px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>武林盟主</h1>
+    <p id="meta">正在读取…</p>
+  </header>
+  <nav role="tablist">
+    <button role="tab" data-tab="top" aria-selected="true">排行榜</button>
+    <button role="tab" data-tab="weapons">武器</button>
+    <button role="tab" data-tab="edges">影之武装</button>
+    <button role="tab" data-tab="moves">招式</button>
+    <button role="tab" data-tab="champions">历届盟主</button>
+    <button role="tab" data-tab="rules">规则说明</button>
+  </nav>
+  <section id="view"><div class="empty">正在读取…</div></section>
+  <p class="note" id="note"></p>
+</main>
+<script>
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// 0.34（TASK_0.34 §3.3 / §13 决策记录 #2）：公开页昵称默认打星号（首尾各留一个字），不是合规替代，只是少暴露一点；改名 / 删除找作者
+const mask = (s) => { const a = [...String(s ?? '')]; if (a.length <= 1) return a.join(''); if (a.length === 2) return a[0] + '*'; return a[0] + '*'.repeat(Math.min(a.length - 2, 3)) + a[a.length - 1]; };
+let data = null, tab = 'top';
+try { tab = localStorage.getItem('pbz-rank-tab') || 'top'; } catch (e) {}
+
+const NOTES = {
+  top: '只算武林盟主排位的计分局（两边上报对上、同一对人每天前 3 场）。打满 5 场计分局的第一名是武林盟主。每月换赛季，分数回到 1000。',
+  weapons: '使用率 = 用这把武器的人次 ÷ 本赛季计分局的总人次（一局里拿着超过 20% 时间才算用过，一局可能算两把）。胜率 = 用它的那些局里赢的比例。',
+  edges: '按每局装着的影之武装算。',
+  moves: '招式名是按游戏内部名字拼出来的，不是官方译名。命中率 = 打中 ÷ 放出；被格挡 = 被对方格挡 / 弹反的比例；平均伤害只算打中的。',
+  champions: '每个赛季结束时的前三名。',
+  rules: '',
+};
+
+// §175 规则说明（内测反馈"加分减分机制不明确"）：按服务端 pbz-ranked.mjs 写的，服务端规则改了这里跟着改
+const RULES_HTML = `<div class="rules">
+<h2>怎么加减分</h2>
+<ul>
+<li>新账号 1000 分。一场 = 3 局 2 胜，打完一场记一次分；2:0 和 2:1 加减一样，没有连胜加成。</li>
+<li>用 Elo 算（K = 32）：赢家加的分 = 输家扣的分，总分不变。</li>
+<li>加减多少只看两人<b>赛前</b>的分差——赢高分的多加、赢低分的少加；输给高分的少扣、输给低分的多扣：</li>
+</ul>
+<table>
+<thead><tr><th>对手比你</th><th class="num">赢</th><th class="num">输</th></tr></thead>
+<tbody>
+<tr><td>高 400</td><td class="num win">+29</td><td class="num lose">−3</td></tr>
+<tr><td>高 200</td><td class="num win">+24</td><td class="num lose">−8</td></tr>
+<tr><td>高 100</td><td class="num win">+20</td><td class="num lose">−12</td></tr>
+<tr><td>同分</td><td class="num win">+16</td><td class="num lose">−16</td></tr>
+<tr><td>低 100</td><td class="num win">+12</td><td class="num lose">−20</td></tr>
+<tr><td>低 200</td><td class="num win">+8</td><td class="num lose">−24</td></tr>
+<tr><td>低 400</td><td class="num win">+3</td><td class="num lose">−29</td></tr>
+</tbody>
+</table>
+<ul><li>打完游戏里会提示"对手分比你高，多加"之类的原因：变化比 16 大还是小，就说明赛前谁分高。</li></ul>
+<h2>什么时候记分</h2>
+<ul>
+<li>两边的联机程序各自向服务器报胜负，对得上才记分；两边都说自己赢 → 作废，不加不减。</li>
+<li>倒计时一开始就算开场。之后认输（F1）、退出对局、断开联机 = 这场输。</li>
+<li>联机断了（6 秒没包）：两边都会报自己赢，服务器看谁和服务器的心跳先停（早 3 秒以上），先停的输；分不出就看断线时的比分，领先的赢，平分作废。</li>
+<li>对方直接关了游戏、一直没报：等 3 分钟，按你报的算。</li>
+<li>每回合由主机判胜负；客机这边会对照自己看到的（自己有没有倒下、时间到时自己受的伤）复核，对不上会记一笔"争议"留给管理员看，这一局积分照常。</li>
+<li>同一对人每天（北京时间）只记前 3 场，之后照样能打，但不计分。</li>
+</ul>
+<h2>排行榜、盟主、赛季</h2>
+<ul>
+<li>打过 1 场计分局就上榜：按分数排，同分比胜场多、再比负场少。</li>
+<li>第一名并且本赛季打满 5 场计分局 = <span class="title">武林盟主</span>：名字前加【武林盟主】，房间在列表里置顶。第一名不满 5 场时这个赛季暂时没有盟主（不会让给第二名）。</li>
+<li>每月 1 日（北京时间）换赛季：所有人回到 1000 分、胜负清零，上赛季前三名进"历届盟主"。</li>
+<li>不计分 / 作废的局不算胜负，也不进武器 / 招式统计。作废次数显示在排行榜和游戏里"我"那一行，只显示、不扣分。</li>
+<li>隐私（0.34）：昵称请勿填写真实姓名 / 手机号 / QQ；排行榜上的昵称默认打星号显示；要改名或删除自己的记录，请到下载页留言联系作者。服务器只保存排位账号号（本机密钥的哈希）、昵称、胜负 / 积分 / 常用武器，不保存 SteamID / IP。</li>
+<li>排位账号是本机的一串密钥（不用 Steam）。换电脑在游戏联机面板 → 武林盟主 → 排行榜 → 排位账号里导出 / 导入。</li>
+</ul>
+<h2>固定规则（服务器定，所有人一样）</h2>
+<ul>
+<li>3 局 2 胜；伤害 100%；禁用血瓶。</li>
+<li>标准数值开（属性统一，不看各自养成）；饰品一律按未强化、只生效前 2 件（按饰品格顺序，禁用的不算）；禁用舞扇、慈母护符、古甲残片、百相傩面、神奇刀鞘。</li>
+<li>武器平衡开；红蓝光反击开；全部可格挡关；对手位置严格跟随开。</li>
+<li>精纯杀气获取 200%；开局精纯杀气 0、暗源 3，每场只给一次（不是每局）。</li>
+<li>每局限时 180 秒，到时受伤多的一方判负。</li>
+<li>自己的房间设置在武林盟主里不起作用。</li>
+</ul>
+<details lang="en"><summary>English</summary>
+<h2>How rating changes</h2>
+<ul>
+<li>New accounts start at 1000. A match is best of 3 and is rated once; 2-0 and 2-1 count the same, no streak bonus.</li>
+<li>Elo with K = 32: the winner gains exactly what the loser loses.</li>
+<li>The amount depends only on the rating gap <b>before</b> the match: beating a higher-rated player gains more, losing to a lower-rated one costs more (see the table above: "高" = opponent higher, "低" = lower, 赢 = win, 输 = loss).</li>
+</ul>
+<h2>When a match counts</h2>
+<ul>
+<li>Both sides report the result to the server; it is rated only if the reports agree. Both claiming the win = void, no change.</li>
+<li>The match starts at the countdown. After that, surrendering, leaving or disconnecting is a loss.</li>
+<li>If the link drops, both sides claim the win; whoever's heartbeat to the server stopped 3+ seconds earlier loses; otherwise the score at the drop decides (the leader wins, a tie is void).</li>
+<li>If the opponent never reports (closed the game), your report counts after 3 minutes.</li>
+<li>The host decides each round; the guest checks those calls against what it saw (did I really fall, how much damage did I take at time-out). Mismatches are logged as disputes for the admin; the rating is unaffected.</li>
+<li>The same two players get at most 3 rated matches per day (Beijing time); further matches are unrated.</li>
+</ul>
+<h2>Leaderboard, champion, seasons</h2>
+<ul>
+<li>One rated match puts you on the board, sorted by rating, then more wins, then fewer losses.</li>
+<li>#1 with at least 5 rated matches this season is the Champion (title before the name, room listed first). If #1 has fewer than 5, there is no champion for now — it is not passed to #2.</li>
+<li>A new season starts on the 1st of each month (Beijing time): everyone goes back to 1000 and the top 3 enter the hall of fame.</li>
+<li>Unrated / void matches don't count for wins, losses or stats. Your void count is shown on the board, with no penalty.</li>
+<li>Your ranked account is a key stored on your PC; export / import it from the Ranked Account page in the in-game panel.</li>
+</ul>
+<h2>Fixed rules (same for everyone)</h2>
+<ul>
+<li>Best of 3; damage 100%; healing potions banned.</li>
+<li>Standard stats on; all accessories unrefined; only the first 2 accessories take effect; Dance Fan, Mother's Talisman, Ancient Armor Fragment, Nuo Mask and Miraculous Scabbard banned.</li>
+<li>Weapon balance on; red/blue counters on; all-blockable off; strict opponent position on.</li>
+<li>Ultimate gain 200%; start with 0 ultimate and 3 phantom edge charges, given once per match.</li>
+<li>180-second limit per round; whoever took more damage loses.</li>
+<li>Your own room rules don't apply.</li>
+</ul>
+</details>
+</div>`;
+
+function bar(pct, text) {
+  return `<td class="bar"><i style="width:${Math.max(2, Math.min(100, pct)) * 0.7}px"></i><span>${esc(text)}</span></td>`;
+}
+
+function render() {
+  document.querySelectorAll('nav button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  document.getElementById('note').textContent = NOTES[tab] || '';
+  const v = document.getElementById('view');
+  if (tab === 'rules') { v.innerHTML = RULES_HTML; return; }      // 规则说明不用等数据
+  if (!data) return;
+  let head = '', rows = [];
+  if (tab === 'top') {
+    head = '<th>名次</th><th class="name">昵称</th><th class="name hide-sm">常用武器</th><th>分数</th><th>胜</th><th>负</th><th class="hide-sm">胜率</th><th class="hide-sm" title="本赛季作废的局数（只显示、不扣分）">作废</th>';
+    rows = data.top.map((p) => `<tr class="${p.title ? 'champ' : ''}"><td>${p.rank}</td><td class="name">${p.title ? `<span class="title">【${esc(p.title)}】</span>` : ''}${esc(mask(p.nick))}</td>`
+      + `<td class="name hide-sm">${esc(p.weapon || '—')}</td><td>${p.rating}</td><td class="win">${p.w}</td><td class="lose">${p.l}</td><td class="hide-sm">${p.w + p.l ? Math.round(p.w * 100 / (p.w + p.l)) : 0}%</td><td class="hide-sm">${p.v || 0}</td></tr>`);
+  } else if (tab === 'weapons' || tab === 'edges') {
+    head = '<th class="name">名字</th><th>人次</th><th>使用率</th><th>胜率</th>';
+    rows = data[tab].map((r) => `<tr><td class="name" title="${esc(r.raw)}">${esc(r.name)}</td><td>${r.n}</td>${bar(r.usePct, r.usePct + '%')}<td class="${r.winPct >= 50 ? 'win' : 'lose'}">${r.winPct}%</td></tr>`);
+  } else if (tab === 'moves') {
+    head = '<th class="name">招式</th><th>放出</th><th>命中率</th><th class="hide-sm">被格挡</th><th>平均伤害</th>';
+    rows = data.moves.map((r) => `<tr><td class="name" title="${esc(r.raw)}">${esc(r.name)}</td><td>${r.uses}</td>${bar(r.hitPct, r.hitPct + '%')}<td class="hide-sm">${r.deflectPct}%</td><td>${r.avgDmg}</td></tr>`);
+  } else {
+    head = '<th>赛季</th><th class="name">第一</th><th class="name">第二</th><th class="name hide-sm">第三</th>';
+    rows = data.champions.slice().reverse().map((c) => `<tr><td>${esc(c.season)}</td>` + [0, 1, 2].map((i) => {
+      const p = c.top[i];
+      return `<td class="name${i === 2 ? ' hide-sm' : ''}">${p ? esc(mask(p.nick)) + ' <span style="color:var(--muted)">' + p.rating + '</span>' : '—'}</td>`;
+    }).join('') + '</tr>');
+  }
+  v.innerHTML = rows.length ? `<table><thead><tr>${head}</tr></thead><tbody>${rows.join('')}</tbody></table>`
+    : '<div class="empty">这个赛季还没有数据</div>';
+}
+
+async function load() {
+  try {
+    const r = await fetch('ranked.json?t=' + Date.now(), { cache: 'no-store' });
+    data = await r.json();
+    const t = new Date(data.updated);
+    document.getElementById('meta').textContent = `赛季 ${data.season} · 本赛季计分局 ${Math.round(data.people / 2)} 场 · 更新于 ${t.toLocaleString('zh-CN', { hour12: false })}`;
+  } catch (e) {
+    document.getElementById('meta').textContent = '读取失败：' + e.message;
+  }
+  render();
+}
+
+document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => {
+  tab = b.dataset.tab;
+  try { localStorage.setItem('pbz-rank-tab', tab); } catch (e) {}
+  render();
+}));
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

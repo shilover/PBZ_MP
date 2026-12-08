@@ -5,7 +5,7 @@
 非官方的《影之刃零》（Steam 版，UE4SS）联机对战 mod：1v1、观战、多人（淘汰 / 积分 / 对决）、里武林（随机 PvPvE）、武林盟主排位客户端、本地 AI 练习。
 它同时是 **[4net](https://github.com/shilover/fornet) 的示例**：一个已经有玩家在用的游戏 mod，是怎么搭在 4net 上的。
 
-> 本仓库 2026-11-16 起重新开始（旧历史已清掉）。这一版不带 Steam 相关插件。带武林盟主排位客户端，排位服务端不公开，只有跑着排位服务端的大厅服务器上才能开排位。
+> 本仓库 2026-11-16 起重新开始（旧历史已清掉）。这一版不带 Steam 相关插件。带武林盟主排位：客户端 mod、插件源码（`exts/ranked/lobby`）和排位服务端（`exts/ranked/server`：把 `pbz-ranked.mjs` 拷到 `server/pbz-lobby-server.mjs` 旁边，大厅服务器加 `--ranked <数据文件>` 启动）。
 > 本项目与 S-GAME / 《影之刃零》官方无关。
 
 ## 装
@@ -31,7 +31,7 @@ deploy.bat          rem 编联机程序（要 .NET 8 SDK + MSVC 生成工具）�
 |---|---|---|
 | 4net 本体 | `fornet/`（子模块） | 宿主、网络层、联机程序、大厅服务端。部署成 `Scripts\main.lua` + `fornet_lobby.dll` |
 | 适配层 | `mod/PBZ_MP/games/pbz/` + `Scripts/pbz_game.lua` 等 | 调游戏对象：生成替身、放招、读写血量 / 属性、关输入、传送 |
-| 玩法 mod | `mod/PBZ_MP/mods/base`、`spec`、`multi`、`royale`、`ranked` | 基础玩法（面板、1v1、本地 AI、房间设置）、观战、多人、里武林（随机 PvPvE）、武林盟主排位客户端（插件源码在 `exts/ranked/lobby`）。源文件在 `Scripts/`，`deploy.bat` 按 mod 拷到各自目录 |
+| 玩法 mod | `mod/PBZ_MP/mods/base`、`spec`、`multi`、`royale`、`ranked` | 基础玩法（面板、1v1、本地 AI、房间设置）、观战、多人、里武林（随机 PvPvE）、武林盟主排位客户端（插件源码在 `exts/ranked/lobby`，排位服务端在 `exts/ranked/server`）。源文件在 `Scripts/`，`deploy.bat` 按 mod 拷到各自目录 |
 | 联机程序里的游戏部分 | `mod/PBZ_MP/lobby/` | `PbzGame.cs`：游戏名、进程名、开局备份存档、版本号、**线上协议名**（`WireTag.Configure`）；`LocalAi.cs`：本地 AI 对手 |
 | 大厅服务端 | `server/` | 由 `tools/gen_pbz_server.py` 从 `fornet/server` 生成，只换了协议名那一行 |
 
