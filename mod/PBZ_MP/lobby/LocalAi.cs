@@ -5,7 +5,8 @@
 // 所以替身、判定、对局流程（主机 = 游戏的 matchStep）、可靠事件、Boss 血条都和真人联机是同一套代码。
 // 规则改了要两边一起改：fake_remote.py 是离线测试用的那份。
 // F5（docs/FORNET_F5_F6.md）：这份是影之刃零适配的一部分（mod/PBZ_MP/lobby/），基底 fornet 只有 LocalAiApi.cs 的接口；
-// 编 PBZ 版联机程序时加进源文件（tools/build_lobby_pbz.bat），文件末尾 LocalAiSupport.Register 把自己登记给基底。
+// 4net 0.5 起编成单独的 AI 插件 games\pbz\pbz_localai.dll（PbzLocalAi.csproj / build_localai.bat，docs/FORNET_GENERIC_DLL.md），
+// 不再编进联机程序；只经插件 SDK（AiHost / AiPipe / AiKv）拿联机程序的东西。文件末尾 AiPluginEntry.Register 把自己登记给 SDK。
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -90,7 +91,7 @@ namespace ForNet
         public void Start()
         {
             lastT = LocalAi.Now();
-            th = Safe.Thread("mp-ai-" + Pid, Run);
+            th = AiHost.Thread("mp-ai-" + Pid, Run);
             th.Start();
         }
 
@@ -192,7 +193,7 @@ namespace ForNet
         public void FeedPacket(int pid, string body)
         {
             if (pid <= 0 || pid == Pid || string.IsNullOrEmpty(body)) return;
-            var kv = Kv.Parse(body);
+            var kv = AiKv.Parse(body);
             double now = LocalAi.Now();
             bool urgent = false;
             lock (mpLock)
@@ -398,7 +399,7 @@ namespace ForNet
                 core.combo.Clear();
                 core.events.Clear();
                 if (core.Log != null)
-                    core.Log(L.T("多人 AI #" + Pid + " 倒地（击倒者=" + killer + "，死亡=" + myDeaths + "）",
+                    core.Log(AiHost.T("多人 AI #" + Pid + " 倒地（击倒者=" + killer + "，死亡=" + myDeaths + "）",
                                  "MP AI #" + Pid + " down (killer=" + killer + ", deaths=" + myDeaths + ")"));
             }
             else
@@ -577,19 +578,23 @@ namespace ForNet
     }
 
     // F5：编进联机程序时把影之刃零的本地 AI 登记给基底（fornet/lobby/LocalAiApi.cs）
-    static partial class LocalAiSupport
+    // 4net 0.5：AI 插件把自己登记给插件 SDK（fornet/lobby/aiplugin/AiPluginSdk.cs），SDK 的导出再交给联机程序
+    static partial class AiPluginEntry
     {
         static partial void Register(ref ILocalAiImpl impl) { impl = new PbzLocalAi(); }
     }
 
     sealed class PbzLocalAi : ILocalAiImpl
     {
+        // 技能表：插件和它放在同一个适配目录（games\pbz\）；在仓库里跑测试时退回 mod\PBZ_MP\Scripts\
         static string FindAbilitiesPath()
         {
-            var abil = Path.Combine(Program.BaseDir, "games", "pbz", "pbz_abilities.lua");
-            if (!File.Exists(abil)) abil = Path.Combine(Program.BaseDir, "Scripts", "pbz_abilities.lua");
-            if (!File.Exists(abil)) abil = Path.Combine(Program.BaseDir, "..", "..", "mod", "PBZ_MP", "Scripts", "pbz_abilities.lua");
-            if (!File.Exists(abil)) abil = Path.Combine(Program.BaseDir, "..", "mod", "PBZ_MP", "Scripts", "pbz_abilities.lua");
+            var abil = Path.Combine(AiHost.PluginDir, "pbz_abilities.lua");
+            if (!File.Exists(abil)) abil = Path.Combine(AiHost.PluginDir, "..", "..", "Scripts", "pbz_abilities.lua");     // 开发仓库：插件在 mod\PBZ_MP\games\pbz，源文件在 mod\PBZ_MP\Scripts
+            if (!File.Exists(abil)) abil = Path.Combine(AiHost.BaseDir, "games", "pbz", "pbz_abilities.lua");
+            if (!File.Exists(abil)) abil = Path.Combine(AiHost.BaseDir, "Scripts", "pbz_abilities.lua");
+            if (!File.Exists(abil)) abil = Path.Combine(AiHost.BaseDir, "..", "..", "mod", "PBZ_MP", "Scripts", "pbz_abilities.lua");
+            if (!File.Exists(abil)) abil = Path.Combine(AiHost.BaseDir, "..", "mod", "PBZ_MP", "Scripts", "pbz_abilities.lua");
             return abil;
         }
         public int LevelCount { get { return LocalAi.Levels.Length; } }
@@ -603,6 +608,6 @@ namespace ForNet
         {
             return new MpLocalAi(pid, name, FindAbilitiesPath()) { Level = level, Load = load != null ? load.Clone() : NewLoad() };
         }
-        public string[] SetupLogPrefixes() { return new[] { L.T("AI：武器 ", "AI: weapon "), L.T("AI：影之武装 ", "AI: Phantom Edge "), L.T("AI：读不到 ", "AI: can't read ") }; }
+        public string[] SetupLogPrefixes() { return new[] { AiHost.T("AI：武器 ", "AI: weapon "), AiHost.T("AI：影之武装 ", "AI: Phantom Edge "), AiHost.T("AI：读不到 ", "AI: can't read ") }; }
     }
 }

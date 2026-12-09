@@ -2,3 +2,29 @@ name=pbz
 entry=adapter.lua
 needsFornet=0.3.0
 title=影之刃零（游戏适配层）
+
+# 4net 0.5：联机程序（fornet_lobby.dll，所有游戏同一个文件）从这里读影之刃零的名字 / 协议名 / 存档 / 本地 AI（docs/FORNET_GENERIC_DLL.md）。
+# 协议名是影之刃零 0.1x 起线上用的那套，已装的玩家和大厅服务器都按它认包，一个字节都不能改（tests/test_wire_names.py 守着）。
+mod_name=PBZ_MP
+process=PBZ
+game_zh=影之刃零
+game_en=Phantom Blade Zero
+title_zh=影之刃零 联机
+title_en=Phantom Blade Zero - LAN Battle
+app_version=0.35.08
+ranked_zh=武林盟主
+ranked_long_zh=武林盟主排位
+ranked_mode_zh=武林盟主（排位，经大厅服务器）
+wire_server=PBZS
+wire_peer=PBZ
+wire_salt=pbzmp
+wire_env=PBZ_
+wire_abi=pbzx_
+wire_pipe=pbz_bridge_
+save_dir=..\..\..\..\..\ProjectPBZ\Saved\SaveGames\Steam
+save_file=PBZSaveGame.sav
+save_backup_dir=pbz-save-backups
+identity_save_root=ProjectPBZ\Saved\SaveGames\Steam
+identity_slot=PBZSaveGame.sav
+identity_account=bridge_id
+ai_plugin=pbz_localai.dll

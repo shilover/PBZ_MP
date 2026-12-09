@@ -32,10 +32,11 @@ deploy.bat          rem builds the lobby helper (.NET 8 SDK + MSVC build tools) 
 | 4net itself | `fornet/` (submodule) | Host, network layer, lobby helper, lobby server. Deployed as `Scripts\main.lua` + `fornet_lobby.dll` |
 | Adapter | `mod/PBZ_MP/games/pbz/` + `Scripts/pbz_game.lua` etc. | Touches game objects: spawn puppets, play moves, read / write health and attributes, block input, teleport |
 | Play mods | `mod/PBZ_MP/mods/base`, `spec`, `multi`, `royale`, `ranked` | Base play (panel, 1v1, local AI, room settings), spectating, multiplayer, Hidden Wulin (random PvPvE), ranked client (plugin source in `exts/ranked/lobby`, ranked server in `exts/ranked/server`). Sources live in `Scripts/`; `deploy.bat` copies each into its mod folder |
-| The game's part of the lobby helper | `mod/PBZ_MP/lobby/` | `PbzGame.cs`: game name, process name, save backup before a match, version, **wire names** (`WireTag.Configure`); `LocalAi.cs`: local AI opponent |
+| The game's data for the lobby helper | `mod/PBZ_MP/games/pbz/manifest.txt` | Game name, process name, save backup before a match, version, **wire names**, local-AI plugin name. Read at run time: `fornet_lobby.dll` is the same file for every game |
+| Local AI plugin | `mod/PBZ_MP/lobby/` | `LocalAi*.cs` built into `games/pbz/pbz_localai.dll` (`build_localai.bat`), loaded through 4net's local-AI plugin interface |
 | Lobby server | `server/` | Generated from `fornet/server` by `tools/gen_pbz_server.py`; only the wire-names line differs |
 
-Wire names: this mod had players before it moved to 4net, so `PbzGame.cs` and the server set 4net's neutral names (`4N|` …) back to the
+Wire names: this mod had players before it moved to 4net, so `games/pbz/manifest.txt` and the server set 4net's neutral names (`4N|` …) back to the
 mod's original ones (`PBZS|` …), and old and new versions and running servers keep working together. A new game keeps 4net's defaults
 (see 4net's usage guide).
 

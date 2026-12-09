@@ -24,9 +24,9 @@ if not exist "fornet\lobby\build.bat" (
   exit /b 1
 )
 
-rem Game adapter C# (local AI, game info, PBZ wire names in PbzGame.cs) is compiled into the lobby program via FORNET_GAME_CS.
-rem Without PbzGame.cs the lobby speaks the neutral 4net names and cannot talk to installed players / the PBZ lobby servers.
-set "FORNET_GAME_CS=%CD%\mod\PBZ_MP\lobby\LocalAi.cs;%CD%\mod\PBZ_MP\lobby\LocalAi.*.cs;%CD%\mod\PBZ_MP\lobby\PbzGame.cs"
+rem 4net 0.5 red line (docs/FORNET_GENERIC_DLL.md): the lobby program is built from fornet\ exactly as it is, no game code compiled in.
+rem PBZ's names / wire names / save paths come from games\pbz\manifest.txt at run time; the local AI is the plugin games\pbz\pbz_localai.dll.
+set "FORNET_GAME_CS="
 set "FORNET_EXE=PBZLobby"
 if not defined FORNET_DOTNET if defined PBZ_DOTNET set "FORNET_DOTNET=%PBZ_DOTNET%"
 call fornet\lobby\build.bat
@@ -35,6 +35,9 @@ call fornet\lobby\aot\build_aot.bat
 if errorlevel 1 exit /b 1
 call exts\ranked\lobby\build_ranked.bat
 if errorlevel 1 exit /b 1
+call mod\PBZ_MP\lobby\build_localai.bat
+if errorlevel 1 exit /b 1
+rem Tests / tools that run the lobby helper outside the game set FORNET_GAME_MANIFEST to mod\PBZ_MP\games\pbz\manifest.txt (red line: nothing of PBZ goes into fornet\)
 
 if not exist "%DST%\Scripts" mkdir "%DST%\Scripts"
 if not exist "%DST%\net" mkdir "%DST%\net"
@@ -62,6 +65,7 @@ copy /y "mod\PBZ_MP\games\pbz\manifest.txt" "%DST%\games\pbz\manifest.txt" >nul 
 copy /y "mod\PBZ_MP\games\pbz\adapter.lua" "%DST%\games\pbz\adapter.lua" >nul || goto :copyfail
 copy /y "mod\PBZ_MP\Scripts\pbz_game.lua" "%DST%\games\pbz\pbz_game.lua" >nul || goto :copyfail
 copy /y "mod\PBZ_MP\Scripts\pbz_abilities.lua" "%DST%\games\pbz\pbz_abilities.lua" >nul || goto :copyfail
+copy /y "mod\PBZ_MP\games\pbz\pbz_localai.dll" "%DST%\games\pbz\pbz_localai.dll" >nul || goto :dllfail
 copy /y "mod\PBZ_MP\Scripts\pbz_places.lua" "%DST%\games\pbz\pbz_places.lua" >nul || goto :copyfail
 rem Split files (docs/SPLIT_FILES.md): parts moved out of a big script sit next to it as <script>_<part>.lua and deploy with it
 for %%F in (mod\PBZ_MP\Scripts\pbz_game_*.lua) do copy /y "%%F" "%DST%\games\pbz\%%~nxF" >nul || goto :copyfail

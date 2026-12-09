@@ -85,7 +85,7 @@ namespace ForNet
             new Lv { Zh = "5级难度", En = "Level 5", Gap = 0.25, Chain = 0.65, Hit = 3, Parry = 65, Block = 32, StanceP = 0.75, GuardParry = 0.92, StunEscape = 0.7 } };
         public const int DummyLevel = 3;
         internal static Lv LevelOf(int i) { return Levels[Math.Max(0, Math.Min(Levels.Length - 1, i))]; }
-        public static string LevelName(int i) { var l = LevelOf(i); return L.T(l.Zh, l.En); }
+        public static string LevelName(int i) { var l = LevelOf(i); return AiHost.T(l.Zh, l.En); }
 
         // §114 AI 装备（面板"AI 装备…"，netcfg.txt 的 aiw= / aie= / aio= / aimed= / aiacc=）。整个对象一起换（Load = new …），Run 线程下一帧用新的
         public class Loadout : IAiLoad
@@ -241,7 +241,7 @@ namespace ForNet
         class Ans { public int Rid; public double Seen; public string Kind, Name; public double Dmg, Paid, Last = -1; public bool Summon, Late, Linger, Sword, Broke; }   // §115 Dmg 这招累计伤害，Paid 已扣的血，Last 最后一次在 td= 里；§388 Sword 紫冥剑收尾招（等飞剑）
 
         readonly string abilFile;
-        readonly GamePipe mb;       // §84 和 AI 那个 Session 的内存交接（GamePipe.StartVirtual）
+        readonly AiPipe mb;       // §84 和 AI 那个 Session 的内存交接（GamePipe.StartVirtual）
         Dictionary<string, string> lastMe;
         readonly Random rnd = new Random();
         public volatile int Level = 1;     // Levels 的下标；对战中也能换，下一帧生效
@@ -362,13 +362,13 @@ namespace ForNet
         // dir = AI 那个 Session 的目录（net\ai\）；abilFile = pbz_abilities.lua（列影之武装的招用，找不到就不放影之武装）
         public LocalAi(string dir, string abilFile)
         {
-            mb = string.IsNullOrEmpty(dir) ? null : GamePipe.For(dir);
+            mb = string.IsNullOrEmpty(dir) ? null : AiPipe.For(dir);
             this.abilFile = abilFile;
         }
 
         public LocalAi Start()
         {
-            thread = Safe.Thread("local-ai", Run);
+            thread = AiHost.Thread("local-ai", Run);
             thread.Start();
             return this;
         }
@@ -384,7 +384,7 @@ namespace ForNet
             if (thread != null) thread.Join(1000);
         }
 
-        internal static double Now() { return Link.UnixNow(); }
+        internal static double Now() { return AiHost.Now(); }
 
         internal static double Num(Dictionary<string, string> d, string k, double def)
         {
@@ -399,7 +399,7 @@ namespace ForNet
             return d.TryGetValue(k, out v) ? v : "";
         }
 
-        static string F1(double v) { return Kv.F(v, "0.0"); }
+        static string F1(double v) { return AiKv.F(v, "0.0"); }
 
         // 你的一刀碰到 AI 时的结果：按难度权重 中招 / 精防 / 普防；它举着架势时只有精防 / 普防
         string Roll(Lv lv, double tnow, int atk = 0)
@@ -912,10 +912,10 @@ namespace ForNet
         internal static string ReadAbilText(string abilFile, Action<string> log)
         {
             if (string.IsNullOrEmpty(abilFile)) return null;
-            try { return File.ReadAllText(abilFile, Kv.Utf8); }
+            try { return File.ReadAllText(abilFile, AiKv.Utf8); }
             catch (Exception)
             {
-                if (log != null) log(L.T("AI：读不到 ", "AI: can't read ") + abilFile + L.T("，不放影之武装", "; no Phantom Edge moves"));
+                if (log != null) log(AiHost.T("AI：读不到 ", "AI: can't read ") + abilFile + AiHost.T("，不放影之武装", "; no Phantom Edge moves"));
                 return null;
             }
         }
@@ -927,8 +927,8 @@ namespace ForNet
                 movesFam = ld.Fam;
                 mv = FamilyMoves(abilText, ld.Fam);
                 combo.Clear();
-                Log(L.T("AI：武器 ", "AI: weapon ") + ld.Fam + L.T("，", ", ") + mv.Combos.Length + L.T(" 套连招 / ", " combos / ") + mv.Skills.Length
-                    + L.T(" 个技能 / ", " skills / ") + mv.Air.Length + L.T(" 个空中招", " air moves") + (mv.Stance == null ? L.T("，没有架势", ", no stance") : ""));
+                Log(AiHost.T("AI：武器 ", "AI: weapon ") + ld.Fam + AiHost.T("，", ", ") + mv.Combos.Length + AiHost.T(" 套连招 / ", " combos / ") + mv.Skills.Length
+                    + AiHost.T(" 个技能 / ", " skills / ") + mv.Air.Length + AiHost.T(" 个空中招", " air moves") + (mv.Stance == null ? AiHost.T("，没有架势", ", no stance") : ""));
             }
             wcs = ld.Edge.Length > 0 ? ld.Edge : Get(me, "wcs");
             var mEdge = Regex.Match(wcs, @"/ShaqiWeapon/(\w+)/");
@@ -936,7 +936,7 @@ namespace ForNet
             {
                 edgeName = mEdge.Groups[1].Value;
                 edgeCombos = EdgeMoves(abilText, edgeName);
-                Log(L.T("AI：影之武装 ", "AI: Phantom Edge ") + edgeName + L.T("，", ", ") + edgeCombos.Count + L.T(" 套招", " move sets"));
+                Log(AiHost.T("AI：影之武装 ", "AI: Phantom Edge ") + edgeName + AiHost.T("，", ", ") + edgeCombos.Count + AiHost.T(" 套招", " move sets"));
             }
         }
 
@@ -950,7 +950,7 @@ namespace ForNet
                 medLeft--; medN++; medAnim = MedAnim(ld.Fam);
                 hp = Math.Min(hpm, hp + hpm * 0.4);
                 nextHit = Math.Max(nextHit, tnow + 1.6); medNext = tnow + 3;
-                Log(L.T("AI：喝药，还剩 ", "AI: drinks a potion, ") + medLeft + L.T(" 次", " left"));
+                Log(AiHost.T("AI：喝药，还剩 ", "AI: drinks a potion, ") + medLeft + AiHost.T(" 次", " left"));
             }
             if (hold || !allowAttack)
             {
@@ -1082,7 +1082,7 @@ namespace ForNet
             while (!stop)
             {
                 var t = mb != null ? mb.TakeLatestRemote() : null;     // 没有新包就沿用上一个（以前文件也是一直在那里）
-                if (t != null) lastMe = Kv.Parse(t);
+                if (t != null) lastMe = AiKv.Parse(t);
                 var me = lastMe;
                 double due;
                 if (me != null && me.ContainsKey("x"))
@@ -1255,7 +1255,7 @@ namespace ForNet
                 if (a.Kind == "miss" && a.Late && touched.Contains(kv.Key))     // §351 落空后又碰到：改判，结果号不变
                 {
                     a.Late = false; a.Kind = a.Summon || a.Linger || a.Sword ? "hit" : Roll(lv, tnow, kv.Key); a.Seen = tnow - ResDelay + TouchDelay;   // §378 石蒜花晚炸 = 中招；§388 飞剑晚到 = 中招
-                    Log(L.T("AI：你的第 " + kv.Key + " 招先判落空、后来碰到了，改判 " + a.Kind, "AI: your move #" + kv.Key + " hit late, now " + a.Kind));
+                    Log(AiHost.T("AI：你的第 " + kv.Key + " 招先判落空、后来碰到了，改判 " + a.Kind, "AI: your move #" + kv.Key + " hit late, now " + a.Kind));
                     continue;
                 }
                 if (a.Kind != null) continue;
@@ -1310,7 +1310,7 @@ namespace ForNet
                 }
                 Emit:
                 res.Append(res.Length > 0 ? "," : "").Append(a.Rid).Append(':').Append(kv.Key).Append(':').Append(a.Kind).Append(':')
-                   .Append(a.Kind == "hit" ? Kv.F(a.Dmg, "0") : "0");
+                   .Append(a.Kind == "hit" ? AiKv.F(a.Dmg, "0") : "0");
                 if (counted.Add(a.Rid) && !shGate && (a.Kind == "block" || a.Kind == "parry")) sh = Math.Max(0, sh - (a.Kind == "block" ? 300 : 100));   // §353 杀气以替身为准时不自己扣
                 if (a.Kind == "hit" && a.Dmg > a.Paid + 0.5)
                 {
@@ -1326,7 +1326,7 @@ namespace ForNet
                     else if (mstate == "fight" && dead == 0 && ld.Train("trainAiHp") != "1")
                     {
                         hp = Math.Max(0, hp - (a.Dmg - a.Paid));
-                        if (hp <= 0) { dead = mround; Log(L.T("AI：第 " + mround + " 回合被打倒", "AI: knocked down in round " + mround)); }
+                        if (hp <= 0) { dead = mround; Log(AiHost.T("AI：第 " + mround + " 回合被打倒", "AI: knocked down in round " + mround)); }
                     }
                     a.Paid = a.Dmg;
                 }
@@ -1344,7 +1344,7 @@ namespace ForNet
                     body += entry.Key + "=" + (entry.Key == "trainAiChi" ? "0" : entry.Value) + "\n";     // §456 木桩不看"无限杀气"开关
                 }
                 var releases = new List<string>();
-                foreach (var e in events) if (e.HoldSec > 0 && tnow >= e.T + e.HoldSec) releases.Add(e.Id + ":" + Kv.F(e.HoldSec, "0.0"));
+                foreach (var e in events) if (e.HoldSec > 0 && tnow >= e.T + e.HoldSec) releases.Add(e.Id + ":" + AiKv.F(e.HoldSec, "0.0"));
                 body += "rel=" + string.Join(",", releases) + "\n";
             }
             else body += "sqp=1\ntrainAiHp=" + ld.Train("trainAiHp") + "\ntrainAiChi=" + ld.Train("trainAiChi") + "\n";                         // §353 交手中替身杀气按游戏自己的（模组别补满）                 // §342 游戏据此：不按回合时限判负、替身本机一直留伤害余量、面板写木桩

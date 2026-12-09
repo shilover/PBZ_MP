@@ -3,7 +3,7 @@
 #   python -X utf8 -I tools/gen_pbz_server.py           生成 / 更新
 #   python -X utf8 -I tools/gen_pbz_server.py --check   只检查 server/ 和 fornet/server 对得上（tests/test_wire_names.py 也查）
 # 线上格式一个字节都不能变：PBZS| 控制包、PBZR| / PBZW| / PBZV| / PBZU| 转发头、PBZ_ 环境变量、同目录 pbz-ranked.mjs、服务器房默认地图 PBZ_Server；
-# 另认 4N| 控制包（0.3x 起服务器就双认，回包用对方来时的前缀）。联机程序那边同一套名字在 mod/PBZ_MP/lobby/PbzGame.cs（WireTag.Configure）。
+# 另认 4N| 控制包（0.3x 起服务器就双认，回包用对方来时的前缀）。联机程序那边同一套名字在 mod/PBZ_MP/games/pbz/manifest.txt（wire_*，4net 0.5 起运行时读）。
 import io, os, re, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))

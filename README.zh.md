@@ -32,10 +32,11 @@ deploy.bat          rem 编联机程序（要 .NET 8 SDK + MSVC 生成工具）�
 | 4net 本体 | `fornet/`（子模块） | 宿主、网络层、联机程序、大厅服务端。部署成 `Scripts\main.lua` + `fornet_lobby.dll` |
 | 适配层 | `mod/PBZ_MP/games/pbz/` + `Scripts/pbz_game.lua` 等 | 调游戏对象：生成替身、放招、读写血量 / 属性、关输入、传送 |
 | 玩法 mod | `mod/PBZ_MP/mods/base`、`spec`、`multi`、`royale`、`ranked` | 基础玩法（面板、1v1、本地 AI、房间设置）、观战、多人、里武林（随机 PvPvE）、武林盟主排位客户端（插件源码在 `exts/ranked/lobby`，排位服务端在 `exts/ranked/server`）。源文件在 `Scripts/`，`deploy.bat` 按 mod 拷到各自目录 |
-| 联机程序里的游戏部分 | `mod/PBZ_MP/lobby/` | `PbzGame.cs`：游戏名、进程名、开局备份存档、版本号、**线上协议名**（`WireTag.Configure`）；`LocalAi.cs`：本地 AI 对手 |
+| 联机程序用的游戏数据 | `mod/PBZ_MP/games/pbz/manifest.txt` | 游戏名、进程名、开局备份存档、版本号、**线上协议名**、本地 AI 插件名。运行时读：`fornet_lobby.dll` 对所有游戏都是同一个文件 |
+| 本地 AI 插件 | `mod/PBZ_MP/lobby/` | `LocalAi*.cs` 编成 `games/pbz/pbz_localai.dll`（`build_localai.bat`），经 4net 的本地 AI 插件接口载入 |
 | 大厅服务端 | `server/` | 由 `tools/gen_pbz_server.py` 从 `fornet/server` 生成，只换了协议名那一行 |
 
-协议名：这个 mod 在换到 4net 之前就有玩家了，所以它在 `PbzGame.cs` 和服务端里把 4net 的中性名（`4N|` …）设回自己原来的（`PBZS|` …），
+协议名：这个 mod 在换到 4net 之前就有玩家了，所以它在 `games/pbz/manifest.txt` 和服务端里把 4net 的中性名（`4N|` …）设回自己原来的（`PBZS|` …），
 新旧版本、已经在跑的服务器照常互通。新游戏用 4net 的默认值就行，见 4net 的使用说明。
 
 ## 许可证
