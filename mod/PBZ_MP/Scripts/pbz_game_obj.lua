@@ -138,12 +138,25 @@ local function getP1PC()
     return nil
 end
 
--- 【适配】玩家1 控制器的 Pawn
+-- 12-09 同一帧只读一次：帧号 = PROF.fno（基础包每帧 +1）；没在计帧（测试 / 统计关了）或切图冻结中（ST.travel）不缓存。
+-- 实测本地 AI 对局里"取玩家"一秒 6.9 ms、"游戏时钟"14.4 ms，都是同一帧里被各段反复调
+function E.frameNo()
+    local P = PROF
+    if not (P and P.on and P.started and P.fno) or ST.travel then return nil end
+    return P.fno
+end
+
+-- 【适配】玩家1 控制器的 Pawn（同一帧缓存；缓存的失效了就现读）
 local function getP1()
+    local f = E.frameNo()
+    if f and E.p1F == f and valid(E.p1V) then return E.p1V end
     local pc = getP1PC()
     if not pc then return nil end
     local p = rawProp(pc, "Pawn")
-    if valid(p) then return p end
+    if valid(p) then
+        if f then E.p1F, E.p1V = f, p end
+        return p
+    end
     return nil
 end
 
@@ -167,27 +180,55 @@ end
 -- §116 GetRealTimeSeconds 是"这张地图加载以来"的秒数，换地图从 0 重算（2026-11-06 16:36 实测：客机"前往主机所在地图"后，
 -- 换图前定下的 3 秒提示按新地图的时钟算成还剩 670 秒，"Q317 加入了你的房间"在断开后还挂了十来分钟）。
 -- 倒退超过 1 秒就把旧地图走过的时间并进 nowBase，返回值一直往前走；不换图时和原来完全一样
-local nowBase, nowLast = 0, nil
+-- 12-09 §532：拿不到控制器（主菜单 / 加载中）以前直接返回 os.time()（1970 年起的秒数，十几亿），
+-- 那时定的提示 till 比进世界后的时钟大十几亿秒，永远不过期（小键盘 . 在主菜单换混战原型模式，提示一直挂着）。
+-- 现在拿不到时接着上一次的值按墙钟往前走；拿到后不倒退（nowOut），返回值始终同一条时间线
+local nowBase, nowLast, nowOut, nowWall = 0, nil, 0, nil
 -- 【适配】GameplayStatics:GetRealTimeSeconds(玩家1控制器) + 换图归零补偿，拿不到用 os.time
+-- 12-09 同一帧返回同一个值（帧内相差不到一帧，要量帧内耗时的地方用的都是 os.clock）
 local function now()
+    local f = E.frameNo()
+    if f and E.nowF == f then return E.nowV end
     local pc = getP1PC()
     if pc then
         local ok, t = pcall(function() return gstat():GetRealTimeSeconds(pc) end)
         if ok and type(t) == "number" then
             if nowLast and t < nowLast - 1.0 then nowBase = nowBase + nowLast end
             nowLast = t
-            return nowBase + t
+            local v = nowBase + t
+            if v < nowOut - 1.0 then nowBase = nowBase + (nowOut - v); v = nowOut end
+            nowOut, nowWall = v, os.time()
+            if f then E.nowF, E.nowV = f, v end
+            return v
         end
     end
-    return os.time()
+    local w = os.time()
+    if nowWall and w > nowWall then nowOut = nowOut + (w - nowWall) end
+    nowWall = w
+    return nowOut
 end
 
 -- 【适配】角色的 AttributeSetBase 属性（PBZ 的 BasicAttributeSet），没有就 FindAllOf("BasicAttributeSet") 按 GetOuter 找
 local function attrSetOf(actor)
     if not valid(actor) then return nil end
+    -- 12-09：同一帧里同一个角色只按完整路径核对一次（pathOf = GetFullName 拼整条路径，读属性一次大半花在这），
+    -- 这一帧后面再读直接用核对过的；按地址记，帧号变了整表扔（GC 不会在一帧中间插进来，地址在帧内不会换人）
+    local f, addr = E.frameNo(), nil
+    if f then
+        if E.setF ~= f then E.setF, E.setC = f, {} end
+        local okA, a = pcall(function() return actor:GetAddress() end)
+        if okA and a then
+            addr = a
+            local h = E.setC[a]
+            if h and valid(h[1]) then return h[1], h[2] end
+        end
+    end
     local key = pathOf(actor)
     local c = ST.setCache[key]
-    if c and valid(c.set) then return c.set, c.how end
+    if c and valid(c.set) then
+        if addr then E.setC[addr] = { c.set, c.how } end
+        return c.set, c.how
+    end
 
     local set, how = rawProp(actor, "AttributeSetBase"), "prop"
     if not valid(set) then
@@ -216,6 +257,7 @@ local function attrSetOf(actor)
         return nil
     end
     ST.setCache[key] = { set = set, how = how }
+    if addr then E.setC[addr] = { set, how } end
     out("属性集锁定 [%s] -> %s (%s)", short(key), short(sp), how)
     return set, how
 end

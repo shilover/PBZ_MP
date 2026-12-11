@@ -599,6 +599,7 @@ do
         rdyTimeout = function() return (ctx.rdyTimeout and ctx.rdyTimeout()) or 10 end,
         specStart = function(targets, tn) specStart() end,
         specStop = function(why) specStop() end,
+        specOn = function() return SPEC.on == true end,      -- 12-11 里武林出局后切回存档、换世界关掉了观战，要知道要不要重开
         specNext = function() return MP.nextView() end,
         -- 12-02 用户"观战，看不到游戏中玩家身边的怪"：观战镜头在哪（庞镇按这个位置生成怪物替身）
         specViewLoc = function()

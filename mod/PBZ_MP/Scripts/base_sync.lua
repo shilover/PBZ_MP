@@ -684,6 +684,12 @@ local function netSend(p1, tn)
     if hm ~= NET.hrPrev and (LO.isSubMontage(hm) or CHG.isLaserSub(hm, NET.hrPrev)) and GCD.mine(hm, tn) then    -- §139 加独眼弓激光；§184 冷却里的火枪不发
         NET.subN, NET.subT = (NET.subN or 0) + 1, hm
     end
+    DFR.mine(hm, NET.hrPrev)       -- §526 我的格挡反应动作 → dfr=（新版房间对方替身照播）
+    if not PEER.on then            -- §530 新版房间：我挨的斩马刀吸血招 / 我精防普防了谁 → mres=；对方回报给我的在这里照旧版规则做
+        pcall(MRES.mine, p1, hm, NET.hrPrev, tn)
+        local okA, errA = pcall(MRES.apply, p1, tn)
+        if not okA then out("!! §530 处理对方回报出错：%s", tostring(errA)) end
+    end
     if SHIELD.mineSub(hm, NET.hrPrev) then NET.subN, NET.subT = (NET.subN or 0) + 1, hm end   -- 11-23 拙壁盾盾反 / 盾推 / 盾冲
     if CART.mineSub(hm, NET.hrPrev) then NET.subN, NET.subT = (NET.subN or 0) + 1, hm end     -- §434 泥头车力荡四方
     NET.luteSub = LUTE.mineSub(hm, NET.hrPrev)            -- §430 破阵曲每一段（带招式号）
@@ -780,6 +786,8 @@ local function netSend(p1, tn)
         MATCH.wire.rdy, MATCH.wire.quit, NET.attStr or "", NET.wcStr or "", armed, NET.pasStr or "", NET.wcsStr or "", NET.brkN or 0, NET.brkM or "-", NET.hrN or 0, NET.hrT or "-",
         locked,                    -- v0.23.3 lk=1：我锁定着对手（对方据此让替身出招时追着他）；§132 也问瞄准组件
         sh or -1, shm or -1, MATCH.wire.asp or "")         -- §238 开战点
+        .. DFR.wire()            -- §526 dfr=<次数>:<格挡动作>
+        .. MRES.wire()           -- §530 mres=<最后序号>|<序号>:<出手者>:<种类>:<数值>:<招式号>;…
         .. airWire               -- v0.24.2 air= / vz=：我在不在空中、竖直速度
         .. "bar=" .. NET.barCfg .. "\n"    -- v0.25.0 我的对手血条档位（只有主机的算数）
         .. matchExtra              -- 规则来源 / 扩展加的字段（排位：rkd= 客机复核对不上的次数，pbz_ranked.lua）
@@ -1193,10 +1201,17 @@ function NET.recvOne(p1, tn, t)
             end
             local okH = playNamed(puppet(), ht2)
             NET.lastHrAt, NET.lastHrTag = tn, ht2
-            out("  对方受击动作 %s → 替身 %s", ht2, okH and "已播" or "播放失败（本机没有这个动作）")
+            local seekTxt = ""
+            if PEER.on and PRED.peerTruth then      -- §527 新版房间：和碰到时的预测对账（猜格挡错了从碰到后那一秒播起受击）
+                local pr = PRED.peerTruth("hit", tn)
+                if okH and pr.seek then seekTxt = PRED.seek(puppet(), pr.seek) end
+            end
+            out("  对方受击动作 %s → 替身 %s%s", ht2, okH and "已播" or "播放失败（本机没有这个动作）", seekTxt)
         end
         NET.hrIn = hn2
     end
+    DFR.onPkt(t, tn, REP.on)       -- §526 对方的格挡反应动作（只多人替身播）
+    MRES.onPkt(t, tn, REP.on)      -- §530 对方回报给我的结果（先排队，发包帧里做）
     pt = NET.pt("·收·受击动作", pt)
     NET.rwc = (t.wc and t.wc ~= "") and t.wc or nil                                     -- v0.17.0 对方手上的 WeaponConfig
     if t.w and t.w ~= "" then NET.rwId = t.w end      -- §456.1 对方武器 ID：走 SetSlotWeapon 那条路时 ST.pupWeapon 不写，DEFANIM 靠它挑大类

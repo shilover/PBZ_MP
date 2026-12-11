@@ -69,9 +69,10 @@ function PRED.learnSkill(skill, isMiss, isAi)
 end
 
 -- 对方这一刻在不在格挡：状态包 gd=（§104 起发）；旧版对方 → 最近 STANCE_HOLD 秒内收到过架势招、之后没出过攻击招
-function PRED.guarding(tn)
-    if NET.rgd ~= nil then return NET.rgd end
-    return NET.rStanceAt ~= nil and tn - NET.rStanceAt < PRED.STANCE_HOLD
+function PRED.guarding(tn, rn)
+    rn = rn or NET
+    if rn.rgd ~= nil then return rn.rgd end
+    return rn.rStanceAt ~= nil and tn - rn.rStanceAt < PRED.STANCE_HOLD
 end
 
 -- 防住的概率（纯函数）
@@ -89,7 +90,8 @@ end
 
 -- 优先级仲裁：替身现在有更高优先级的动作在播 → 返回原因（不该再播格挡 / 受击 / 预测），否则 nil
 -- §456 预播 / 先到的格挡：本地 AI 按替身武器挑（DEFANIM），真人对战照旧荡寇那两个
-function PRED.playDef(pup, kind)
+function PRED.playDef(pup, kind, rn, wid)
+    if rn and rn ~= NET then return DEFANIM.play(pup, kind, wid) end     -- §527 新版房间：按这个替身的武器挑（荡寇那两个多半没加载）
     if NET.rai then return DEFANIM.play(pup, kind) end
     NET.defIdx = (NET.defIdx or 0) % #DEFLECT_ANIMS + 1
     local a = DEFLECT_ANIMS[NET.defIdx]
@@ -106,12 +108,13 @@ function PRED.dummyBroken(tn)
     return TOUCH.brkSeen ~= nil and tn - TOUCH.brkSeen < PRED.DUMMY_BRK
 end
 
-function PRED.busy(pup, tn)
+function PRED.busy(pup, tn, rn)
+    rn = rn or NET
     if REP.on then return "在回放" end
-    if NET.remoteHp and NET.remoteHp <= 0 then return "已倒地" end
-    if NET.rbrkAt and tn - NET.rbrkAt < PRED.BRK_HOLD then return "在破防" end
-    if PRED.dummyBroken(tn) then return "在破防（木桩）" end
-    if NET.lastHrAt and tn - NET.lastHrAt < PRED.HR_HOLD then return "在受击（对方真被打断）" end
+    if rn.remoteHp and rn.remoteHp <= 0 then return "已倒地" end
+    if rn.rbrkAt and tn - rn.rbrkAt < PRED.BRK_HOLD then return "在破防" end
+    if rn == NET and PRED.dummyBroken(tn) then return "在破防（木桩）" end
+    if rn.lastHrAt and tn - rn.lastHrAt < PRED.HR_HOLD then return "在受击（对方真被打断）" end
     local atk = puppetAttacking(pup)
     if atk then return "在出招 " .. atk end
     return nil
@@ -798,6 +801,7 @@ end
 -- 返回 true = 已处理（播了预测的格挡，或留着本机受击，或猜落空掐掉），调用方不再掐；false = 照旧掐掉
 function PRED.onContact(pup, an, mt, name, tn)
     if not PRED.on then return false end
+    local rn, wid = PRED.rnet()     -- §527 对方那份状态（新版房间每帧那次 NET 没换）
     local st = PRED.st
     st.contact = st.contact + 1
     -- 11-24 对方举着拙壁盾：对方那边是盾挡住，不预测受击；返回 false = 调用方照旧掐掉本机受击（SHIELD.onContact 已让替身重摆举盾）
@@ -806,23 +810,23 @@ function PRED.onContact(pup, an, mt, name, tn)
         return false
     end
     -- 12-06 木桩破防后挨刀：照原版受击（和玩家破防后一样吃受击），不掐、不预播格挡
-    if PRED.dummyBroken(tn) then
+    if rn == NET and PRED.dummyBroken(tn) then
         ST.pupOwnName, ST.pupOwnFrames = name, PRED.KEEP_FRAMES
         st.preHit = st.preHit + 1
         PRED.log("预测：木桩在破防（%s）→ 留着本机受击 %s", tostring(TOUCH.brkName), name)
         return true
     end
-    local busy = PRED.busy(pup, tn)
+    local busy = PRED.busy(pup, tn, rn)
     if busy then st.busy = st.busy + 1; return false end
-    local g = PRED.guarding(tn)
+    local g = PRED.guarding(tn, rn)
     local p = PRED.prob(g)
     local atk = PRED.myAttackId()
     local skill = (NET and NET.evName and NET.evName[atk]) or (NET and NET.lastMyAtk)
-    local isAi = (NET and NET.rai == true)
+    local isAi = (rn.rai == true)
 
     -- §236 检查远端是否已先行回报本招结果（先到则直接按实际结果处理，回测准确率 100%）
-    local rk = NET and NET.resKind and NET.resKind[atk]
-    local rkAt = NET and NET.resAtkTime and NET.resAtkTime[atk]
+    local rk = rn.resKind and rn.resKind[atk]
+    local rkAt = rn.resAtkTime and rn.resAtkTime[atk]
     local hasPrior = (rk ~= nil and rkAt ~= nil and tn - rkAt < PRED.WAIT)
 
     local kind, reason
@@ -853,7 +857,7 @@ function PRED.onContact(pup, an, mt, name, tn)
     local featStr = string.format("先到=%s, 招式=%s, 对方格挡=%s(%.0f%%), 动作=%s, 远端闪避=%s",
         hasPrior and (RES_NAME[rk] or rk) or "无", skill or "未知",
         g and "1" or "0", p * 100, name,
-        (NET and NET.rDodgeAt and tn - NET.rDodgeAt < 1.0) and string.format("%.2fs前", tn - NET.rDodgeAt) or "无")
+        (rn.rDodgeAt and tn - rn.rDodgeAt < 1.0) and string.format("%.2fs前", tn - rn.rDodgeAt) or "无")
     PRED.log("预测特征：我第 #%d 招 | 猜=%s | %s", atk, kind == "deflect" and "格挡" or (kind == "hit" and "命中" or (kind == "miss" and "落空" or "等待")), featStr)
 
     local pRec = { kind = kind, at = tn, g = g, p = p, atk = atk, m = name, feat = featStr, skill = skill, prior = hasPrior, isAi = isAi }
@@ -871,7 +875,7 @@ function PRED.onContact(pup, an, mt, name, tn)
             return true
         elseif rk == "parry" or rk == "block" then
             pcall(function() an:Montage_Stop(0.0, mt) end)
-            local ok, a = PRED.playDef(pup, rk)                 -- §456 本地 AI 按武器挑格挡动作
+            local ok, a = PRED.playDef(pup, rk, rn, wid)        -- §456 本地 AI 按武器挑格挡动作
             pRec.m = ok and a or nil
             st.preDef = st.preDef + 1
             PRED.log("预测：我第 #%d 招碰到替身，%s → 播格挡 %s（%s）", atk, reason, a, ok and "已播" or "失败")
@@ -886,7 +890,7 @@ function PRED.onContact(pup, an, mt, name, tn)
 
     if kind == "deflect" then
         pcall(function() an:Montage_Stop(0.0, mt) end)
-        local ok, a = PRED.playDef(pup, (NET.rdummy and NET.rtrainGuard == "perfect") and "parry" or "block")     -- §456
+        local ok, a = PRED.playDef(pup, (rn.rdummy and rn.rtrainGuard == "perfect") and "parry" or "block", rn, wid)     -- §456
         pRec.m = ok and a or nil
         st.preDef = st.preDef + 1
         PRED.log("预测：我第 #%d 招碰到替身，%s → 先播格挡 %s（%s）", atk, reason, a, ok and "已播" or "失败")
@@ -989,6 +993,62 @@ function PRED.onResult(r, kind, tn)
             guessedName, RES_NAME[kind] or kind, (p.p or 0) * 100,
             p.kind == "miss" and "改播实际动作" or ("停掉 " .. tostring(still and p.m or "（已经换掉了）") .. "，改播实际动作"))
     end
+    return res
+end
+
+-- ============================================================ §527 新版房间（多人房 / 对决）也预测（用户 12-09："预测功能要加回来，这是核心功能之一"）
+-- §223 起多人替身一律不预测（观战时替身挨的是另一个替身的刀，不是我的）。现在：多人替身被本机游戏播了受击、
+--   而我 PEER_ATK_WIN 秒内出过攻击招 = 我的刀碰到它 → 照 §104 预测（猜格挡先播格挡、猜中招留着本机受击、拿不准掐掉等）。
+--   观众自己不出招，不会触发。新版房间没有判定结果（res=），对账改用对方状态包里的：
+--   dfr=（§526 对方真格挡了）= 防住；hr=（对方真受击）= 中招。最早一条没对账的预测就是这次的（同 §104：猜对不重播、猜错停掉改播实际动作并追帧）。
+--   没有落空回报：WAIT 秒内两样都没来就过期（不学、不动画面，和 §104 没结果一样）。
+--   注意多人替身"每帧那次"（PEER.frame，light）只换了 NETK_FRAME：对方的字段（rgd / rbrkAt / lastHrAt …）要从 PEER.cur.m.NET 读；
+--   收包那次（full）NET 就是对方那份。PRED 本身每个替身一份（PEER.GLOB）。
+PRED.PEER, PRED.PEER_ATK_WIN = true, 1.0
+-- 返回 对方那份状态表, 替身武器（DEFANIM 挑动作用）
+function PRED.rnet()
+    if PEER.on and PEER.cur and PEER.cur.m and PEER.cur.m.NET then
+        local rn = PEER.cur.m.NET
+        return rn, (PEER.cur.st and PEER.cur.st.pupWeapon) or rn.rwId
+    end
+    return NET, nil
+end
+-- suppressLocalReact（多人替身）：这次本机受击算不算我的刀碰到的
+function PRED.peerContactOk(tn)
+    return PRED.on and PRED.PEER and NET.myAtkAt ~= nil and tn - NET.myAtkAt <= PRED.PEER_ATK_WIN
+end
+-- 收包时（full run）：对方真格挡了（kind = "deflect"，DFR.onPkt）/ 真受击了（"hit"，hr= 那段）。返回 { skip, seek, m }
+function PRED.peerTruth(kind, tn)
+    local res = {}
+    local isDef = kind == "deflect"
+    local p
+    for k, v in pairs(PRED.pends or {}) do
+        if tn - v.at > PRED.WAIT then
+            PRED.pends[k] = nil
+            if PRED.pend == v then PRED.pend = nil end
+            if not v.prior then PRED.st.nores = PRED.st.nores + 1 end
+        elseif not p or v.at < p.at then p = v end
+    end
+    if not p then PRED.learn(PRED.guarding(tn), isDef); return res end
+    PRED.pends[p.atk] = nil
+    if PRED.pend == p then PRED.pend = nil end
+    PRED.learn(p.g, isDef)
+    if p.prior then return res end
+    local pup = puppet()
+    local still = p.m ~= nil and valid(pup) and montageOf(pup) == p.m
+    local st = PRED.st
+    if p.kind == kind then
+        st.right = st.right + 1
+        res.skip, res.m = p.m ~= nil, p.m
+        PRED.log("§527 预测对了：我第 #%d 招 猜%s（%.2f 秒后对方确认）", p.atk, isDef and "格挡" or "中招", tn - p.at)
+        return res
+    end
+    if p.kind == "wait" or p.kind == "miss" then res.seek = tn - p.at; return res end
+    st.wrong, st.fix = st.wrong + 1, st.fix + 1
+    if still then cutMontage(pup) end
+    res.seek = tn - p.at
+    PRED.log("§527 预测错了：我第 #%d 招 猜%s、实际%s（防住概率 %.0f%%）→ 停掉 %s，改播实际动作", p.atk,
+        p.kind == "deflect" and "格挡" or "中招", isDef and "格挡" or "中招", (p.p or 0) * 100, tostring(still and p.m or "（已经换掉了）"))
     return res
 end
 

@@ -569,6 +569,19 @@ function MS.members(main)
     end
     return out
 end
+-- 12-10：最近 sec 秒内整组倒下的 Boss 的出生点（{x, y, at}）。只收主 Boss、收到过 M_BOSS 的（占位的没有位置）；
+-- 整组倒下的时刻 = 主 Boss 和同伴里最晚倒的那只。无限局打完的行会从标记表撤掉，所以直接看这里的名单
+function MS.deadBossSpots(sec)
+    local out, tn = {}, t()
+    for _, d in pairs(BOX__.defs) do
+        if d.boss and not d.comp and not d.placeholder and MS.groupDead(d) then
+            local at = d.deadAt
+            for _, c in ipairs(MS.members(d)) do if c.deadAt and (not at or c.deadAt > at) then at = c.deadAt end end
+            if at and tn - at < sec then out[#out + 1] = { x = d.hx or d.x, y = d.hy or d.y, at = at, stage = d.stage } end
+        end
+    end
+    return out
+end
 function MS.groupDead(main)
     if not main or not main.dead then return false end
     for _, c in ipairs(MS.members(main)) do if not c.dead then return false end end
@@ -605,6 +618,7 @@ end
 -- ---------------------------------------------------------------- 主人：扣血 / 判死
 local function confirmDead(d, killer)
     d.dead, d.killer, d.frac = true, killer, 0
+    d.deadAt = d.deadAt or t()      -- 12-10 用户：Boss 死后同一点位 15 分钟内不再刷（ROY.BOSS_SPOT_CD），各台按自己收到死讯的时刻算
     if BOX__.locals[d.id] then dropLocal(d.id, true) end
     if d.boss then MS.groupSettle(d); return end      -- 共享 Boss（含同伴）：全倒了才结算一次
     if d.placeholder and d.id > MS.BOSS_BASE then return end      -- 还没收到的 Boss / 同伴：补上名单时再结算
@@ -670,10 +684,11 @@ local function jumpWatch(me)
     end
 end
 
--- 12-01 我是主人：怪打怪掉了 permille（开关关着 / Boss 不认）。扣到 0 = 死，击杀者 0（谁也不给奖励）；之后玩家再打中就记玩家
+-- 12-01 我是主人：怪打怪掉了 permille（开关关着不认）。扣到 0 = 死，击杀者 0（谁也不给奖励）；之后玩家再打中就记玩家
+-- 12-10 用户"Boss 不吃小怪伤害去掉"：Boss 也认（以前 d.boss 直接不认、还原），done_hp 到了同样算怪打完、谁也不给
 function MS.npcHit(id, permille, lethal)
     local d = BOX__.defs[id]
-    if not BOX__.active or not d or d.dead or d.placeholder or d.boss or d.owner ~= pid() or permille < 0 then return false end
+    if not BOX__.active or not d or d.dead or d.placeholder or d.owner ~= pid() or permille < 0 then return false end
     if not (env.mobFight and env.mobFight() == true) then return false end
     local r = BOX__.rates[0]
     local now = t()
@@ -686,11 +701,12 @@ function MS.npcHit(id, permille, lethal)
     d.hpDirty = true
     d.lastHitBy = nil
     do local l = BOX__.locals[id]; if l then l.lastHitAt, l.lastHitKind = now, l.npcHitKind or "怪" end end
+    if d.frac > 0 and MS.reachedDone(d, "怪打") then d.frac = 0 end
     if d.frac <= 0 then
         local gen = d.gen
         confirmDead(d, 0)
         send("M_DEAD", string.format("%d,%d,%d", id, 0, gen))
-        log("庞镇生存（怪物互殴）：#%d %s%s 被怪打死，没人拿奖励（主人 %d 判）", id, d.elite and "精英 " or "", nameOf(d), pid())
+        log("庞镇生存（怪物互殴）：#%d %s%s 被怪打死，没人拿奖励（主人 %d 判）", id, d.boss and ("Boss " .. tostring(d.stage) .. " ") or (d.elite and "精英 " or ""), nameOf(d), pid())
     end
     return true
 end

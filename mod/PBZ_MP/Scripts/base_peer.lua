@@ -255,7 +255,7 @@ function PEER.new(tag, pup, ctl)
     for _, k in ipairs({ "rab", "raccban", "rai", "raim", "raimAt", "rarm", "ratt", "rav", "rbar", "rbo", "rbrkAt", "rdead", "rdm",
                          "remoteHp", "remoteHpm", "reye", "rgd", "rlk", "rlvS", "rlvW", "rmap", "rnm", "rof", "rpas", "rsh", "rshm",
                          "rwc", "rwcCur", "rwcOff", "rwcPin", "rwcs", "rwge", "rzmb", "rvd", "rmt", "rarena", "rasp", "rrdy", "rquit", "rrly", "rStanceAt", "reequipIn",
-                         "pos", "vel", "brkIn", "hrIn", "medIn", "subIn", "lastHrAt", "lastHrTag",
+                         "pos", "vel", "brkIn", "hrIn", "dfrIn", "mresIn", "medIn", "subIn", "lastHrAt", "lastHrTag",
                          "trvIn", "rtrv", "rtrvAt" }) do n[k] = nil end     -- 对方的（§436 trv= 场景动作）
     st.m.NPM.travFly, st.m.NPM.zOffAt, st.m.NPM.trav = nil, nil, nil       -- §436 这个替身自己的悬空 / 高度计时从头来
     n.lastSeq, n.lastRecvAt, n.driving, n.sub, n.wTried, n.rx, n.evIn, n.evLost = -1, -100, false, {}, nil, 0, 0, 0
@@ -263,6 +263,14 @@ function PEER.new(tag, pup, ctl)
     st.m.INF.r, st.m.INF.pup = nil, {}
     for _, k in ipairs(PEER.LOK) do st.lo[k] = PEER.LO_INIT[k] end
     if tag == "A" then PEER.host = st end      -- A = 主机那一路（主机下场时是第一位选手，房间规矩字段主机转发时换成了主机的）
+    -- §528 红 / 蓝光钩子（§247 放大、§506 叠怪物版）以前只在 MATCH.autoCreate（旧版 1v1 / 本地 AI 的替身生成）里挂，
+    -- 新版房间的替身走这里、从来不挂 → 一开游戏就进房间打（12-09 12:51 那次启动），整局都没有放大、没有怪物版。挂过一次就直接返回
+    if ALS and ALS.ensure then pcall(ALS.ensure, "多人替身生成") end
+    -- §533.1 多人 / 对决替身（tag "<编号>号"）生成时接一次输入（中途生成的替身等不到下一次倒计时）；观战替身（A / B）不判定，不接
+    if tostring(tag):match("^%d+号") and BLK and BLK.tenAttach then
+        local okT, msgT = pcall(BLK.tenAttach, pup)
+        if msgT then out("§533.1 替身 %s 生成：接输入：%s", tostring(tag), okT and tostring(msgT) or ("出错 " .. tostring(msgT))) end
+    end
     return st
 end
 
@@ -524,6 +532,7 @@ function BASEX.multiCtx()
                 readKV = fileReadKV, writeFile = fileWrite, mpFile = NET_DIR .. "/mp.txt",     -- ②d 多人房间设置（人数 / 命数 / 时限）
                 hasAi = function() local X = EXTCTX; local N = X and X.NETUI; return N and N.lobby and N.lobby.hasai == "1" end,
                 aiLevel = function() local X = EXTCTX; local N = X and X.NETUI; return tonumber(N and N.lobby and N.lobby.ailevel) end,
+                tenAttach = function(pup) return BLK and BLK.tenAttach and BLK.tenAttach(pup) end,     -- §533.1 倒计时给每个替身接输入（张力会话）
                 myAtkInfo = function() local id = NET.myAtkId or 0; return id, NET.myAtkAt or 0, NET.evName and NET.evName[id] end,
                 -- §357 我最近这一招的技能还挂在我身上（还在放）：多人房 AI 掉血归属用，起手慢 / 后段才打到的招不再过了 0.6 秒就不算
                 myAtkLive = function() local n = NET.evName and NET.evName[NET.myAtkId or 0]; return n ~= nil and NET.prevAbs ~= nil and NET.prevAbs[n] ~= nil end,

@@ -324,6 +324,8 @@ local function suppressLocalReact()
             if k == "_Hit_" and PEER.on and NET.myAtkAt and now() - NET.myAtkAt <= 3.0
                and BASEHOOK and BASEHOOK.emit then BASEHOOK.emit("base.puppetContact", pup, now()) end
             if k == "_Hit_" and not PEER.on and PRED.onContact(pup, an, mt, name, now()) then return end      -- §223 观战不预测，挨打只听包里的
+            -- §527 新版房间：是我的刀碰到的（我刚出过攻击招）照样预测，对账用对方的 dfr= / hr=（PRED.peerTruth）
+            if k == "_Hit_" and PEER.on and PRED.peerContactOk(now()) and PRED.onContact(pup, an, mt, name, now()) then return end
             pcall(function() an:Montage_Stop(0.0, mt) end)
             NET.suppressed = (NET.suppressed or 0) + 1
             if NET.suppressed <= 5 or NET.suppressed % 20 == 0 then
@@ -452,8 +454,8 @@ function DEFANIM.weapon()
     return ST.pupWeapon or NET.rwId
 end
 -- 给替身播一下格挡动作；返回 是否播了, 动作名
-function DEFANIM.play(pup, kind)
-    local list = DEFANIM.list(DEFANIM.weapon(), kind)
+function DEFANIM.play(pup, kind, wid)
+    local list = DEFANIM.list(wid or DEFANIM.weapon(), kind)
     DEFANIM.n = DEFANIM.n + 1
     local a, short = DEFANIM.asset(list[(DEFANIM.n - 1) % #list + 1])
     if a and valid(pup) and playOn(pup, a) then
@@ -570,7 +572,10 @@ local function addResult(kind, attackId, value, tn)
 end
 
 local function openJudge(p1, attackId, tn, name)
-    if PEER.on then return end          -- §223 观战替身不判定（p1 是另一个替身）
+    if PEER.on then                     -- §223 观战替身不判定（p1 是另一个替身）；§533 新版房间替身打的是我 → 排队，netJudge 在真 NET 上开
+        if MJ and sameObj(p1, getP1()) then MJ.open(attackId, tn, name) end
+        return
+    end
     if #NET.judges == 0 then NET.judgeHp = hpOf(p1) end
     NET.judges[#NET.judges + 1] = { id = attackId, at = tn, def = false, name = name }
 end
@@ -595,8 +600,16 @@ finishDeflect = function(p1, tn)
     -- 读不到游戏结果时的兜底（§425.10）：11-23 唐刀实测游戏判精防的 16 次也全是 DefenceNormal 动作，"普通防御动作 = 普防"不成立；
     --   精防那下常有 +60 的跳涨（精防回杀气），先认它；再按普通防御动作 / 杀气降没降
     local kind = gk or ((pd.jump >= BLK.PARRY_JUMP and "parry") or ((pd.normal or pd.drop <= -BLOCK_DROP) and "block" or "parry"))
-    addResult(kind, pd.j.id, 0, tn)
+    -- §533 兜底里武器精防动作（AM_Hun_<武器>_PD_*）= 精防；新版房间（张力会话多半读不到）照 §530.2 保守：只有它或杀气跳涨才算精防，其余普防
+    if not gk and BLK.isPD and BLK.isPD(pd.m) then kind = "parry"
+    elseif not gk and pd.j.pid then kind = pd.jump >= BLK.PARRY_JUMP and "parry" or "block" end
     local gp = GPD.isMon(pd.m) or GPD.on(p1)      -- §432 我在拳挡四方里挡住的
+    if pd.j.pid and MJ then                       -- §533 新版房间：经 mres= 回报，出手者自己数连续精防 / 吃硬直（他的动作随状态包过来，这里不给替身播）
+        pd.j.gp = gp
+        MJ.result(kind, pd.j, 0, tn, string.format("（%s动作 %s，杀气最大单步 %+.0f / 下降 %+.0f）", gk and "游戏记的结果；" or "", tostring(pd.m), pd.jump, pd.drop))
+        return
+    end
+    addResult(kind, pd.j.id, 0, tn)
     local fire, n, sec = bumpStreak("def", kind, tn, pd.j.id, pd.j.name, gp)     -- §230.2 带攻击编号；§422 带招名
     if gp then GPD.log("§432 拳挡四方挡住 远端#%d %s（%s，动作 %s）→ %s", pd.j.id, tostring(pd.j.name), RES_NAME[kind] or kind,
         tostring(pd.m), fire and "对方直接吃精防硬直（不数连续）" or "精防硬直没开 / 对方还在硬直里") end
@@ -651,9 +664,311 @@ end
 --   Deflect = 精防 / 防反类；DefenceNormal = 唐刀 / 青铜剑 / 蛇剑等架势里普通防御挨的那一下（Hun_Tang_DefenceNormal_A–D_Montage、AM_Hun_SlitheringSword_DefenceNormal_*）；
 --   GpBlock = 铁矿拳套 Guard Point 挡住（RTGHun_Quan_GpAttack_GpBlock / 2）。以前只认 Deflect，普通防御挡住全记落空（外部补丁报的，11-22 日志核实）。
 --   不收：AM_Hun_*_DF_/DB_/DH_（举着架势前后左右走）、Special_Defence（鬼柴 / 别离残钩的特殊攻击）、整个 GuardPoint 技能（是攻击）。
+-- §533 各武器的精防动作 AM_Hun_<武器>_PD_L1 / PD_R1（§456 资产；12-09 14:46 双刃精防放的是 AM_Hun_Double_PD_L1）以前不认 →
+--   旧版 1v1 / 本地 AI 这种精防一直开不了格挡判定、到期记落空。AM_Hun_PD_*（完美闪避攻击，中间没有武器名）不收
+function BLK.isPD(m) return m ~= nil and m:find("^AM_Hun_%a+_PD_[LR]") ~= nil end
 function BLK.isReact(m)
     if not m or BLK.isBreak(m) then return false end
-    return (m:find("Deflect", 1, true) or m:find("DefenceNormal", 1, true) or m:find("GpBlock", 1, true)) ~= nil
+    return (m:find("Deflect", 1, true) or m:find("DefenceNormal", 1, true) or m:find("GpBlock", 1, true) or m:find("^AM_Hun_%a+_PD_[LR]")) ~= nil
+end
+
+-- §526 新版房间（多人房 / 对决）里对方的格挡动作（用户 12-09："对方的格挡动作没出来"）。
+--   旧版 1v1 靠判定结果（res=）给替身播格挡；多人替身不收判定结果、也不预测（PEER.on 直接返回），
+--   替身没有输入、架势撑不住，我这边游戏也不会替它挡 → 对方真挡住了，替身什么都不播。
+--   做法同 hr=：发送方游戏给自己放了格挡反应动作（换成新的一个）时次数 +1，发 dfr=<次数>:<动作名>；
+--   收方只在多人替身上照播（旧版 1v1 照旧走判定结果那条，不重复播）。旧版对方不发 dfr=，什么都不变。
+--   动作名单按资产（/PBZCombatAsset/ActorData/Players/Hun/Montage/<武器>/Deflect/，12-09 从 utoc 列的 55 个）：
+--   DF_ / DB_ / DH_ / DLP（架势里挨的那一下；12-09 全部日志统计 DF / DB / DH 同一秒杀气下降的比例和 DLP 一样 50–70%，
+--   不是上面 §425 注释说的"举着架势走路"——BLK.isReact 没跟着改，判定那边另说）、<武器>_PD_L/R（精防）、
+--   DefenceNormal / Deflect / GpBlock（同 BLK.isReact）。不收 AM_Hun_PD_*（完美闪避攻击）、Deflect_Break（§347）。
+DFR = { LOG_MAX = 40, logs = 0, cache = {} }
+function DFR.isMon(m)
+    if not m or m == "" then return false end
+    if BLK.isReact(m) then return true end
+    return (m:find("^AM_Hun_%a+_D[FBH]_") or m:find("^AM_Hun_%a+_DLP%d") or m:find("^AM_Hun_%a+_PD_[LR]")) ~= nil
+end
+-- 动作名 → 资产相对路径（本机没加载过这把武器的动作时按路径加载一次）
+function DFR.rel(m)
+    if m:find("^Hun_Tang_DefenceNormal") then return "TangBlade/Deflect/New1/" .. m end
+    if m:find("^Hun_DangKouXiongRen_Deflect") then return "LongBlade/Deflect/New_02/" .. m end
+    if m:find("^RTGHun_Quan_GpAttack_GpBlock") then return "ShaqiAbility/TieKuangQuanTao/" .. m end
+    local cls = m:match("^AM_Hun_(%a+)_")
+    local dir = ({ Tang = "TangBlade/Deflect/New/", Long = "LongBlade/Deflect/New/", Double = "DoubleBlade/Deflect/New/",
+                   SlitheringSword = "SlitheringSword/Deflect/", SnakeDual = "SnakeDual/Deflect/" })[cls or ""]
+    return dir and (dir .. m) or nil
+end
+-- 发送方：每帧（netSend 里；hm = 我这一帧的动作，prev = 上一帧的）
+function DFR.mine(hm, prev)
+    if hm ~= prev and DFR.isMon(hm) then NET.dfrN, NET.dfrT = (NET.dfrN or 0) + 1, hm end
+end
+function DFR.wire()
+    return NET.dfrN and string.format("dfr=%d:%s\n", NET.dfrN, NET.dfrT) or ""
+end
+local function dfrLog(fmt, ...)
+    DFR.logs = DFR.logs + 1
+    if DFR.logs <= DFR.LOG_MAX or DFR.logs % 20 == 0 then
+        out("§526 " .. string.format(fmt, ...) .. string.format("（第 %d 次）", DFR.logs))
+    end
+end
+-- 收方：每收一包（repOn = 在放录像，base_sync 的 REP.on）。第一次收到只记次数（同 hr=）
+function DFR.onPkt(t, tn, repOn)
+    local n, m = (t.dfr or ""):match("^(%d+):([%w_%.]+)$")
+    n = tonumber(n)
+    if not n then return end
+    local fresh = NET.dfrIn ~= nil and n > NET.dfrIn
+    NET.dfrIn = n
+    if not (fresh and PEER.on and not repOn and DFR.isMon(m)) then return end
+    local pup = puppet()
+    if not valid(pup) then return end
+    -- §104 优先级：对方受击（hr=，同一包先处理过）或替身还在放招时不播（格挡动作会盖掉出招，招却还挂着）
+    if NET.lastHrAt and tn - NET.lastHrAt < 0.2 then dfrLog("对方格挡动作 %s：替身刚播受击，不播", m); return end
+    local pr = PRED and PRED.peerTruth and PRED.peerTruth("deflect", tn) or {}     -- §527 先和碰到时的预测对账
+    if pr.skip then dfrLog("对方格挡动作 %s：替身已经预播了格挡 %s（预测对了），不重播", m, tostring(pr.m)); return end
+    local busy = puppetAttacking(pup)
+    if busy then dfrLog("对方格挡动作 %s：替身在出招 %s，不播", m, busy); return end
+    local ok, how = playNamed(pup, m), "已播"
+    if not ok then
+        -- §526.1 12-09 13:5x 双开：按路径加载成功后以前还是 playNamed 查"名字 → 动作"表，表是早先建的、没有刚加载的这个 →
+        -- 荡寇凶刃 Deflect_C / D 23 次全报"加载不到"（表碰巧被别处重建时才播得出）。改成和 DEFANIM.play 一样直接拿加载到的对象播
+        local rel = DFR.rel(m)
+        local a = rel and DEFANIM.asset(rel)
+        ok = (a and valid(pup) and playOn(pup, a)) and true or false
+        if ok and sameObj(pup, ST.secondPawn) then ST.pupOwnName, ST.pupOwnFrames = m, 120 end     -- 同 playNamed：别被"掐掉本机反应"误杀
+        how = ok and "已播（按路径加载）" or ("播放失败（" .. (rel and "加载不到" or "不认识的武器") .. "）")
+    end
+    if ok and pr.seek and PRED.seek then how = how .. PRED.seek(pup, pr.seek) end
+    dfrLog("对方格挡动作 %s → 替身 %s", m, how)
+end
+
+-- §530 新版房间（多人房 / 对决）攻击方靠"判定结果"才生效的几样（用户 12-09："斩马刀吸血和大招吸血没生效"→"类似的一并修"）。
+--   旧版 1v1 / 本地 AI：挨打方判定后回报 res=，攻击方在 applyRemoteResult 里做 ① 斩马刀吸血补偿（LO.zmHeal）② 连续精防 3 次硬直
+--   （bumpStreak / STG）③ 精防掉对面杀气（§423 PDSH）④ 拳挡四方挡住直接硬直（§432）。新版房间多人替身不判定、不回报（PEER.on 直接返回），
+--   12-09 FFFD 那局日志里这四样一次都没出现（"连续精防 3 次硬直"横幅写着开）。
+--   做法同 §526：挨打方自己记"谁的哪一招 → 什么结果"，状态包带 mres=<最后序号>|<序号>:<出手者编号>:<种类>:<数值>:<出手者的招式号>;…（最近 MAX 条），
+--   出手者只收写给自己的、序号比收过的新的，照旧版同一套规则做（收包在 PEER.run 里，先排队，下一个发包帧在外面处理）。
+--   种类：zl 斩马刀吸血招打掉的血（数值 = 伤害）/ pa 精防 / bl 普防（数值 1 = 挨打方在拳挡四方里）/ ht 中招（只用来把"连续精防"清零）。
+--   吸血按 §499 OnTaken 记录：出手者 + 子弹名（BD_Hun_ZhanMa_ 轻击一路 / 闪身 SA / 切刀斩 SWT / 大招 C / 空中 / 完美闪避），持续伤害不算。
+--   格挡：我刚切到格挡反应动作（BLK.isReact，§347 被破不算）→ 观察 OBS 秒，同 finishDeflect 的兜底：中间掉血 ≥ BLK.PEND_HIT 按中招；
+--   杀气单步跳涨 ≥ BLK.PARRY_JUMP → 精防；其余都算普防（§530.2：读不到游戏张力会话，宁可少判精防）。
+--   出手者 = 离我最近、MRES.ATK_WIN 秒内放过招的替身（多人模块 MP.attackerNear）。两边都要新版；旧版对方不发 mres=，什么都不变
+MRES = { MAX = 8, KEEP = 4.0, LOG_MAX = 80, logs = 0, seq = 0, ev = {}, inbox = {}, OBS = 0.4, ATK_WIN = 1.5, lastKind = {} }
+local function mresLog(fmt, ...)
+    MRES.logs = MRES.logs + 1
+    if MRES.logs <= MRES.LOG_MAX or MRES.logs % 20 == 0 then out("§530 " .. string.format(fmt, ...)) end
+end
+local function mpObj() return BASEHOOK and BASEHOOK.mp or nil end
+function MRES.active()
+    local mp = mpObj()
+    return mp ~= nil and type(mp.inMp) == "function" and mp.inMp() == true
+end
+-- 斩马刀会吸血的子弹（资产 BD_Hun_ZhanMa_*：A / AA_01 / AAA_02 / AAAA_01 / A_Dash_01 / A_Draw_01 / A_Snap_01 / A_DashDraw_01 …、
+-- SA_02 / SWT_01 / C_01…C_06；AB / AAB / AAAB / B / BB / DB（杀气重击一路）、BloodBullet 不算）
+function MRES.isZlBullet(bd)
+    local r = type(bd) == "string" and bd:match("^BD_Hun_ZhanMa_(.+)$")
+    if not r then return false end
+    if r:find("^A+_") or r:find("^A+$") then return true end
+    for _, p in ipairs({ "^SA_", "^SWT", "^C_", "^C$", "^Air_A", "^PerfectDodge", "^PD_" }) do
+        if r:find(p) then return true end
+    end
+    return false
+end
+local function push(pid, kind, v, atk, note)
+    if not pid or pid <= 0 then return end
+    local mp = mpObj()
+    if mp and mp.myPid and mp.myPid() == pid then return end
+    MRES.seq = MRES.seq + 1
+    MRES.ev[#MRES.ev + 1] = { seq = MRES.seq, pid = pid, kind = kind, v = v or 0, atk = atk or 0, at = os.clock() }
+    while #MRES.ev > MRES.MAX do table.remove(MRES.ev, 1) end
+    MRES.lastKind[pid] = kind
+    if kind ~= "ht" then mresLog("挨打方记下：%s 号的招 #%s → %s%s%s", tostring(pid), tostring(atk or "?"),
+        ({ zl = "斩马刀吸血招中招", pa = "被我精防", bl = "被我普防" })[kind] or kind,
+        (kind == "zl") and string.format(" -%.0f", v) or (v == 1 and "（拳挡四方）" or ""), note or "") end
+end
+-- 发送方：每个发包帧（不在 PEER 里）。hm / prev = 我这一帧 / 上一帧的动作
+function MRES.mine(p1, hm, prev, tn)
+    if not MRES.active() or not valid(p1) then MRES.pend, MRES.tkT = nil, nil; return end
+    local mp = mpObj()
+    local hp, sh = hpOf(p1), attrOf(p1, "Shachi")
+    -- ① 吸血：OnTaken 记录里新来的、出手者是替身、子弹是斩马刀吸血招
+    if G.takenSince and mp.hitSourcePid then
+        local t0 = MRES.tkT or os.clock()
+        local okT, hits = pcall(G.takenSince, p1, t0, MRES.tkHp)
+        if okT and type(hits) == "table" then
+            for _, h in ipairs(hits) do
+                if h.t and h.t > t0 then t0 = h.t end
+                local d = tonumber(h.dmg) or 0
+                if d > 0.5 and h.kind == "hit" and h.owner then
+                    local okP, pid = pcall(mp.hitSourcePid, h.owner)
+                    pid = okP and tonumber(pid) or nil
+                    if pid then
+                        local atk = mp.peerLastEv and mp.peerLastEv(pid)
+                        if MRES.isZlBullet(h.bd) then push(pid, "zl", d, atk, "（" .. tostring(h.bd) .. "）")
+                        elseif MRES.lastKind[pid] == "pa" then push(pid, "ht", d, atk) end     -- 夹一下中招，对方的"连续精防"清零
+                    end
+                end
+            end
+        end
+        MRES.tkT, MRES.tkHp = t0, hp
+    end
+    -- ② 格挡：观察中
+    local pd = MRES.pend
+    if pd then
+        if hp and pd.hp0 and hp < pd.hp0 - BLK.PEND_HIT then
+            mresLog("格挡动作 %s 之后 %.2f 秒内掉血 -%.0f → 不算防住", pd.m, tn - pd.at, pd.hp0 - hp)
+            MRES.pend = nil
+        elseif BLK.isBreak(hm) then
+            mresLog("格挡动作 %s 之后被破防 %s → 不算防住", pd.m, hm)
+            MRES.pend = nil
+        else
+            if sh and pd.lastSh then
+                if sh - pd.lastSh >= BLK.PARRY_JUMP then pd.jump = true end
+                if sh < pd.sh0 - 15 then pd.drop = true end
+            end
+            pd.lastSh = sh or pd.lastSh
+            if tn - pd.at >= MRES.OBS then
+                -- §530.2 只有杀气跳涨才算精防，其余都算普防。12-09 14:47 FFFD 举荡寇凶刃架势挡我双刃连段，16 下 Deflect_C / D 杀气都没动，
+                -- 按旧版兜底（都没有 → 精防）全判成精防，回报修通后攻击方每 3 下就吃一次硬直。旧版先看游戏张力会话（§425.7），新版房间读不到，宁可少判精防
+                local kind = (pd.jump or (BLK.isPD and BLK.isPD(pd.m))) and "pa" or "bl"     -- §533 武器精防动作也算精防
+                push(pd.pid, kind, pd.gp and 1 or 0, pd.atk, string.format("（%s；杀气 %s%s）", pd.m,
+                    pd.jump and "跳涨" or (pd.drop and "掉了" or "没变"), pd.normal and "，普通防御动作" or ""))
+                MRES.pend = nil
+            end
+        end
+    end
+    if hm ~= prev and BLK.isReact(hm) and not MRES.pend and MJ and MJ.owns(tn) then
+        mresLog("格挡动作 %s：判定窗口在管（§533），不粗判", hm)
+    elseif hm ~= prev and BLK.isReact(hm) and not MRES.pend then
+        local pid, atk, name = nil, nil, nil
+        if mp.attackerNear then
+            local okA, a, b, c = pcall(mp.attackerNear, p1, tn, MRES.ATK_WIN)
+            if okA then pid, atk, name = a, b, c end
+        end
+        if pid then
+            MRES.pend = { at = tn, m = hm, pid = pid, atk = atk, name = name, hp0 = hp, sh0 = sh or 0, lastSh = sh,
+                          normal = BLK.isNormal(hm), gp = GPD.on(p1) and true or false }
+        else
+            mresLog("格挡动作 %s：附近没有刚出过招的替身，不记", hm)
+        end
+    end
+    -- 过期的不再发
+    local c = os.clock()
+    while MRES.ev[1] and c - MRES.ev[1].at > MRES.KEEP do table.remove(MRES.ev, 1) end
+end
+function MRES.wire()
+    if #MRES.ev == 0 then return "" end
+    local parts = {}
+    for _, e in ipairs(MRES.ev) do
+        parts[#parts + 1] = string.format("%d:%d:%s:%.1f:%d", e.seq, e.pid, e.kind, e.v, e.atk)
+    end
+    return string.format("mres=%d|%s\n", MRES.seq, table.concat(parts, ";"))
+end
+-- 收方：每收一包（在 PEER.run 里，NET = 这个替身那份）。
+-- §530.1 第一包里的也收：mres= 只在有事件时才出现、每条最多留 KEEP 秒，以前"第一包只记序号"会把开局第一批吸血 / 精防整批吞掉
+function MRES.onPkt(t, tn, repOn)
+    local last, body = (t.mres or ""):match("^(%d+)|(.*)$")
+    last = tonumber(last)
+    if not last then return end
+    local seen = NET.mresIn or 0
+    NET.mresIn = math.max(seen, last)
+    if not PEER.on or repOn then return end
+    local mp = mpObj()
+    local me = mp and mp.myPid and mp.myPid()
+    for seq, pid, kind, v, atk in body:gmatch("(%d+):(%d+):(%a+):([%d%.]+):(%d+)") do
+        seq, pid = tonumber(seq), tonumber(pid)
+        if seq > seen and pid == me then
+            MRES.inbox[#MRES.inbox + 1] = { kind = kind, v = tonumber(v) or 0, atk = tonumber(atk), from = PEER.cur and PEER.cur.tag, tn = tn }
+        end
+    end
+end
+-- 攻击方：发包帧里（不在 PEER 里）按旧版同一套规则做
+function MRES.apply(p1, tn)
+    if #MRES.inbox == 0 then return end
+    local box = MRES.inbox
+    MRES.inbox = {}
+    if not valid(p1) then return end
+    for _, r in ipairs(box) do
+        local atk = (r.atk and r.atk > 0) and r.atk or nil
+        local atkName = atk and NET.evName and NET.evName[atk] or nil
+        if r.kind == "zl" then
+            if LO.zmHealApply then LO.zmHealApply(p1, (atkName or "斩马刀") .. "（对方回报）", r.v) end
+        elseif r.kind == "ht" then
+            bumpStreak("atk", "hit", tn, atk, atkName)
+        elseif r.kind == "pa" or r.kind == "bl" then
+            local kind = r.kind == "pa" and "parry" or "block"
+            if kind == "parry" and PDSH then PDSH.drain(p1, "atk", atk, true) end           -- §423
+            local fire, n, sec = bumpStreak("atk", kind, tn, atk, atkName, r.v == 1)       -- §230.2 / §432
+            local me = fire and STG.start(p1, (atkName or NET.lastMyAtk) and weaponOfAbility(atkName or NET.lastMyAtk), tn, sec, atkName) or "继续攻击"
+            mresLog("我的招 #%s %s 被 %s 号%s%s → 你%s", tostring(atk or "?"), tostring(atkName or "?"), tostring(r.from or "?"),
+                RES_NAME[kind] or kind, r.v == 1 and "（拳挡四方）" or (kind == "parry" and string.format("（连续第 %d 次）", n or 0) or ""), me)
+        end
+    end
+end
+
+-- §533 新版房间挨打方也开判定窗口（§223 / §287 起 PEER.on 时 openJudge 直接返回，新版房间 netJudge 从没判过：
+--   §197 一招上限 / §242 召唤物 / §460 马车 / §87 全部可格挡 / §381 跳伤 / 格挡中挨刀兜底全没生效）。
+--   替身（PEER.run 里）对我（PEER.cur.tgt 是我）放攻击招 → MJ.open 排队，记出手者编号（替身 tag "<编号>号"）、替身、对方的攻击 / 等级 / 武器；
+--   netJudge（不在 PEER 里，真 NET）开头 MJ.drain 放进 NET.judges，照旧版判。判出的结果不进 res=（新版攻击方不收），
+--   MJ.result 交给 §530 push 发 mres=（精防 pa / 普防 bl，拳挡四方 v=1；中招 / 落空只在上一条是 pa 时发 ht 清连续精防）。
+--   有新版窗口时 MRES.mine 不再按格挡动作粗判（MJ.owns），同一下不报两次
+MJ = { q = {}, n = 0, LOG_MAX = 40 }
+function MJ.open(id, tn, name)
+    local c = PEER.cur
+    local pid = c and tonumber(tostring(c.tag or ""):match("^(%d+)"))
+    if not (pid and MRES.active()) then return end
+    MJ.q[#MJ.q + 1] = { id = id, at = tn, def = false, name = name, pid = pid, pup = puppet(), ratt = NET.ratt, rlvW = NET.rlvW, rwc = NET.rwc }
+end
+function MJ.drain(p1, tn)
+    if #MJ.q == 0 then return end
+    local q = MJ.q
+    MJ.q = {}
+    for _, j in ipairs(q) do
+        if tn - j.at <= JUDGE_WIN then
+            if #NET.judges == 0 then NET.judgeHp = hpOf(p1) end
+            NET.judges[#NET.judges + 1] = j
+        end
+    end
+end
+-- 窗口里的规则按出手者那份攻击 / 等级 / 武器算（CAP.scale 读 NET.ratt / rlvW / rwc，真 NET 上是旧版对手的）。返回还原函数
+function MJ.enter(j)
+    if not (j and j.pid) then return nil end
+    local a, l, w = NET.ratt, NET.rlvW, NET.rwc
+    NET.ratt, NET.rlvW, NET.rwc = j.ratt, j.rlvW, j.rwc
+    return function() NET.ratt, NET.rlvW, NET.rwc = a, l, w end
+end
+-- 掉血那一帧：开着几个不同出手者的窗口时，按 OnTaken 记录最近一下的出手者挑（没读到 = 照旧取最近开的）
+function MJ.pick(p1)
+    local top = NET.judges[#NET.judges]
+    if not (top and top.pid) then return nil end
+    local mp, other = mpObj(), false
+    for _, j in ipairs(NET.judges) do if j.pid ~= top.pid then other = true end end
+    if not (other and mp and mp.hitSourcePid and G.takenSince) then return nil end
+    local ok, hits = pcall(G.takenSince, p1, os.clock() - 0.5)
+    local h = ok and type(hits) == "table" and hits[#hits]
+    local okP, pid = pcall(mp.hitSourcePid, h and h.owner)
+    pid = okP and tonumber(pid)
+    for i = #NET.judges, 1, -1 do
+        if pid and NET.judges[i].pid == pid then return table.remove(NET.judges, i) end
+    end
+    return nil
+end
+function MJ.result(kind, j, v, tn, note)
+    NET.judged[kind] = (NET.judged[kind] or 0) + 1
+    MJ.n = MJ.n + 1
+    if MJ.n <= MJ.LOG_MAX or MJ.n % 20 == 0 then
+        out("§533 判定 %d号 远端#%d %s → %s%s（新版房间，经 mres= 回报）%s", j.pid, j.id, tostring(j.name), RES_NAME[kind] or kind,
+            (v or 0) > 0 and string.format(" -%.0f", v) or "", note or "")
+    end
+    if kind == "parry" or kind == "block" then
+        push(j.pid, kind == "parry" and "pa" or "bl", j.gp and 1 or 0, j.id, "（§533 判定窗口）")
+        MJ.defAt = tn
+    elseif MRES.lastKind[j.pid] == "pa" then push(j.pid, "ht", v or 0, j.id) end
+    return { atk = j.id, kind = kind, v = v or 0, at = tn, pid = j.pid }
+end
+-- MRES.mine 用：判定窗口在管格挡（开着新版窗口 / 正在观察新版那一下 / 刚判过）→ 不粗判
+function MJ.owns(tn)
+    if NET.pendDef and NET.pendDef.j and NET.pendDef.j.pid then return true end
+    for _, j in ipairs(NET.judges or {}) do if j.pid then return true end end
+    return MJ.defAt ~= nil and tn - MJ.defAt >= 0 and tn - MJ.defAt < 0.6
 end
 
 -- §425.5 / §425.7 精防 / 普防按游戏自己记的结果判（只读）：张力系统给"boss"开的会话里有 RecentEvents（OutcomeTag + 游戏时间），
@@ -674,7 +989,7 @@ function BLK.tenOff()
 end
 function BLK.gameKind(pd, tn)
     if not G.tensionLast or BLK.tenOff() then return nil end
-    local ok, r, why = pcall(G.tensionLast, puppet(), 6)
+    local ok, r, why = pcall(G.tensionLast, pd.j.pup or puppet(), 6)     -- §533 新版房间按出手的那个替身
     local note
     local kind
     if not ok then note = "出错 " .. tostring(r)
@@ -869,8 +1184,9 @@ function BLK.soften(p1, j, dmg, tn, shNow, shPrev, m)
     end
     BLK.soft = BLK.soft + 1
     local cv = BLK.cover(p1, m or montageOf(p1), tn)
-    local r = addResult(kind, j.id, 0, tn)
-    local fire, n, sec = bumpStreak("def", kind, tn, j.id, j.name)     -- §230.2 带攻击编号；§422 带招名
+    local r = (j.pid and MJ and MJ.result(kind, j, 0, tn, "（§87 软格挡）")) or addResult(kind, j.id, 0, tn)
+    local fire, n, sec = false, 0, nil
+    if not j.pid then fire, n, sec = bumpStreak("def", kind, tn, j.id, j.name) end     -- §230.2 带攻击编号；§422 带招名（§533 新版房间出手者自己数）
     out("全部可格挡：远端#%d %s%s 格挡中掉血 -%.0f → 软%s（开始格挡 %.2f 秒后挨打%s，补回血，%s），%s（第 %d 次）",
         j.id, j.name or "?", BLK.ultra(j.name), dmg, kind == "parry" and "精防" or "格挡（普防）", since,
         kind == "parry" and string.format("，连续第 %d 次精防", n) or "",
@@ -917,6 +1233,7 @@ local function netJudge(p1, tn)
         end
         for i = len, n + 1, -1 do rs[i] = nil end
     end
+    if MJ then MJ.drain(p1, tn) end                   -- §533 新版房间替身对我出的招：在真 NET 上开窗口
     local shNow = attrOf(p1, "Shachi")
     local shPrev = NET.prevSh
     NET.prevSh = shNow
@@ -954,7 +1271,7 @@ local function netJudge(p1, tn)
     if dtick == "hold" then
         -- 这一帧不判，NET.judgeHp 也不动（下面），下一帧带着这次掉的血接着看
     elseif open and hp and NET.judgeHp and hp < NET.judgeHp - 0.5 then
-        local j = table.remove(NET.judges)
+        local j = (MJ and MJ.pick(p1)) or table.remove(NET.judges)     -- §533 几个出手者的窗口同时开着：按这一下是谁打的挑
         BLK.onHit(p1, j, NET.judgeHp - hp, tn, mPrev, m, shPrev, shNow)
         local soft = BLK.soften(p1, j, NET.judgeHp - hp, tn, shNow, shPrev, m)   -- §87 全部可格挡：格挡中掉血 → 补血、按时机判精防 / 普防
         if soft then
@@ -962,6 +1279,7 @@ local function netJudge(p1, tn)
             hp = NET.judgeHp
             LAT.learnFrom(j.id, "格挡", tn)
         else
+            local undo = MJ and MJ.enter(j)               -- §533 新版房间：规则按出手者的攻击 / 等级 / 武器
             local gun = GDMG.fix(p1, j.id, j.name, NET.judgeHp - hp, NET.judgeHp, tn)   -- §212 对方火枪这一下只扣每发的数
             if gun then hp = NET.judgeHp - gun end
             local zdb = not gun and ZDB.fix(p1, j.id, j.name, NET.judgeHp - hp, NET.judgeHp, tn)   -- §370 紫冥剑布局分件倍数
@@ -976,8 +1294,10 @@ local function netJudge(p1, tn)
             if hcap then hp = NET.judgeHp - hcap end
             local capped = not gun and not sum and CAP.fix(p1, j.name, NET.judgeHp - hp, NET.judgeHp - hp, NET.judgeHp, tn)   -- §197 一招总伤害上限
             if capped then hp = NET.judgeHp - capped end
+            if undo then undo() end
             BLK.guardLoss(p1, j, NET.judgeHp - hp, tn, m, shNow)
-            NET.lastHit = { r = addResult("hit", j.id, NET.judgeHp - hp, tn), at = tn, name = j.name }
+            NET.lastHit = { r = (j.pid and MJ and MJ.result("hit", j, NET.judgeHp - hp, tn)) or addResult("hit", j.id, NET.judgeHp - hp, tn),
+                            at = tn, name = j.name, mj = j.pid and j or nil }
             if capped then NET.lastHit.r.capped, NET.lastHit.r.capName = true, j.name end   -- §199.9 后面的段 / 跳伤按 1 倍门槛
             LAT.learnFrom(j.id, "中招", tn)       -- v0.27.0 追帧：从实际中招学前摇
             if j.brk then
@@ -999,6 +1319,7 @@ local function netJudge(p1, tn)
         -- v0.17.3：多段招式（例：绝影 AA 两段相隔约 0.4 秒）的后几段。中招已经立即回报过（攻击方要马上播受击），
         -- 这里把后面的掉血累加进同一条结果；结果还在重发期内，对方会看到数值变大
         local r = NET.lastHit.r
+        local undo = MJ and MJ.enter(NET.lastHit.mj)      -- §533
         local gun = GDMG.fix(p1, r.atk, NET.lastHit.name, NET.judgeHp - hp, NET.judgeHp, tn)   -- §212
         if gun then hp = NET.judgeHp - gun end
         local zdb = not gun and ZDB.fix(p1, r.atk, NET.lastHit.name, NET.judgeHp - hp, NET.judgeHp, tn)   -- §370
@@ -1013,6 +1334,7 @@ local function netJudge(p1, tn)
         if hcap then hp = NET.judgeHp - hcap end
         local capped = not gun and not sum and CAP.fix(p1, NET.lastHit.name, NET.judgeHp - hp, r.v + (NET.judgeHp - hp), NET.judgeHp, tn, r)   -- §197
         if capped then hp = NET.judgeHp - capped end
+        if undo then undo() end
         BLK.guardLoss(p1, { name = NET.lastHit.name, brk = NET.lastHit.brkM }, NET.judgeHp - hp, tn, m, shNow)
         r.v = r.v + (NET.judgeHp - hp)
         r.upd = tn                                     -- §434 追加了就重新留 RES_KEEP 秒（见 netJudge 开头）
@@ -1078,14 +1400,15 @@ local function netJudge(p1, tn)
         if tn - j.at > JUDGE_WIN and not (j.brkUntil and tn <= j.brkUntil) then      -- §347 格挡被破后至少再等 BRK_KEEP 秒
             -- v0.27.1 替身还在播这一招的动作（大招蓄力）→ 接着等，最多 LAT.JUDGE_MAX 秒
             pupM = pupM or select(3, LAT.activeMontage(puppet())) or ""
-            if LAT.stillPlaying(j.id, tn - j.at, pupM) or CHG.keepJudge(j, tn, pupM) or FJ.keepJudge(j, tn) then keep[#keep + 1] = j   -- §92 蓄力招等松手；§370 紫冥剑飞剑还在路上
+            local jm = j.pup and (select(3, LAT.activeMontage(j.pup)) or "") or pupM      -- §533 新版房间看出手的那个替身
+            if LAT.stillPlaying(j.id, tn - j.at, jm) or CHG.keepJudge(j, tn, jm) or FJ.keepJudge(j, tn) then keep[#keep + 1] = j   -- §92 蓄力招等松手；§370 紫冥剑飞剑还在路上
             elseif j.brk then
                 out("§347 远端#%d 格挡被破（%s）后 %.2f 秒没掉血 → 记中招 -0（不算精防 / 普防）", j.id, tostring(j.brkM), tn - j.brk)
-                addResult("hit", j.id, 0, tn)
+                local _ = (j.pid and MJ and MJ.result("hit", j, 0, tn)) or addResult("hit", j.id, 0, tn)
             elseif j.shHit then
                 out("§431 远端#%d %s 只扣了杀气 -%.0f、没掉血 → 记中招 -0（不算落空）", j.id, j.name or "?", j.shHit.d)
-                addResult("hit", j.id, 0, tn)
-            else addResult("miss", j.id, 0, tn) end
+                local _ = (j.pid and MJ and MJ.result("hit", j, 0, tn)) or addResult("hit", j.id, 0, tn)
+            else local _ = (j.pid and MJ and MJ.result("miss", j, 0, tn)) or addResult("miss", j.id, 0, tn) end
         else keep[#keep + 1] = j end
     end
     NET.judges = keep

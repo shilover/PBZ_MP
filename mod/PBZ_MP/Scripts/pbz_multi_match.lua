@@ -1195,6 +1195,25 @@ function MP.rulesRows(items, pT)
 
     -- §306 T7：房间人数在房间里改，并通知联机程序（C# 那边另外做）。11-15 三个玩法同一行同一个数，新版 1v1 写明几人上场几人观战
     -- §316 上限可以比现在的人数少：在的人不赶，走了的回不来（要等人数降到上限以下）——面板写明
+    -- 12-11 玩法固定房间人数（里武林挑战 = 2）：房主对局外打开面板时改成这个数并通知联机程序（只改内存）；切走时换回原来的
+    local fixedN
+    do
+        local xf = MODEX.of(MP.cfg.mode)
+        local okf, n = pcall(function() return xf and xf.fixedSize and xf.fixedSize() end)
+        fixedN = okf and tonumber(n) or nil
+    end
+    if isHost() and not inMatch() then
+        if fixedN and MP.cfg.size ~= fixedN then
+            MP.sizeBeforeFixed = MP.sizeBeforeFixed or MP.cfg.size
+            MP.cfg.size = fixedN
+            if ctx.cmd then ctx.cmd("mpsize", "n=" .. tostring(fixedN) .. "\n") end
+            out("多人房：玩法固定房间人数 %d", fixedN)
+        elseif not fixedN and MP.sizeBeforeFixed then
+            MP.cfg.size, MP.sizeBeforeFixed = MP.sizeBeforeFixed, nil
+            if ctx.cmd then ctx.cmd("mpsize", "n=" .. tostring(MP.cfg.size) .. "\n") end
+            out("多人房：房间人数换回 %d", MP.cfg.size)
+        end
+    end
     local nowN = MP.members and #MP.members() or 0
     local duelMode = MP.cfg.mode == "duel" or isD
     local sizeLbl = duelMode and string.format(T_("房间人数：< %d >（2 人上场，%d 人观战排队）", "ROOM SIZE: < %d > (2 FIGHT, %d WATCH / QUEUE)"), MP.cfg.size, MP.cfg.size - 2)
@@ -1202,8 +1221,9 @@ function MP.rulesRows(items, pT)
     if nowN > MP.cfg.size then
         sizeLbl = sizeLbl .. string.format(T_("（现在 %d 人，走了进不来）", " (%d IN ROOM, LEAVERS CAN'T REJOIN)"), nowN)
     end
+    if fixedN then sizeLbl = string.format(T_("房间人数：< %d >（挑战模式固定）", "ROOM SIZE: < %d > (FIXED)"), fixedN) end
     items[#items + 1] = { label = sizeLbl,
-                          act = actIfIdle(function()
+                          act = (not fixedN) and actIfIdle(function()
                               MP.cfgStep("size", MP.SIZES)
                               if ctx.cmd then ctx.cmd("mpsize", "n=" .. tostring(MP.cfg.size) .. "\n") end
                           end) }

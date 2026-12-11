@@ -356,6 +356,17 @@ local function guiTick(v)
                                or T("鼠标点选；也可以 PgUp/PgDn 选、End 确定   Esc / Home 关闭",
                                     "CLICK TO CHOOSE; OR PGUP/PGDN + END   ESC / HOME CLOSES"), COL_LABEL)
     local items = v.items or {}
+    -- 12-11 标题栏按钮（nav = "head"，任何页都行；没有就藏）：房间列表页里武林挂「排行榜」
+    if GUI.head then
+        local hi, hit
+        for i, it in ipairs(items) do if it.nav == "head" then hi, hit = i, it end end
+        guiVis(GUI.head, hit and 0 or 1)
+        if hit then
+            guiLabel(GUI.head, hit.label or "", hit.act and COL_WHITE or COL_GRAY)
+            guiBg(GUI.head, (GUI.head.down and BG_DOWN) or (GUI.head.hov and BG_HOVER) or BG_ROW)
+            if hit.act and guiClicked(GUI.head) then out("联机面板：点击「%s」", tostring(hit.label)); hit.act(); return end
+        end
+    end
     -- 房间列表页 / §110 排行榜页 / 统计页：上一页 / 下一页 / 返回 放进底下的翻页栏，不占行；没有的那个按钮变灰、点不了
     local paged = v.rooms or v.priv or v.paged     -- 注册页经 head 的 extra.paged 说明自己有翻页栏
     guiVis(GUI.navBox, paged and 4 or 1)

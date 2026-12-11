@@ -240,6 +240,35 @@ function MP.takenShares(victim, t0, hp0)
     return by, total, #hits
 end
 
+-- §530.2 基础包经 BASEHOOK.mp（= MP）问"我是几号"：以前 MP 上没有 myPid（只在扩展玩法的接口表上），
+-- MRES.onPkt 认不出哪条回报是写给我的，对方回报的斩马刀吸血 / 精防 / 普防全丢（12-09 14:49 FFFD 记了 20 多条，我这边一条没收）
+function MP.myPid() return myPid() end
+-- §530 新版房间挨打方回报 mres= 用：这个玩家的替身在本机最近放的那一招（远端招式号），没有 nil
+function MP.peerLastEv(pid)
+    local s = NETP.side and NETP.side[pid]
+    local ev = s and s.peer and s.peer.lastEv
+    return ev and ev.id or nil
+end
+-- §530 我刚格挡了一下，是谁打的：离我最近、win 秒内出过招的替身（队友不算）。返回 编号, 那一招的远端招式号, 招名
+function MP.attackerNear(p1, tn, win)
+    local myLoc = loc(p1)
+    local best, bestD
+    for id, s in pairs(NETP.side or {}) do
+        local ev = s.peer and s.peer.lastEv
+        local at = math.max(ev and ev.at or -100, s.atkAt or -100)
+        local mate = MP.teamsOn and MP.teamsOn(RULE.teams) and RULE.teamOf and RULE.teamOf[id] ~= nil
+            and RULE.teamOf[id] ~= 0 and RULE.teamOf[id] == RULE.teamOf[myPid()]
+        if valid(s.pup) and not s.idle and not mate and tn - at <= (win or 1.5) then
+            local sl = loc(s.pup)
+            local d = (myLoc and sl) and d2(myLoc, sl) or math.huge
+            if not bestD or d < bestD then best, bestD = id, d end
+        end
+    end
+    if not best then return nil end
+    local ev = NETP.side[best].peer and NETP.side[best].peer.lastEv
+    return best, ev and ev.id or nil, ev and ev.name or nil
+end
+
 -- 12-02：载荷读到的出手者（已确认对不上任何玩家 / 替身）是不是"非玩家"。
 -- 召唤物（绝影分身 BP_Monster_Hun_Summon_Double_C 的 Owner 是它自己的 AI 控制器，往上找不到主人）按 MP.summonPid 认：
 -- 认出是哪个玩家的就不是非玩家；出生前后没有玩家放过召唤招（怪召出来的）才算非玩家

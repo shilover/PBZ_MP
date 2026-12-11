@@ -33,12 +33,14 @@ if UIS and UIS.addRoomTag then UIS.addRoomTag("royale", "[生存]", "[ROYALE]") 
 
 local ROY = MPS.addMode({ name = "royale", make = mk })
 M.provide("royale", ROY)
+-- 12-11 挑战排行榜在排位 mod 里（局外、所有人可看）：排位 mod 没装 / 没启用 = nil，挑战照常打、只是不交战绩
+ROY.rankedSvc = function() local ok, r = pcall(M.use, "ranked"); return ok and type(r) == "table" and r or nil end
 -- 12-02 庞镇生存页（人人可用：规则说明 / 脱困 / 庞镇存档）：房间面板里"庞镇生存…"进来（ROY.tools），返回首页
 local toolsPage
 if UIS and UIS.addPage and UIS.go and ROY.toolsItems then
     toolsPage = UIS.addPage({ id = "tools", title = "里武林（随机PvPvE）", titleEn = "HIDDEN WULIN (RANDOM PvPvE)", room = true, back = "main",
                               build = function(items, T) ROY.toolsItems(items, T) end }, M.name)
-    if toolsPage then ROY.openTools = function() UIS.go(toolsPage) end end
+    if toolsPage then ROY.openTools = function() UIS.go(toolsPage) end; ROY.toolsPageId = toolsPage end
 end
 -- 12-01 规则说明页（像武林盟主的规则说明）：庞镇生存页第一行进来，返回回到庞镇生存页
 if UIS and UIS.addPage and UIS.go and ROY.rulesItems then

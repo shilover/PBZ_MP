@@ -636,8 +636,20 @@ function INP.off()
 end
 
 -- 放之前：名单里的招 → 替身按住这招的键。返回 是否按上了
+-- §534 格挡架势（用户 12-09"大多情况下对方防御这边还是看不到"）：对方按住格挡时举着架势，替身放 GA_Hun_*_Stance_C 却撑不住——
+--   15:00 那局 21 次架势 9 次放不出、放出来的没人按着格挡键马上结束，替身站着不动，只在挨刀时闪一下格挡动作。
+--   资产里这些架势的 CurrentInput 都是 IA_Deflect（偃月刀 YanYueDao_Stance 不是格挡、不算）→ 替身放之前按住 IA_Deflect，
+--   架势自己一直举着；对方 gd=0（不在格挡了）/ 替身架势没了 / 按住超过 GUARD_MAX 秒时松开（INP.guardStep）。
+--   只对会发 gd= 的对方（NET.rgd ~= nil）：旧版对方不发，等不到松手会一直举着
+INP.GUARD = { "/PBZInput/InputActions/IA_Deflect.IA_Deflect" }
+INP.GUARD_MAX, INP.GUARD_CHK, INP.GUARD_GONE = 60.0, 0.3, 0.6
+function INP.isGuardStance(name)
+    return type(name) == "string" and name:match("^GA_Hun_[%w_]+_Stance_C$") ~= nil and name ~= "GA_Hun_YanYueDao_Stance_C"
+end
 function INP.press(pup, name, id)
     local ia = INP.KEYS[name]
+    local guard = false
+    if not ia and INP.isGuardStance(name) and NET and NET.rgd ~= nil then ia, guard = INP.GUARD, true end
     if not ia or not G.inputEnsure or INP.off() then return false end
     if INP.NEED_REL and INP.NEED_REL[name] and not CHG.peerRel then return false end   -- §432
     local comp, how = G.inputEnsure(pup)
@@ -650,9 +662,23 @@ function INP.press(pup, name, id)
         INP.log("输入实验：远端#%d %s 放之前替身按住 %s：%s，IsHolding → %s", id, name, one:match("([%w_]+)$"), r, tostring(isH))
         any = any or isH == true
     end
-    INP.heldT()[id] = { comp = comp, ia = list, name = name, ok = any, pup = pup, at = INP.now(),
+    INP.heldT()[id] = { comp = comp, ia = list, name = name, ok = any, pup = pup, at = INP.now(), guard = guard or nil,
                         minUntil = INP.MIN_HOLD[name] and (INP.now() + INP.MIN_HOLD[name]) or nil }
     return any
+end
+
+-- §534 按着格挡的那些：对方松开格挡 / 替身架势没了 / 太久 → 松开。每帧（INP.tick）调，隔 GUARD_CHK 秒看一次
+function INP.guardStep(t)
+    for id, h in pairs(INP.heldT()) do
+        if h.guard and t >= (h.chkAt or 0) then
+            h.chkAt = t + INP.GUARD_CHK
+            local why
+            if NET and NET.rgd == false then why = "对方松开格挡"
+            elseif t - h.at >= INP.GUARD_MAX then why = "按住超过上限"
+            elseif t - h.at >= INP.GUARD_GONE and LO and LO.activeInstance and not LO.activeInstance(h.pup, h.name) then why = "替身架势没了" end
+            if why then INP.release(id, why) end
+        end
+    end
 end
 
 -- 对方松手到点 → 替身松开
@@ -706,6 +732,7 @@ function INP.tick(tn)
     for id, h in pairs(INP.heldT()) do
         if h.defer and h.minUntil and t >= h.minUntil then INP.release(id, h.defer .. "（按满最短时间）") end
     end
+    INP.guardStep(t)      -- §534
     if not next(INP.after) then return end
     for id, a in pairs(INP.after) do
         if t >= a.at then

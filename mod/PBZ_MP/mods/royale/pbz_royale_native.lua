@@ -672,6 +672,10 @@ function ROY.scoreEvent(from, op, data)
         local key = "d" .. from .. ":" .. n
         if ROY.scoreSeen[key] then return true end
         ROY.scoreSeen[key] = true
+        if ROY.chalOn() then      -- 12-11 挑战：分数不清，世界等级 -10
+            ROY.chalDropAdd(string.format("%s 倒下（第 %d 次）", pidName(from), n))
+            return true
+        end
         local lost = scoreOf(from)
         ROY.score[from] = 0
         if kind == "p" and killer and killer ~= from and participant(killer) and not (TEAMS and TEAMS.sameTeam(from, killer)) then
@@ -737,6 +741,138 @@ function ROY.eliteScore(id, revive)
     return ROY.SCORE_ELITE
 end
 
+-- ---------------------------------------------------------------- 12-11 挑战模式：每人 3 条命、倒下分数不清、每倒一次世界等级 -10
+-- 用户："挑战模式，3 条命，每死一次世界等级减 10，最低为 1，第 3 次死亡游戏结束"→ 命数选"每人各 3 条"：
+--   谁倒下世界等级都 -10（全房间一个世界等级）；某人倒满 3 次 = 他出局（观战，战绩交挑战排行榜），都出局了整局结束（房主"生存全部结束"）。
+--   世界等级 = 时间涨的那条线减去倒下扣的：房主收到倒下（ry|dd，同一次只算一回）记一个时刻，整张表 ry|wl|<秒,秒,…> 广播、跟 cfg 一起每 2 秒重发；
+--   各台按表算（ROY.chalLevel），倒下那一刻的等级 -10（最低 1），之后照旧每 3 分钟 +1。已经刷出来的怪不变，新刷的按新等级
+ROY.CHAL_LIVES, ROY.CHAL_LV_DROP, ROY.CHAL_LV_DROP_DUO = 3, 10, 5
+-- 12-11 用户"双人模式改成掉 5 级"：一次倒下掉几级（单人 10 / 双人 5）；n = 难度档，不给 = 这局的
+function ROY.chalLvDrop(n)
+    local TR = ROY.TIER
+    local team = TR and TR.chalTeam and TR.chalTeam(n or ROY.tier() or ROY.tierShown())
+    return (team and team >= 2) and ROY.CHAL_LV_DROP_DUO or ROY.CHAL_LV_DROP
+end
+ROY.chalDrops, ROY.chalLivesUsed, ROY.myKills = {}, 0, { b = 0, e = 0, m = 0 }
+function ROY.chalOn() return ROY.isChallenge ~= nil and ROY.isChallenge(ROY.tier()) end
+-- 12-11 后来：挑战分单人（第 5 档）/ 双人（第 6 档）。几个人一队：这局锁定的难度（对局外按房主面板选的）；不是挑战 = nil
+function ROY.chalTeam(n)
+    local TR = ROY.TIER
+    if n == nil then n = (ROY.active and ROY.active() and ROY.tier()) or ROY.cfg.tier end
+    return TR and TR.chalTeam and TR.chalTeam(n) or nil
+end
+-- 双人：分数和击杀两人共享 = 两人相加（各台都按相加的显示、上传）。队友的击杀经 ry|ck|Boss,精英,小怪 每 2 秒发一次（statusTick）
+ROY.peerKills = {}
+ROY.peerRk = {}      -- 12-11 用户"双人榜一队一行"：队友的排位身份（随 ry|ck 第 4 项发，交战绩时一起报，服务器按两人记一行）
+local function myRkPid()
+    local rk = ROY.rankedSvc and ROY.rankedSvc()
+    local ok, v = pcall(function() return rk and rk.myPid and rk.myPid() end)
+    v = ok and tostring(v or "") or ""
+    return v:match("^%x+$") and #v <= 16 and v or ""
+end
+function ROY.chalKillsWire()
+    local k = ROY.myKills or {}
+    return string.format("%d,%d,%d,%s", k.b or 0, k.e or 0, k.m or 0, myRkPid())
+end
+function ROY.onChalKills(from, data)
+    data = tostring(data or "")
+    local b, e, m, rk = data:match("^(%d+),(%d+),(%d+),?(%x*)$")
+    if not b or #data > 60 then return end
+    ROY.peerKills[from] = { b = tonumber(b), e = tonumber(e), m = tonumber(m) }
+    if rk ~= "" and #rk <= 16 then ROY.peerRk[from] = rk end
+end
+-- 这局要显示 / 上传的分数和击杀：单人 = 我自己的；双人 = 这局上场的人加起来
+function ROY.chalTotals()
+    local k = ROY.myKills or {}
+    local t = { sc = scoreOf(myPid()) or 0, b = k.b or 0, e = k.e or 0, m = k.m or 0 }
+    if (ROY.chalTeam() or 1) >= 2 then
+        for pid in pairs(rule().parts or {}) do
+            if pid ~= myPid() then
+                local pk = ROY.peerKills[pid] or {}
+                t.sc = t.sc + (scoreOf(pid) or 0)
+                t.b, t.e, t.m = t.b + (pk.b or 0), t.e + (pk.e or 0), t.m + (pk.m or 0)
+            end
+        end
+    end
+    return t
+end
+function ROY.chalDropWire()
+    local t = {}
+    for _, d in ipairs(ROY.chalDrops or {}) do t[#t + 1] = string.format("%.0f", d) end
+    return table.concat(t, ",")
+end
+-- 客机：房主的整张表（只会变长；短了 = 换了房主或者乱序，按长的留）
+function ROY.onChalDrops(data)
+    local list = {}
+    for v in tostring(data or ""):gmatch("(%d+)") do list[#list + 1] = tonumber(v) end
+    if #list > 64 then return end
+    table.sort(list)
+    local before = #(ROY.chalDrops or {})
+    if #list < before then return end
+    ROY.chalDrops = list
+    if #list > before then ROY.chalDropNotice(#list - before) end
+end
+function ROY.chalDropNotice(n)
+    local lv = ROY.worldLevel and ROY.worldLevel(now())
+    out("庞镇生存（挑战）：有人倒下，世界等级 -%d（现在 %s，第 %d 次）", ROY.chalLvDrop() * (n or 1), tostring(lv), #(ROY.chalDrops or {}))
+    if ctx.notice then
+        ctx.notice(string.format(T("世界等级 -%d", "WORLD LEVEL -%d"), ROY.chalLvDrop() * (n or 1)),
+            lv and string.format(T("现在 %d 级", "NOW LEVEL %d"), lv) or "", 3.0)
+    end
+end
+-- 房主：一次倒下记进表、广播
+function ROY.chalDropAdd(why)
+    if not isHost() then return end
+    local base = ROY.fightSeenAt or ROY.startAt
+    if not base then return end
+    ROY.chalDrops = ROY.chalDrops or {}
+    ROY.chalDrops[#ROY.chalDrops + 1] = math.max(0, now() - base)
+    table.sort(ROY.chalDrops)
+    rel("ry|wl|" .. ROY.chalDropWire())
+    out("庞镇生存（挑战）：%s，世界等级表 %s", tostring(why), ROY.chalDropWire())
+    ROY.chalDropNotice(1)
+end
+-- 世界等级（挑战）：sec = 和 ROY.mobLevel 同一个起点的秒数
+function ROY.chalLevel(n, sec)
+    local TR = ROY.TIER
+    local lo, hi
+    if TR then lo, hi = TR.levelRange(n) end
+    if not lo then return nil end
+    local step = TR.LEVEL_STEP_SEC or 180
+    sec = math.max(0, tonumber(sec) or 0)
+    local base, baseSec = lo, 0
+    for _, d in ipairs(ROY.chalDrops or {}) do
+        if d > sec then break end
+        local cur = math.min(hi, base + math.floor((d - baseSec) / step + 1e-9))
+        base, baseSec = math.max(lo, cur - ROY.chalLvDrop(n)), d
+    end
+    return math.min(hi, base + math.floor((sec - baseSec) / step + 1e-9))
+end
+-- 这局交挑战排行榜（我这局有上场、是挑战；每局只交一次）。走排位 mod 的插件（RCHAL，签名 = 排位身份）
+function ROY.chalSubmit(why)
+    if not ROY.chalOn() or ROY.chalSubmitted == rule().mid then return false end
+    if not (participant(myPid()) and (ROY.myStart or ROY.startAt)) then return false end
+    ROY.chalSubmitted = rule().mid
+    local t = ROY.chalTotals()      -- 双人 = 两人相加
+    t.sec = math.max(0, now() - (ROY.myStart or ROY.startAt))
+    t.lv = ROY.worldLevel and ROY.worldLevel(now()) or 0
+    t.k = ROY.chalTeam() or 1      -- 上哪个榜：1 单人 / 2 双人
+    if t.k >= 2 then      -- 12-11 一队一行：报上队友（排位身份 + 昵称；对方没装 / 没启用武林盟主时只有昵称）
+        for pid in pairs(rule().parts or {}) do
+            if pid ~= myPid() then
+                t.mate = ROY.peerRk[pid] or ""
+                t.mateNick = (mp and mp.nameOf and mp.nameOf(pid)) or (tostring(pid) .. "号")
+                break
+            end
+        end
+    end
+    local rk = ROY.rankedSvc and ROY.rankedSvc()
+    local ok = rk and rk.chalSubmit and rk.chalSubmit(t)
+    out("庞镇生存（挑战）：这局战绩（%s，%s）分 %d / Boss %d / 精英 %d / 小怪 %d / %.0f 秒 / 等级 %s → 排行榜 %s", tostring(why), t.k == 2 and "双人" or "单人", t.sc, t.b or 0, t.e or 0, t.m or 0,
+        t.sec, tostring(t.lv), ok and "交了" or "没交（武林盟主没启用 / 没同意）")
+    return ok
+end
+
 -- 倒下：发分数事件和 PvP 战利品，记录击杀来源和倒下位置供复活使用。
 function ROY.deathBegin(killer, why)
     local tn = now()
@@ -748,15 +884,32 @@ function ROY.deathBegin(killer, why)
     local how = rule().killerHow or rule().lastHitHow
     local pvp = killer ~= 0 and killer ~= myPid() and participant(killer) and (how == "pay" or how == "src")
         and not (TEAMS and TEAMS.sameTeam(myPid(), killer))
-    local lost = scoreOf(myPid())
-    ROY.score[myPid()] = 0      -- 房主广播前先在本机清掉（HUD）
+    local chal = ROY.chalOn()      -- 12-11 挑战：分数不清、扣一条命
+    local lost = chal and 0 or scoreOf(myPid())
+    if not chal then ROY.score[myPid()] = 0 end      -- 房主广播前先在本机清掉（HUD）
+    local livesLeft
+    if chal then
+        ROY.chalLivesUsed = (ROY.chalLivesUsed or 0) + 1
+        livesLeft = math.max(0, ROY.CHAL_LIVES - ROY.chalLivesUsed)
+    end
     scoreSend("dd", string.format("%d|%d|%s", n, pvp and killer or 0, pvp and "p" or "e"))
     if pvp then ROY.sendSpoils(killer, n) end
     local _, l = ROY.here()
     local hp = mp.selfHp and mp.selfHp()
     ROY.dead = { at = tn, killer = killer, n = n, pvp = pvp, native = hp and hp <= 0,
         pos = l and { X = l.X, Y = l.Y, Z = l.Z } }
-    if ctx.notice then
+    if chal and livesLeft <= 0 then
+        out("庞镇生存（挑战）：%d 条命用完，这局结束", ROY.CHAL_LIVES)
+        ROY.chalSubmit("命用完")
+        ROY.out("out", T("挑战结束 · 3 条命用完", "CHALLENGE OVER · NO LIVES LEFT"),
+            T("战绩已交挑战排行榜；你的存档马上切回", "RESULT SENT TO THE CHALLENGE BOARD; BACK TO YOUR SAVE"))
+        return true
+    elseif chal then
+        if ctx.notice then
+            ctx.notice(T("你倒下了", "YOU DIED"), string.format(T("还剩 %d 条命 · 世界等级 -%d · 分数保留", "%d LIVES LEFT · WORLD LEVEL -%d · SCORE KEPT"),
+                livesLeft, ROY.chalLvDrop()), 4.0)
+        end
+    elseif ctx.notice then
         ctx.notice(pvp and string.format(T("被 %s 击败", "DEFEATED BY %s"), pidName(killer)) or T("你倒下了", "YOU DIED"),
             string.format(T("等待复活%s", "WAITING TO RESPAWN%s"),
                 lost > 0 and string.format(T(" · 失去 %d 分", " · LOST %d PTS"), lost) or ""), 4.0)
@@ -1216,6 +1369,8 @@ local function ensureRound()
     ROY.kitLooted, ROY.nearLogged, ROY.kitCheckAt, ROY.tp = {}, false, -1e9, nil
     ROY.score, ROY.scoreSeq, ROY.scoreSeen, ROY.scoreFrom, ROY.scoreSeenSeq = {}, 0, {}, nil, 0      -- 11-30 分数 / 复活
     ROY.deathN, ROY.dead, ROY.winMid, ROY.prizeMid = 0, nil, nil, nil
+    ROY.chalDrops, ROY.chalLivesUsed, ROY.myKills = {}, 0, { b = 0, e = 0, m = 0 }      -- 12-11 挑战：世界等级表 / 命数 / 我的击杀
+    ROY.peerKills = {}      -- 12-11 双人挑战：队友的击杀
     ROY.tierFlipLogged, ROY.configAskAt = nil, nil
     ROY.hostTier, ROY.hostTierMid, ROY.roundTier, ROY.roundTierMid = nil, nil, nil, nil
     ROY.roundMinMid, ROY.roundSpotMid, ROY.roundChanceMid = nil, nil, nil

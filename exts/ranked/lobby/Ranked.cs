@@ -191,6 +191,10 @@ namespace ForNet
         // §110.11 统计页：<种类 w/e/m>|<赛季>|<页>|<总页数>|<本赛季计入的人次>；行 = 武器 / 影之武装：名字 人次 使用率 胜率，招式：名字 放出 命中率 被格挡率 平均伤害
         public string StatHead = "";
         public List<string[]> StatRows = new List<string[]>();
+        // 12-11 里武林挑战排行榜：<页>|<总页数>|<我的名次 0 = 没上榜>|<我的分>|<Boss>|<精英>|<小怪>；行 = 名次 昵称 分 Boss 精英 小怪 秒 等级 局数
+        public string ChalHead = "";
+        public List<string[]> ChalRows = new List<string[]>();
+        public int ChalSeq;     // 挑战战绩被服务器收下的次数（Lua 看到变了就重新拿排行）
         public Action<string> Log = delegate { };
         int rating = -1, ratingBefore = -1;
         readonly HashSet<string> seenVerdicts = new HashSet<string>();     // §202 RVERDICT 去重（服务器当场推一次、下次 RHELLO 再补发一次）
@@ -412,6 +416,7 @@ namespace ForNet
                         break;
                     case "RACK":      // RACK|sid|mid|start / res / nosession
                         if (f.Length < 5) break;
+                        if (f[4] == "chal" && pend.Exists(p => p.Kind == "chal" && p.Sid == f[2])) { ChalSeq++; Host.Reply("cseq", ChalSeq.ToString()); }
                         pend.RemoveAll(p => p.Sid == f[2] && p.Mid == f[3] && (p.Kind == f[4] || f[4] == "nosession"));
                         if (f[4] == "nosession") Log(L.T("服务器不认这局排位（会话不对），这局不计分", "The server doesn't know this ranked session; not rated"));
                         break;
@@ -461,6 +466,17 @@ namespace ForNet
                             if (p.Length >= 6) Top.Add(p);
                         }
                         break;
+                    case "RCTOPS":    // 12-11 RCTOPS|页|总页数|我的名次|我的分|Boss|精英|小怪 \n 一行一人（\t 分隔）
+                        if (f.Length < 9) break;
+                        ChalHead = string.Join("|", f, 2, f.Length >= 10 ? 8 : 7);     // 12-11 第 8 项 = 哪个榜（单人 1 / 双人 2）
+                        ChalRows = new List<string[]>();
+                        for (int i = 1; i < lines.Length; i++)
+                        {
+                            var p = lines[i].Split('\t');
+                            if (p.Length >= 9) ChalRows.Add(p);
+                        }
+                        PublishChal();
+                        break;
                     case "RWHOIS":    // RWHOIS|pid|昵称|分数|名次|称号
                         if (f.Length >= 7) { who[f[2]] = new[] { f[3], f[4], f[5], f[6] }; Host.Reply("_who_" + f[2], f[6]); }
                         break;
@@ -489,6 +505,41 @@ namespace ForNet
         {
             askedAt = DateTime.UtcNow;
             Raw("PBZS|RSTATS|" + (kind == "e" || kind == "m" ? kind : "w") + "|" + Math.Max(1, page));
+        }
+
+        // 12-11 里武林挑战：交一局的战绩（签名、收到 RACK 前每 3 秒重发，最多 10 分钟）
+        public void SubmitChallenge(string sc, string b, string e, string m, string sec, string lv, string k = "1", string mate = "", string mateNick = "")
+        {
+            Func<string, string> num = x => { long v; return long.TryParse((x ?? "").Trim(), out v) && v >= 0 ? v.ToString() : "0"; };
+            var rb = new byte[6];
+            RandomNumberGenerator.Fill(rb);
+            var run = Hex(rb);
+            var board = (k ?? "").Trim() == "2" ? "c2" : "c";     // 12-11 双人榜 = c2（旧服务器不看这一项，照旧进单人榜）
+            // 12-11 用户"双人榜一队一行"：双人榜多带一项队友 = <排位身份>~<昵称>（服务器按两人记一行；新服务器按字段数认，旧客户端照旧 12 项）
+            var mp = System.Text.RegularExpressions.Regex.IsMatch(mate ?? "", "^[0-9a-fA-F]{1,16}$") ? mate : "";
+            var mn = System.Text.RegularExpressions.Regex.Replace(mateNick ?? "", "[|~\t\r\n]", " ").Trim();
+            if (mn.Length > 24) mn = mn.Substring(0, 24);
+            if (board == "c2" && (mp.Length > 0 || mn.Length > 0))
+                Queue("chal", run, "c", "RCHAL", Pid, "", run, board, num(sc), num(b), num(e), num(m), num(sec), num(lv), mp + "~" + mn);
+            else
+                Queue("chal", run, "c", "RCHAL", Pid, "", run, board, num(sc), num(b), num(e), num(m), num(sec), num(lv));
+            Log(L.T("里武林挑战战绩已提交：", "Challenge result submitted: ") + num(sc) + " / " + num(b) + " / " + num(e) + " / " + num(m));
+        }
+
+        public void RequestChalTop(int page, int board = 1)
+        {
+            if (page < 1) page = 1;
+            Raw("PBZS|RCTOP|" + page + "|" + Pid + "|" + (board == 2 ? "2" : "1"));
+        }
+
+        // 挑战排行榜走普通回话键（不带 _，基底原样写进 lobby.txt 的 x.ranked.<键>），不经基底的排位 API
+        public void PublishChal()
+        {
+            Action<string, string> put = (k, v) => Host.Reply(k, (v ?? "").Replace("\r", " ").Replace("\n", " "));
+            put("ctop", ChalHead);
+            put("ctn", ChalRows.Count.ToString());
+            for (int i = 0; i < 10; i++)
+                put("ct" + (i + 1), i < ChalRows.Count ? string.Join("|", ChalRows[i], 0, 9).Replace("\t", " ") : "");
         }
 
         public void RequestTop(int page)

@@ -13,13 +13,17 @@
 --   R.challengePool(n) / R.finalPool(n)
 --   R.level(n, sec)  这一刻的原版怪物等级（R.LEVELS[n] 起，每 R.LEVEL_STEP_SEC 秒 +1，到顶为止）；没数据 nil
 --   R.levelRange(n) → lo, hi；R.levelMaxSec(n) → 到顶要几秒
---   R.bossDrop(n, id) → { kind = "weapon" | "shachi", id = 存档 ID } / nil
+--   R.bossDrop(n, id) → { kind = "weapon" | "shachi" | "accessory" | "medicine", id = 存档 ID } / nil（没兵器的查 R.BOSS_EXTRA）
 --   R.eliteDrop(n, id) → ELITE_DROP[精英 id]（某只精英必掉的一件；kind 可以是 weapon / shachi / accessory / medicine / prop）/ nil
 --   R.pool(n) → TIER_POOL[n]（weapon / shachi / med / acc）/ nil；R.mats(n) → 本档材料 ID 列表 / nil
 return function(TD)
 TD = type(TD) == "table" and TD or {}
-local R = { N = 4, DEFAULT = 1, HELL = 3, SIXTYSIX = 4 }
-local FALLBACK = { { "入阵者", "WAYFARER" }, { "破局者", "PATHBREAKER" }, { "逆天者", "HELLWALKER" }, { "六十六天", "66 DAYS" } }
+-- 12-11 用户"里武林新增一个挑战模式"：第 5 档 挑战（CHALLENGE）= 不限时（无限局那套：30 分钟小怪复活一次）、
+-- 等级 1→50（3 分钟 1 级）、全部 Boss 进随机库（同六十六天）、小怪也用三档合起来的；每次进都是全新角色、不保存（pbz_royale_save.lua S.CHALLENGE 单独的槽）
+-- 12-11 后来用户"排行榜挑战分单人 / 双人"：第 6 档 = 挑战·双人（玩法和第 5 档一样，只是限 2 人上场、分数 / 击杀两人共享、上双人榜）
+local R = { N = 6, DEFAULT = 1, HELL = 3, SIXTYSIX = 4, CHALLENGE = 5, CHALLENGE2 = 6 }
+local FALLBACK = { { "入阵者", "WAYFARER" }, { "破局者", "PATHBREAKER" }, { "逆天者", "HELLWALKER" }, { "六十六天", "66 DAYS" },
+                   { "挑战·单人", "CHALLENGE SOLO" }, { "挑战·双人", "CHALLENGE DUO" } }
 R.data = TD
 
 function R.valid(n) n = tonumber(n); return n ~= nil and n % 1 == 0 and n >= 1 and n <= R.N end
@@ -29,9 +33,16 @@ function R.name(n, en)
     return tostring(en and (row[2] or row[1]) or row[1])
 end
 function R.native(n) n = tonumber(n); return n ~= nil and n >= 1 and n <= 3 end
+function R.isChallenge(n) n = tonumber(n); return n == R.CHALLENGE or n == R.CHALLENGE2 end
+-- 挑战几个人一队（单人 1 / 双人 2）；不是挑战 = nil
+function R.chalTeam(n) n = tonumber(n); return (n == R.CHALLENGE and 1) or (n == R.CHALLENGE2 and 2) or nil end
+-- 全部 Boss 进随机库的档：六十六天（R.BOSS_ALL66）和挑战
+function R.allBosses(n) n = tonumber(n); return (n == R.SIXTYSIX and R.BOSS_ALL66) or R.isChallenge(n) end
+-- 和六十六天一样的玩法规则（怪全同阵营、怪物互殴强制关、旧随机掉落表）
+function R.like66(n) n = tonumber(n); return n == R.SIXTYSIX or R.isChallenge(n) end
 function R.listTier(n)
     n = tonumber(n)
-    if n == R.SIXTYSIX then return R.HELL end
+    if n == R.SIXTYSIX or R.isChallenge(n) then return R.HELL end
     return R.valid(n) and n or nil
 end
 local function tierRow(n)
@@ -47,18 +58,22 @@ end
 -- 名单缓存（数据表只读，按档算一次）
 local mobCache, bossCache = {}, {}
 function R.mobs(n)
-    local k = R.listTier(n)
+    local all = R.isChallenge(n)      -- 12-11 挑战：一到三档的小怪 / 精英合起来（按蓝图路径去重）
+    local k = all and "all" or R.listTier(n)
     if not k then return {} end
     if mobCache[k] then return mobCache[k] end
-    local row, out = tierRow(k) or {}, {}
-    for _, m in ipairs(row.mobs or {}) do
-        if type(m) == "table" and type(m.path) == "string" then
-            out[#out + 1] = { tier = 1, id = m.id or shortCls(m.path), name = m.name or shortCls(m.path), path = m.path, map = m.map, lv = m.lv }
-        end
-    end
-    for _, m in ipairs(row.elites or {}) do
-        if type(m) == "table" and type(m.path) == "string" then
-            out[#out + 1] = { tier = 3, id = m.id or shortCls(m.path), name = m.name or shortCls(m.path), path = m.path, map = m.map, lv = m.lv }
+    local rows, out, seen = {}, {}, {}
+    if all then for t = 1, R.HELL do rows[#rows + 1] = (TD.TIERS or {})[t] or {} end
+    else rows[1] = tierRow(k) or {} end
+    for _, field in ipairs({ "mobs", "elites" }) do
+        for _, row in ipairs(rows) do
+            for _, m in ipairs(row[field] or {}) do
+                if type(m) == "table" and type(m.path) == "string" and not seen[m.path] then
+                    seen[m.path] = true
+                    out[#out + 1] = { tier = field == "elites" and 3 or 1, id = m.id or shortCls(m.path), name = m.name or shortCls(m.path),
+                                      path = m.path, map = m.map, lv = m.lv }
+                end
+            end
         end
     end
     mobCache[k] = out
@@ -85,13 +100,26 @@ function bossRec(b, final)
     return { id = id, name = b.name or id, path = b.path, cls = b.cls or cls, spawner = b.spawner or id, map = b.map, world = b.world,
              kind = b.kind, final = final or nil, done_hp = dh, companions = comps }
 end
+-- 12-10 用户"66 天难度的 Boss 库改成全 Boss"：六十六天 = 一到三档的普通 Boss 合起来 + 湮灭 Boss 合起来（按 id 去重）；
+-- 小怪 / 精英照旧用逆天者的。名单下标会通过 M_BOSS 发出去，所以六十六天房间两边都要新版
+R.BOSS_ALL66 = true
 function R.bosses(n)
-    local k = R.listTier(n)
+    local all = R.allBosses(n)
+    local k = all and "all" or R.listTier(n)
     if not k then return {} end
     if bossCache[k] then return bossCache[k] end
-    local row, out = tierRow(k) or {}, {}
-    for _, b in ipairs(row.bosses or {}) do local r = bossRec(b, false); if r then out[#out + 1] = r end end
-    for _, b in ipairs(row.finals or {}) do local r = bossRec(b, true); if r then out[#out + 1] = r end end
+    local rows = {}
+    if all then for t = 1, R.HELL do rows[#rows + 1] = (TD.TIERS or {})[t] or {} end
+    else rows[1] = tierRow(k) or {} end
+    local out, seen = {}, {}
+    for _, field in ipairs({ "bosses", "finals" }) do
+        for _, row in ipairs(rows) do
+            for _, b in ipairs(row[field] or {}) do
+                local r = bossRec(b, field == "finals")
+                if r and not seen[r.id] then seen[r.id] = true; out[#out + 1] = r end
+            end
+        end
+    end
     bossCache[k] = out
     return out
 end
@@ -100,12 +128,12 @@ function R.finalPool(n) local o = {}; for _, b in ipairs(R.bosses(n)) do if b.fi
 
 -- 12-03 用户定：等级区间不再用生成表里的原版区域等级（那份 level 留着当参考），固定为
 -- 入阵者 1→8、破局者 9→16、逆天者 17→24、六十六天 25→50；3 分钟涨 1 级（和对局时长无关）
-R.LEVELS = { { 1, 8 }, { 9, 16 }, { 17, 24 }, { 25, 50 } }
+R.LEVELS = { { 1, 8 }, { 9, 16 }, { 17, 24 }, { 25, 50 }, { 1, 50 }, { 1, 50 } }      -- 第 5 / 6 档 = 挑战单人 / 双人（12-11）：1 → 50
 R.LEVEL66 = R.LEVELS[4]
 R.LEVEL_STEP_SEC = 180
 function R.levelRange(n)
     n = tonumber(n)
-    if n ~= R.SIXTYSIX and not (R.native(n) and tierRow(n)) then return nil end      -- 一到三档没数据表 = nil（照旧走模组加强）
+    if n ~= R.SIXTYSIX and not R.isChallenge(n) and not (R.native(n) and tierRow(n)) then return nil end      -- 一到三档没数据表 = nil（照旧走模组加强）
     local lv = R.LEVELS[n]
     if not lv then return nil end
     return lv[1], lv[2]
@@ -120,11 +148,47 @@ function R.level(n, sec)
     local step = math.floor(math.max(0, tonumber(sec) or 0) / R.LEVEL_STEP_SEC + 1e-9)
     return math.min(hi, lo + step)
 end
+-- 12-10 用户"不掉兵器的 Boss 也给它们配点东西，看起来有关联性的"：原版没有兵器掉落的 Boss 手配一件饰品 / 药。
+-- 生成表 BOSS_DROP 查不到才用这张（pbz_royale_tiers.lua 是生成的，别往那里写）；不受本档随机库限制，已经有了照样换本档材料
+R.BOSS_EXTRA = {
+    -- 入阵者
+    BP_Monster_QiShu_Huo = { kind = "accessory", id = "AC_ResistFire" },             -- 灭法之法：炎茹 → 辟火符
+    BP_Monster_TieGui = { kind = "accessory", id = "AC_ResistNonBreak" },             -- 少主护卫：铁鬼 → 坚岩护腕
+    BP_Monster_MoTian_LongZhu_01 = { kind = "accessory", id = "AC_PerfectFrame" },    -- 金面具黑衣人 → 浑源经脉仪
+    BP_Monster_MoTian_LongZhu_03 = { kind = "accessory", id = "AC_Counter" },         -- 金面具黑衣人 · 第二试炼 → 反击护腕
+    BP_Monster_YuCong_FirstTime = { kind = "accessory", id = "AC_HeavyAttackDamage" },-- 三张脸的诡异魔偶 → 残破容器
+    -- 破局者
+    BP_Monster_GuiChai_Yellow_ShuangGou = { kind = "accessory", id = "AC_BreakAttack" }, -- 鬼差高手：勾魂 → 追杀令
+    BP_Monster_HuoDaoDuiZhang = { kind = "medicine", id = "Medicine_ShachiAttack" },  -- 火刀：祝原 → 杀气溶血催化剂
+    BP_Monster_GuWanYue = { kind = "accessory", id = "AC_ShachiCool" },               -- 女妖骨婉约 → 胭脂盒
+    BP_Monster_Maddoctor_Elite = { kind = "medicine", id = "Medicine_AdditionalRecover" }, -- 神医：谢秋冬 → 济生神药
+    BP_Monster_QiShu_Lei = { kind = "accessory", id = "AC_ResistThunder" },           -- 灭法之法：雷婷 → 避雷符
+    BP_Monster_HuaShan_RedTroop_BigBro = { kind = "medicine", id = "Medicine_Attack" }, -- 悲痛欲绝的阿瑾 → 悲鸣药
+    BP_Monster_QiShu_Du = { kind = "accessory", id = "AC_Poison" },                   -- 灭法之法：蛊鹤 → 猛毒袋
+    BP_Monster_YanQianSui = { kind = "accessory", id = "AC_Shachi" },                 -- 琴女烟千岁 → 弦音护符
+    BP_Monster_LionDancer = { kind = "accessory", id = "AC_Ignite" },                 -- 舞狮尊主：烈焰 → 瑞狮火球
+    BP_Monster_EMei_Sword_JianZhen = { kind = "accessory", id = "AC_AnimMovement" },  -- 红衣女剑客（剑阵同伴）→ 舞扇
+    BP_Monster_Scavenger = { kind = "medicine", id = "RongQi" },                      -- 活人偶清道夫 → 容器维护液体
+    -- 逆天者
+    BP_Monster_XiaoXue = { kind = "accessory", id = "AC_ResistPoison" },              -- 吞噬尸体的小雪 → 食物防腐罐
+    BP_Monster_MobMan_Elite = { kind = "accessory", id = "AC_Attack" },               -- 癫狂暴徒：铁杀 → 筋力绑带
+    BP_Monster_YanYan_Club = { kind = "accessory", id = "AC_RandomDrink" },           -- 疯婆子奎艳艳 → 开光玉佩
+    BP_Monster_YingMei_RedShadowBoneBlade = { kind = "accessory", id = "AC_Bleed" },  -- 赤影骨刃：囚锋 → 雪与血
+    BP_Monster_QiShu_Bing = { kind = "accessory", id = "AC_ResistIce" },              -- 灭法之法：寒岁 → 防冰符
+    BP_Monster_LengTu = { kind = "medicine", id = "Medicine_Interrupt" },             -- 梦差：冷荼 → 幽冥鬼药
+    BP_Monster_MoTian_LongZhu_02 = { kind = "accessory", id = "AC_TimerEndure" },     -- 金面具黑衣人 · 第三试炼 → 百战魔躯
+    BP_Monster_MoTian_LongZhu_04 = { kind = "accessory", id = "AC_UltimateCharge" },  -- 金面具黑衣人 · 第四试炼 → 无名大师的扳指
+    BP_Monster_MoTian = { kind = "accessory", id = "AC_ShachiWeapon" },               -- 暗魔天堡之主：魔渊 → 暗源方块
+}
 function R.bossDrop(n, id)
     if not R.native(n) or id == nil then return nil end
     local d = (TD.BOSS_DROP or {})[id]
-    if type(d) ~= "table" or (d.kind ~= "weapon" and d.kind ~= "shachi") or type(d.id) ~= "string" then return nil end
-    return { kind = d.kind, id = d.id, how = d.how }
+    if type(d) == "table" and (d.kind == "weapon" or d.kind == "shachi") and type(d.id) == "string" then
+        return { kind = d.kind, id = d.id, how = d.how }
+    end
+    local x = R.BOSS_EXTRA[id]
+    if x then return { kind = x.kind, id = x.id, how = "extra" } end
+    return nil
 end
 -- 12-01 数据会话补的表：一到三档精英死了先给这一件（再照常从 TIER_POOL 抽）；六十六天不用
 -- 数据表的 kind 用 TIER_POOL 的类别名（acc / med）；局内背包认 accessory / medicine
@@ -148,7 +212,7 @@ function R.summary(n)
     if not k then return "?" end
     local lo, hi = R.levelRange(n)
     return string.format("%s：小怪 %d / Boss %d / 湮灭 Boss %d，原版等级 %s–%s（3 分钟 1 级）%s", R.name(n), #R.mobs(n), #R.challengePool(n), #R.finalPool(n),
-        tostring(lo), tostring(hi), R.native(n) and "" or "（逆天者名单）")
+        tostring(lo), tostring(hi), R.native(n) and "" or (R.isChallenge(n) and "（三档小怪 + 全部 Boss）" or "（逆天者小怪 + 全部 Boss）"))
 end
 return R
 end

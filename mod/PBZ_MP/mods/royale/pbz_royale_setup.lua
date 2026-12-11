@@ -278,7 +278,8 @@ local KIT = okK and type(mkKit) == "function" and mkKit({
         local s = ensureServices and ensureServices()
         if not s then return nil end
         local ok, r = pcall(function() return s.engine.inventory().owned(kind, id) end)
-        return ok and r or nil
+        if not ok then return nil end
+        return r      -- 12-10：别写 ok and r or nil，r = false（没有）会被变成 nil（读不到）
     end,
     itemName = function(kind, id)
         if kind == "accessory" then return ACC_NAME[id] or id end
@@ -553,9 +554,16 @@ function ROY.leavingHint()
     end
     return nil
 end
-function ROY.canStart()
+function ROY.canStart(parts)
     local lh = ROY.leavingHint()
     if lh then return false, lh end
+    -- 12-11 用户"双人挑战要 2 人才开局"：人不够不开（全员确认那边也按 ROY.minPlayers 等人）
+    local minN = ROY.minPlayers and ROY.minPlayers()
+    if minN and type(parts) == "table" then
+        local n = 0
+        for _ in pairs(parts) do n = n + 1 end
+        if n < minN then return false, string.format(T("双人挑战要 %d 人才能开局", "DUO CHALLENGE NEEDS %d PLAYERS"), minN) end
+    end
     if #DATA.SPAWNS == 0 or #DATA.BOSSES == 0 then
         return false, T("生存数据缺失，不能开局", "ROYALE DATA MISSING")
     end
@@ -759,7 +767,8 @@ function ROY.medOwned(id)
     local bp = backpack()
     if not (bp and idOk(id)) then return nil end
     local ok, r = pcall(function() return bp.MedicineInfos:Contains(FName(id)) == true end)
-    return ok and r or nil
+    if not ok then return nil end
+    return r      -- 12-10：以前 ok and r or nil 把"没有"(false) 变成 nil，新药一次都掉不出来
 end
 
 -- 加属性道具（11-30 实测）：物品表 AddAttributeGE，效果等级 = 背包里的数量（最多 10）。游戏只在捡起时挂，

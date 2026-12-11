@@ -375,6 +375,8 @@ function ROY.onMobKill(info)
         return true      -- 11-30：关底 Boss 也不离场（分数在 onBossLoot 里报）
     end
     ROY.kills = ROY.kills + 1
+    ROY.myKills = ROY.myKills or { b = 0, e = 0, m = 0 }
+    if info.elite then ROY.myKills.e = ROY.myKills.e + 1 else ROY.myKills.m = ROY.myKills.m + 1 end      -- 12-11 挑战排行榜
     if KIT and KIT.live then KIT.mobDrop(0, info.elite and "elite" or "normal", info.rec) end      -- rec：一到三档精英查 ELITE_DROP
     if not info.elite then return true end      -- 精英每只必回暗源（11-30 用户：改回必掉，不进随机）
     pcall(ROY.eliteScore, info.id, info.revive)      -- 12-01 用户：精英 +1 分（开宝箱不给）；12-03 复活后的同一只再算一次
@@ -484,7 +486,7 @@ function ROY.makeMobSync(engine)
         end,
         pveComp = function(bd, src) return ROY.pveComp(bd, src) end,
         mobFight = function() return ROY.mobFight() end,
-        oneFaction = function() return TIER ~= nil and ROY.tier() == TIER.SIXTYSIX end,      -- 12-01 六十六天：怪全同阵营
+        oneFaction = function() return TIER ~= nil and (TIER.like66 and TIER.like66(ROY.tier()) or ROY.tier() == TIER.SIXTYSIX) end,      -- 12-01 六十六天 / 12-11 挑战：怪全同阵营
         onMyHit = function(ms) return ROY.yqxMobFix(now(), ms and ms.owns) end,
         isDead = function(a) local okD, d = pcall(function() return a:IsDead() end); return okD and d == true end,
         addrOf = function(a) local okA, v = pcall(function() return a:GetAddress() end); return okA and v or nil end,

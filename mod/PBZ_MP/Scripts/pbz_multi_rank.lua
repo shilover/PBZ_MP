@@ -334,6 +334,12 @@ function MP.cancelAllMoves(why)
         if valid(w[1]) then
             local okC, gone = pcall(G.cancelMoves, w[1])
             if okC and gone and #gone > 0 then out("§364 %s：取消%s还在放的招 %s", why, w[2], table.concat(gone, ",")) end
+            -- §533.1 同旧版倒计时（base_match §425.7）：每个替身接上输入组件 + 技能输入组件的控制器，游戏才给它开张力会话，
+            -- 挨打方判精防 / 普防能按游戏自己记的结果（BLK.gameKind），不只靠杀气兜底
+            if w[1] ~= list[1][1] and ctx.tenAttach then
+                local okT, msgT = pcall(ctx.tenAttach, w[1])
+                if msgT then out("§533.1 %s：给%s接输入：%s", why, w[2], okT and tostring(msgT) or ("出错 " .. tostring(msgT))) end
+            end
         end
     end
 end
@@ -464,7 +470,9 @@ enter = function(st, tn, why)
             ctx.notice(T("对局进行中，正在加入", "MATCH IN PROGRESS, JOINING"), T("房主接纳后自动进场（几秒）", "YOU ENTER AUTOMATICALLY ONCE THE HOST ADMITS YOU"), 5.0)
             out("%s：中途进房，先观战，等房主接纳（我发 mwo=0）", MP.modeTitle(RULE.mode))
         end
-        if ctx.notice and not benchedMe then
+        -- 12-11 用户："里武林开始的时候总能看到 开打！每人 1 条命"：扩展玩法（里武林等）的命数 / 复活按自己的规则，
+        -- RULE.lives 只是占位的 1，开始提示由扩展自己发（里武林："里武林（随机PvPvE） · 开始"），这里不再弹
+        if ctx.notice and not benchedMe and not xf then
             if RULE.mode == "score" then
                 ctx.notice(T("开打！", "FIGHT!"), T("积分赛（击倒后附近复活）", "SCORE ATTACK (RESPAWN NEARBY)"), 1.5)
             else
@@ -726,6 +734,25 @@ function RDY.need()
             end
         end
     end
+    -- 12-11 玩法给了上场名额（里武林排行榜挑战：单人 1 / 双人 2）：房主自己先占，多出来的人这局只观战、不用准备
+    if not RDY.live() then
+        local x = MODEX.of(MP.cfg.mode)
+        local okc, cap = pcall(function() return x and x.capacity and x.capacity() end)
+        cap = okc and tonumber(cap) or nil
+        if cap and cap >= 1 and #list > cap then
+            table.sort(list, function(a, b)
+                if (a == myPid()) ~= (b == myPid()) then return a == myPid() end
+                return a < b
+            end)
+            local cut = {}
+            for i = 1, cap do cut[i] = list[i] end
+            if RDY.capNoted ~= #list then
+                RDY.capNoted = #list
+                out("多人对局（全员确认）：这个玩法只能 %d 人上场，房间里 %d 人，多出来的只观战", cap, #list)
+            end
+            list = cut
+        end
+    end
     return list
 end
 function RDY.tokenOf(pid) if pid == myPid() then return RDY.mine end; return RDY.peer[pid] end
@@ -738,13 +765,29 @@ function RDY.step(tn)
         if RDY.tokenOf(pid) == want then ok = ok + 1 else miss[#miss + 1] = nameOf(pid) end
     end
     local live = RDY.live()
-    local sum = string.format("%s:%d/%d", live and "c" or "s", ok, #need)
+    -- 12-11 玩法要的最少上场人数（里武林双人挑战 = 2）：人不够就等，进度写成 准备数 / 最少人数，客机 HUD 看得到"1/2"
+    local minN
+    do
+        local x = MODEX.of(MP.cfg.mode)
+        local okm, n = pcall(function() return x and x.minPlayers and x.minPlayers() end)
+        minN = okm and tonumber(n) or nil
+    end
+    local short = minN ~= nil and #need < minN
+    local sum = string.format("%s:%d/%d", live and "c" or "s", ok, short and minN or #need)
     if sum ~= RDY.summary then
         RDY.summary = sum
         if ok > 0 then out("多人对局（全员确认）：%s %d/%d%s", live and "同意取消" or "已准备", ok, #need,
                            #miss > 0 and ("，还差 " .. table.concat(miss, "、")) or "") end
     end
     if #need == 0 or ok < #need then return end
+    if short then
+        if RDY.shortNoted ~= #need then
+            RDY.shortNoted = #need
+            out("多人对局（全员确认）：这个玩法要 %d 人才开局，现在 %d 人，等人", minN, #need)
+        end
+        return
+    end
+    RDY.shortNoted = nil
     if MODEX.busy() then return end      -- 12-03 还在切回存档：人齐了也先不开，收尾完下一包再开
     do
         if tn - (RDY.tryAt or -1e9) < 5.0 then return end      -- 开不了（canStart 拦下等）时别每包都试、都弹提示
@@ -875,7 +918,7 @@ function MP.f1(forceParts)
     local wx = MODEX.of(wantMode)
     if wx then
         local ok, why = true, nil
-        if wx.canStart then ok, why = wx.canStart() end
+        if wx.canStart then ok, why = wx.canStart(parts) end
         if not ok then
             if ctx.notice then ctx.notice(string.format(T("不能开始%s", "CAN'T START %s"), MP.modeTitle(wantMode)), tostring(why or ""), 4.0) end
             out("多人对局：不能开始%s（%s）", MP.modeTitle(wantMode), tostring(why))

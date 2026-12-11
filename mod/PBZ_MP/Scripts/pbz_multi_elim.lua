@@ -358,9 +358,12 @@ function MP.quickEntries(T_)
                                 if not okp then out("!! 快捷入口 %s：预设出错 %s", tostring(e.key), tostring(err)) end
                             end
                             if size and MP.cfg.size ~= size then
+                                local inList = false
                                 for _, v in ipairs(MP.SIZES) do
-                                    if v == size then MP.cfg.size = size; cfgSave("size") end
+                                    if v == size then inList = true; MP.cfg.size = size; cfgSave("size") end
                                 end
+                                -- 12-11 档位外的人数（里武林排行榜挑战 = 2 人房）：只这间房用，不存
+                                if not inList and size >= 2 and size <= 12 then MP.cfg.size = size end
                             end
                             return MP.cfg.size
                         end }
@@ -376,6 +379,22 @@ function MP.quickEntries(T_)
             host = function() if not MP.setMode("duel") then return nil end; return MP.cfg.size end }
     end
     return list
+end
+-- 12-11 房间列表标题栏的按钮（面板 nav = "head"）：第一个提供钩子 headButton(T) → { label, act } 的玩法给（里武林 = 排行榜）
+function MP.headButton(T_)
+    T_ = T_ or T
+    local order = {}
+    for _, m in ipairs(MP.HOST_ORDER) do order[#order + 1] = m end
+    for _, m in ipairs(MP.MODES_GAME) do order[#order + 1] = m end
+    for _, m in ipairs(order) do
+        local x = MP.modeKnown(m) and MODEX.of(m) or nil
+        local hf = x and type(x.hooks) == "table" and x.hooks.headButton or nil
+        if type(hf) == "function" then
+            local okh, b = pcall(hf, T_)
+            if okh and type(b) == "table" and b.label then return b end
+        end
+    end
+    return nil
 end
 function MP.tagRefresh() notifyMpTag() end
 function MP.setMode(m)

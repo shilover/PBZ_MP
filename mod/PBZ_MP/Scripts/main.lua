@@ -21,7 +21,7 @@
 
 local UEHelpers = require("UEHelpers")
 
-local VERSION = "0.35.08"
+local VERSION = "0.35.12"
 local TAG = "[PBZ_MP] "
 -- v0.14.0：所有文件都放在模组自己的目录（…/Mods/PBZ_MP/），不再写死本机的游戏路径，别人的电脑上也能用。
 -- 从本脚本的路径推出模组目录（脚本在 PBZ_MP/Scripts/main.lua）；拿不到时退回 UE4SS 的工作目录（游戏 exe 所在的 platform/steam）下的相对路径
@@ -1038,6 +1038,70 @@ M4.step, M4.place, M4.zhanmaCheck = PROF.wrap("对局", M4.step), PROF.wrap("每
 -- §82.1 底层调用（名字带"·"开头，被上面各步嵌套）
 activeAbilities, montageOf = PROF.wrap("·技能列表", activeAbilities), PROF.wrap("·当前动作", montageOf)
 hpOf, attrOf = PROF.wrap("·读属性", hpOf), PROF.wrap("·读属性", attrOf)
+-- 12-09 只读诊断：读属性 / 技能列表是谁在调、同一帧里同一个角色同一项读了几遍。net/callprof_on.txt 存在才开（加载时看一次），
+-- 每 30 秒写一行"[调用方]"。调用方 = 直接调的那一行 < 再上一层（转手的一行函数是尾调用，不占栈）
+do
+    local fh = io.open(NET_DIR .. "/callprof_on.txt", "r")
+    if fh and debug and debug.getinfo then
+        fh:close()
+        CALLPROF = { sites = {}, at = os.clock(), fno = -1, seen = {}, SEC = 30 }
+        function CALLPROF.site()
+            local parts = {}
+            for lv = 4, 9 do
+                local i = debug.getinfo(lv, "Sl")
+                if not i then break end
+                local src = (i.short_src or "?"):match("([%w_%.%-]+%.lua)") or "?"
+                if src ~= "fornet_core.lua" then
+                    parts[#parts + 1] = src .. ":" .. tostring(i.currentline)
+                    if #parts >= 2 then break end
+                end
+            end
+            return table.concat(parts, " < ")
+        end
+        function CALLPROF.addr(o)
+            local ok, a = pcall(function() return o:GetAddress() end)
+            return ok and tostring(a) or tostring(o)
+        end
+        function CALLPROF.report()
+            local c = os.clock()
+            local el = c - CALLPROF.at
+            if el < CALLPROF.SEC then return end
+            local rows = {}
+            for k, r in pairs(CALLPROF.sites) do rows[#rows + 1] = { k, r } end
+            table.sort(rows, function(a, b) return a[2].ms > b[2].ms end)
+            local ps = {}
+            for i = 1, math.min(18, #rows) do
+                local k, r = rows[i][1], rows[i][2]
+                ps[#ps + 1] = string.format("%s：%.0f 次/秒 %.1f ms/秒 同帧重复 %d%%", k, r.n / el, r.ms / el, math.floor(100 * r.dup / math.max(1, r.n)))
+            end
+            out("[调用方] %.0f 秒：%s", el, table.concat(ps, "；"))
+            CALLPROF.sites, CALLPROF.at = {}, c
+        end
+        function CALLPROF.wrap(kind, fn, keyOf)
+            return function(...)
+                local s = kind .. " " .. CALLPROF.site()
+                local P = PROF
+                local f = P and P.fno or 0
+                if CALLPROF.fno ~= f then CALLPROF.fno, CALLPROF.seen = f, {} end
+                local key = kind .. "|" .. keyOf(...)
+                local dup = CALLPROF.seen[key]
+                CALLPROF.seen[key] = true
+                local t = os.clock()
+                local r1, r2, r3 = fn(...)
+                local r = CALLPROF.sites[s] or { n = 0, ms = 0, dup = 0 }
+                r.n, r.ms = r.n + 1, r.ms + (os.clock() - t) * 1000
+                if dup then r.dup = r.dup + 1 end
+                CALLPROF.sites[s] = r
+                CALLPROF.report()
+                return r1, r2, r3
+            end
+        end
+        attrOf = CALLPROF.wrap("读属性", attrOf, function(a, n) return CALLPROF.addr(a) .. "|" .. tostring(n) end)
+        hpOf = CALLPROF.wrap("读血", hpOf, function(a) return CALLPROF.addr(a) .. "|Health" end)
+        activeAbilities = CALLPROF.wrap("技能列表", activeAbilities, function(a, w) return CALLPROF.addr(a) .. "|" .. tostring(w) end)
+        out("调用方统计已打开（net/callprof_on.txt）：读属性 / 读血 / 技能列表每 %d 秒写一行", CALLPROF.SEC)
+    elseif fh then fh:close() end
+end
 G.wireVitals = PROF.wrap("·状态包血量杀气", G.wireVitals)
 -- 基础驱动内的战斗维护分项，和驱动合计重叠；慢帧可直接看到是哪段造成。
 if BDSEG then BDSEG.tick = PROF.wrap("·驱·子弹分段维护", BDSEG.tick) end

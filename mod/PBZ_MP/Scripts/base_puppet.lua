@@ -606,6 +606,10 @@ end
 local function pupAction(name, how)
     local tn = now()
     ST.lastPupAction = { name = name, at = tn }
+    -- §530 这个替身最近放的招（远端招式号）：新版房间挨打方回报 mres= 时写"是对方哪一招"（多人模块 MP.attackerNear / peerLastEv 读）
+    if PEER.on and PEER.cur then
+        PEER.cur.lastEv = { id = tonumber(tostring(how):match("远端#(%d+)")), name = name, at = tn }
+    end
     if CTRD then CTRD.onPuppet(name, how, tn) end        -- §396 红反链：对方红光反击（替身放出来的）
     if SUMMON.armName and SUMMON.armName(name) then
         ST.summonArmAt, ST.summonName = now(), name                     -- §94 / §242 接下来几秒找它的召唤物
@@ -740,6 +744,11 @@ function LO.zmHeal(p1, atkId, dmg)
     if PEER.on then return end          -- §223 观战：吸血是对战双方自己的事
     local n = NET.evName and NET.evName[atkId]
     if not (n and dmg and dmg > 0 and LO.isZmLight(n)) then return end
+    LO.zmHealApply(p1, n, dmg)
+end
+-- §530 真正回血那半（旧版 1v1 / 本地 AI 从上面进；新版房间对方回报 mres= zl 从 MRES.apply 进，名字 n 只用来写日志）
+function LO.zmHealApply(p1, n, dmg)
+    if not (dmg and dmg > 0) then return end
     local hp, hm = hpOf(p1), attrOf(p1, "Health_Max")
     if not (hp and hm and hp > 0) then return end
     -- §483 先走游戏自己的回血事件（原版吸血血珠飞到身上时发的那个）：被动有虚血先补虚血、没有补真血量，血条自己刷新。

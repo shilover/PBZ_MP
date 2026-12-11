@@ -26,8 +26,14 @@ local UE = o.ue or {
 
 local S = {
     REAL = "PBZMP_Real",            -- 真实进度（隐藏，读档菜单看不到）
-    ROYALE = "PBZMP_Royale",        -- 庞镇这套角色的进度（隐藏）
-    BAK = "PBZMP_RoyaleBak",        -- 12-03 庞镇进度的兜底备份：每次切回确认庞镇存档落盘后复制一份；庞镇存档坏了先从它恢复
+    ROYALE = "PBZMP_Royale",        -- 庞镇这套角色的进度（隐藏）；挑战模式期间临时指向 CHALLENGE
+    ROYALE_MAIN = "PBZMP_Royale",
+    BAK = "PBZMP_RoyaleBak",
+    -- 12-11 用户"挑战模式：每次进入都是新存档，且不用保存（注意不要与里武林其他存档混淆）"：挑战模式进的是这个槽，
+    -- 每次 S.enter(why, true) 都拼一个全新角色写进来，对局中 / 切回时都不存、不备份、不记 stamp；庞镇存档（ROYALE / BAK）和它的核对记录一概不碰。
+    -- 进挑战时 S.ROYALE 临时指向它（切换流程共用），读回真实进度后指回 ROYALE_MAIN
+    CHALLENGE = "PBZMP_Challenge",
+    challenge = false,        -- 12-03 庞镇进度的兜底备份：每次切回确认庞镇存档落盘后复制一份；庞镇存档坏了先从它恢复
     SAFETY = nil,                   -- 真实进度的保险手动档（读档菜单看得见）：第一次进时挑第一个空着的 ManualSaveN，记进状态文件以后一直用它
     SAFETY_MAX = 30,
     -- 11-30 实测：一次 ForceSave 成功后几秒内再存会返回 1（没存上），要等一会儿；每秒试一次
@@ -52,7 +58,7 @@ local function readState()
     local s = f:read("*a") or ""
     f:close()
     return s:match("state=(%a+)"), tonumber(s:match("stamp=([%d%.]+)")), s:match("safety=([%w_]+)"), tonumber(s:match("clean=(%d+)")), s:match("fresh=1") ~= nil,
-        tonumber(s:match("bakgt=([%d%.]+)")), s:match("autos=([%d:x|%-]+)")
+        tonumber(s:match("bakgt=([%d%.]+)")), s:match("autos=([%d:x|%-]+)"), s:match("chal=1") ~= nil
 end
 local function writeState(st)
     S.state = st
@@ -62,13 +68,16 @@ local function writeState(st)
         f:write("state=" .. st .. "\n" .. (S.stamp and ("stamp=" .. string.format("%.0f", S.stamp) .. "\n") or "")
             .. (S.SAFETY and ("safety=" .. S.SAFETY .. "\n") or "") .. (S.clean and ("clean=" .. S.clean .. "\n") or "") .. (S.forceNew and "fresh=1\n" or "")
             .. (S.bakGt and string.format("bakgt=%.0f\n", S.bakGt) or "")
-            .. (st ~= "real" and S.autoBaseline and ("autos=" .. S.autoBaseline .. "\n") or ""))
+            .. (st ~= "real" and S.autoBaseline and ("autos=" .. S.autoBaseline .. "\n") or "")
+            .. (st ~= "real" and S.challenge and "chal=1\n" or ""))
         f:close()
     end
 end
 do
-    local st, stamp, safety, clean, fresh, bakgt, autos = readState()
+    local st, stamp, safety, clean, fresh, bakgt, autos, chal = readState()
     S.autoBaseline = autos
+    -- 上次在挑战模式里退出 / 崩溃：切回时照样不存（S.leave 看 S.challenge）
+    if chal and st and st ~= "real" then S.challenge, S.ROYALE = true, S.CHALLENGE end
     S.state, S.stamp, S.SAFETY, S.clean, S.forceNew, S.bakGt = st or "real", stamp, safety, clean, fresh or nil, bakgt
 end
 
@@ -560,17 +569,23 @@ end
 
 S.ROYALE_LEVELS = { PBZ_Pangzhen_WP = true, PBZ_Houjie_WP = true }      -- 庞镇存档只会存在这两张图
 S.STAMP_TOL = 600      -- 庞镇存档比模组记下的新出多少秒以内照样认（12-01 用户"差距 10 分钟之类都可以接受"）
-function S.enter(why)
+function S.setChallenge(on)
+    S.challenge = on == true
+    S.ROYALE = S.challenge and S.CHALLENGE or S.ROYALE_MAIN
+end
+function S.enter(why, challenge)
     if S.busy then return false, T("正在切换存档", "Switching saves") end
     if S.state == "royale" then return false, T("已经是庞镇存档", "Already on the royale save") end
-    local roy = S.summary(S.ROYALE)
+    S.setChallenge(challenge)
+    -- 12-11 挑战模式：不读旧的，每次都拼一个全新角色写进 S.CHALLENGE；庞镇存档的核对 / 备份恢复全跳过
+    local roy = (not S.challenge) and S.summary(S.ROYALE) or nil
     if S.forceNew then roy = nil end      -- 玩家选了"重置庞镇存档"：不读旧的，开一个新号（存好后覆盖旧槽）
     -- 12-03 用户"进去的存档不对"：PBZMP_Royale 从 12-02 17:49 双开那次起被写成了真实进度（扶摇之林、尘埃 9833 万、武器 25 / 饰品 66），
     -- 之后每局都拿真实角色进庞镇。查下来是切回时"存庞镇存档"后同一帧就读真实进度、游戏在后台晚 25 秒才写盘，写进去的已经是真实进度。
     -- 判据：庞镇存档只会存在庞镇主图 / 后街；比模组记下的旧出 STAMP_TOL 以上也不对（以前"旧的"一律当没落盘放行）。
     -- 坏了：先看兜底备份 PBZMP_RoyaleBak（S.step 里核对，存完真实进度再读盘），备份也不对才开新号
     local restore
-    if roy and not S.forceNew then
+    if roy and not S.forceNew and not S.challenge then
         local bad
         local base = STORY and STORY.GT_BASE
         if roy.level and roy.level ~= "" and not royaleLevel(roy.level) then
@@ -625,7 +640,11 @@ function S.enter(why)
     writeState("royale")
     S.busy, S.busyAt, S.entered = "enter", os.time(), true
     S.prep = { roy = roy ~= nil, why = why, tries = 0, restore = restore }
-    if o.notice then o.notice(T("切换到庞镇存档", "SWITCHING TO ROYALE SAVE"), T("你的进度已另存，这局结束自动换回", "Your progress is saved and restored after the match"), 3.0) end
+    if S.challenge then out("庞镇存档：挑战模式（%s），这局用一次性的新角色 %s，不保存", tostring(why), S.CHALLENGE) end
+    if o.notice then
+        if S.challenge then o.notice(T("挑战模式：全新角色", "CHALLENGE: FRESH CHARACTER"), T("不保存；你的进度已另存，结束自动换回", "Not saved; your progress is restored after"), 3.0)
+        else o.notice(T("切换到庞镇存档", "SWITCHING TO ROYALE SAVE"), T("你的进度已另存，这局结束自动换回", "Your progress is saved and restored after the match"), 3.0) end
+    end
     return true
 end
 -- 进入的第二步（1 秒一次）：存可见保险档（没存上就再试，最多 5 次）→ 读庞镇存档 / 造空白新号
@@ -697,6 +716,7 @@ function S.step()
     else S.pendingCreate = true; okL = S.loadBlank() end
     if not okL then
         S.busy, S.pendingCreate, S.entered = nil, false, false
+        S.setChallenge(false)
         writeState("real")
         if o.notice then o.notice(T("读庞镇存档失败", "Could not load the royale save"), T("还在原来的存档", "Still on your save"), 4.0) end
         return true
@@ -708,6 +728,7 @@ end
 -- 庞镇存档对不上被拒（S.refused）时，面板里可以选"重置庞镇存档"：下次开局开一个全新的号（旧的庞镇进度作废，真实进度不动）
 function S.resetSave()
     if S.busy or S.inRoyale() then return false end
+    S.setChallenge(false)
     S.refused, S.stamp, S.clean, S.forceNew = nil, nil, nil, true
     writeState(S.state)
     out("庞镇存档：玩家选了重置，下次开局开一个新号（旧的 %s 作废）", S.ROYALE)
@@ -724,7 +745,9 @@ function S.leave(why)
     end
     -- 只有这次游戏里由模组切进来的才存（S.entered）；重进游戏时状态还是 royale = 上次没正常切回（崩溃 / 中途退出），
     -- 这时游戏读进来的不一定是庞镇角色，存了可能把真实进度写进庞镇存档 → 不存，直接读回真实进度（那局的进度不算）
-    if S.entered and S.state == "royale" then
+    if S.challenge then
+        out("庞镇存档：挑战模式不保存，直接读回真实进度（%s）", tostring(why))
+    elseif S.entered and S.state == "royale" then
         local before = S.summary(S.ROYALE)
         local beforeGt = before and before.gt or S.stamp
         if not beforeGt then
@@ -750,6 +773,7 @@ end
 -- 只在这次游戏里由模组切进来的（S.entered）、没在切换时存；不等落盘、不做兜底备份（读盘核对会换存档系统内存那份 JSON，对局中不碰）。
 -- 游戏时长读得到新的就更新 stamp（下次进时的核对按它），没变就不动原来的 stamp。返回 存上没有, 返回码
 function S.saveMid(why)
+    if S.challenge then return false, "challenge" end      -- 12-11 挑战模式不存
     if S.busy or S.lwait or S.post or not S.entered or S.state ~= "royale" then return false, "busy" end
     local before = S.summary(S.ROYALE)
     local good, code = S.saveTo(S.ROYALE)
@@ -818,8 +842,10 @@ function S.leaveStep()
 end
 function S.leaveLoad(why)
     if not S.load(S.REAL) then S.busy = nil; return false, T("读回原存档失败", "Could not load your save") end
+    local wasChal = S.challenge
+    S.setChallenge(false)      -- 12-11：读回真实进度后槽名指回庞镇存档（自动档保护那段不分模式）
     writeState("leaving")      -- AutoSave0/1/2 换成真实角色以后（S.stepPost）才算 real
-    out("庞镇存档：退出（%s），读回 %s", tostring(why), S.REAL)
+    out("庞镇存档：退出（%s），读回 %s%s", tostring(why), S.REAL, wasChal and "（挑战角色丢弃）" or "")
     if o.notice then o.notice(T("切回你的存档", "BACK TO YOUR SAVE"), "", 3.0) end
     return true
 end
@@ -837,7 +863,7 @@ function S.afterLoad()
             S.post = { slots = S.AUTOSAVES, i = 1, tries = 0, final = "real" }
         end
     end
-    if was == "enter" and not S.pendingCreate and S.state == "royale" and (S.clean or 0) < S.CLEAN_VER then
+    if was == "enter" and not S.pendingCreate and not S.challenge and S.state == "royale" and (S.clean or 0) < S.CLEAN_VER then
         -- 旧逻辑建的庞镇存档（带着从真实进度继承的尘埃 / 书页）：清一次、存回去
         if S.resetResources() and S.saveTo(S.ROYALE) then
             S.clean = S.CLEAN_VER
@@ -859,10 +885,17 @@ function S.afterLoad()
         end
         local byJson = S.createdByJson
         S.createdByJson = nil
-        if S.resetResources() then S.clean = S.CLEAN_VER end
-        if S.saveTo(S.ROYALE) then S.forceNew = nil end
-        S.markStamp(nil)
-        out("庞镇存档：空白新号已存进 %s，以后进庞镇接着用%s", S.ROYALE, byJson and "（直接拼的，剧情已完成，只加载了 1 次）" or "")
+        if S.challenge then
+            -- 12-11 挑战模式：庞镇存档的清理标记 / stamp / 重置标记都不碰；直接拼的不用再存，老办法造的存一次给剧情重读用
+            S.resetResources()
+            if not byJson then S.saveTo(S.ROYALE) end
+            out("庞镇存档：挑战模式的新角色建好了（%s，不保存）%s", S.ROYALE, byJson and "（直接拼的，剧情已完成）" or "")
+        else
+            if S.resetResources() then S.clean = S.CLEAN_VER end
+            if S.saveTo(S.ROYALE) then S.forceNew = nil end
+            S.markStamp(nil)
+            out("庞镇存档：空白新号已存进 %s，以后进庞镇接着用%s", S.ROYALE, byJson and "（直接拼的，剧情已完成，只加载了 1 次）" or "")
+        end
         if not byJson then
             -- 老办法造的：保险档排队写（等存档系统空闲），写完把待读数据指回庞镇存档（别让之后的传送读到真实进度）
             if S.SAFETY then S.post = { slots = { S.SAFETY }, i = 1, tries = 0 } end

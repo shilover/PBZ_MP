@@ -1,10 +1,11 @@
-// RankedPlugin.cs —— 排位（武林盟主）的联机程序插件入口（F4c-3，docs/EXTENSIONS.md §4.3；接口 docs/EXTENSIONS_API.md API 2）。
+﻿// RankedPlugin.cs —— 排位（武林盟主）的联机程序插件入口（F4c-3，docs/EXTENSIONS.md §4.3；接口 docs/EXTENSIONS_API.md API 2）。
 // 和 Ranked.cs 一起编成 NativeAOT 原生库 lobby_ranked.dll（build_ranked.bat），放在 PBZ_MP\ext\ranked\，由基底的 Ext.cs 用 LoadLibrary 装入。
 // 导出（都是 cdecl）：pbzx_init(const PbzxCtx*) / pbzx_cmd(const char* kv) / pbzx_tick() / pbzx_shutdown()
 // 基底 → 插件（pbzx_cmd 的 k=v 文本，一行一对）：
 //   poll=1 dir= addr= nick= active=0|1 lang=zh|en ver= ses=0|1 sno= role= mode= conn=0|1 room=0|1 sid= lmt= pmt= prk= lquit= pquit= lrkd= lrfp=
 //        每轮一次（基底 Tick）：Poll + Track + 回 _rk* 字段
 //   req=top page=N / req=stats kind=w|e|m page=N / req=export / req=import key= / req=who pid=
+//   req=chal sc= b= e= m= sec= lv=（12-11 里武林挑战战绩）/ req=ctop page=N（挑战排行榜；回话键 ctop / ctn / ct1..ct10 / cseq，进 lobby.txt 的 x.ranked.*）
 //   stat=start | stop | local wc= wcs= ev= | peer res=          （§110.11 本机 / 对方包的统计，发包 / 收包线程直接推）
 // 插件 → 基底（ctx.reply，私有键以 _ 开头、不进 lobby.txt）：_ver、_sup、_rk*（见 RankClient.Publish）、_key（export）、_imp（import：ok / err:<原因>）、
 //   _who_<pid>（对方称号）、_log / _logn（给面板的最后一行日志 + 序号）
@@ -221,6 +222,8 @@ namespace ForNet
                                 rk.Publish();
                             }
                             break;
+                        case "chal": rk.SubmitChallenge(G(d, "sc"), G(d, "b"), G(d, "e"), G(d, "m"), G(d, "sec"), G(d, "lv"), G(d, "k"), G(d, "mate"), G(d, "maten")); break;      // 12-11 里武林挑战
+                        case "ctop": rk.RequestChalTop(int.TryParse(G(d, "page"), out pg) ? pg : 1, G(d, "board") == "2" ? 2 : 1); break;
                         case "who": { var pid = G(d, "pid"); var t = rk.TitleOf(pid); if (t.Length > 0) Host.Reply("_who_" + pid, t); } break;
                     }
                 }

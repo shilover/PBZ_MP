@@ -363,8 +363,8 @@ local function hpCheck(id, l, d)
         end
         local mine = who == pid() or (who == nil and not npc and l.myHitAt ~= nil and tn0 - l.myHitAt <= MS.UNKNOWN_SEC)
         -- 12-01 开关"怪物互殴掉血"（房主定，env.mobFight）：开着时怪打怪照常扣共享血量、不记任何人；
-        -- 玩家补到最后一击 = 玩家的击杀，怪自己打死的谁也不给。Boss 不吃怪的伤害
-        local fight = not mine and npc ~= nil and not d.boss and env.mobFight ~= nil and env.mobFight() == true
+        -- 玩家补到最后一击 = 玩家的击杀，怪自己打死的谁也不给。12-10 起 Boss 也吃怪的伤害（以前不吃、还原）
+        local fight = not mine and npc ~= nil and env.mobFight ~= nil and env.mobFight() == true
         if fight then      -- 出手那只的 AI 在我这台跑（我是它主人）才报：替身也会照播出手动作，免得各台各报一份
             local ad = BOX__.defs[BOX__.byAddr[npc] or -1]
             fight = ad ~= nil and ad.owner == pid()
@@ -591,7 +591,14 @@ local function dormantStep(id, l, d, tn)
 end
 local function focus(l, tn)
     if l.h and env.bossEngine and env.bossEngine.focus then      -- Boss：引擎原来的选目标（最近的活着的参赛者，没启动 AI 就 StartAI）
-        if tn - l.lastFocus >= MS.FOCUS_SEC then l.lastFocus = tn; pcall(env.bossEngine.focus, l.h) end
+        if tn - l.lastFocus >= MS.FOCUS_SEC then
+            l.lastFocus = tn
+            local ok, focused, why = pcall(env.bossEngine.focus, l.h)
+            -- 12-10：以前失败原因丢掉了；同一只同一个原因只记一次
+            local err = not ok and tostring(focused) or (focused == false and tostring(why)) or nil
+            if err and err ~= l.focusErr then log("!! 庞镇生存（Boss 选目标）：%s 没定上目标：%s", tostring((env.bossEngine.actorId and env.bossEngine.actorId(l.h) or "?"):match("([^%.]+)$")), err) end
+            l.focusErr = err
+        end
         return
     end
     if tn - l.lastFocus < MS.FOCUS_SEC or not (env.engine.mobFocus and env.actorOf) then return end

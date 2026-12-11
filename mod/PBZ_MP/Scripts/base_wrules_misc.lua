@@ -202,6 +202,21 @@ end
 function ZMC.restore(p1, why, name, scale)
     if not valid(p1) then p1 = getP1() end
     scale = tonumber(scale) or 1
+    -- §529 开打那一帧约 100 ms 几乎全在这里（12-09 真人对决：两边都没拿斩马刀）：读一遍技能格（~161 个取类名）、
+    --   FindAllOf("GA_ZhanMa_Passive_C")（扫全局对象表）、StaticFindObject 被动默认对象（类没加载 ~31 ms，§498），每回合倒计时 + 开打各一次。
+    --   手上 / 影武都不是斩马刀（手上的还没读到 = 不知道，照旧走全程）、之前也没缩过（ZMC.scaled / ZMC.touched 都空）、
+    --   不是"放了某个斩马刀招"那条 → 没有要改 / 要写回的，整段跳过。
+    --   交手中换到斩马刀（main.lua，那时手上就是了）、对局结束写回（缩过就有 scaled）照旧走全程。
+    local wc = NET and NET.wcStr
+    if not name and wc ~= nil and not ZMC.scaled and next(ZMC.touched) == nil then
+        local wcs = NET and NET.wcsStr
+        local zm = tostring(wc):find("ZhanMa", 1, true) or (wcs and tostring(wcs):find("ZhanMa", 1, true))
+        if not zm then
+            ZMC.skipN = (ZMC.skipN or 0) + 1
+            if ZMC.skipN <= 3 then out("§529 斩马刀自伤（%s）：手上不是斩马刀、之前也没改过，整段跳过（第 %d 次）", tostring(why), ZMC.skipN) end
+            return 0, 0
+        end
+    end
     local changed, failed = 0, 0
     local function put(name, obj)
         local def = ZMC.DEF[name]
@@ -255,7 +270,9 @@ function ZMC.restore(p1, why, name, scale)
         pcall(function() obj[ZMC.DELAY_PROP] = ZMC.DEF_DELAY end)
         if rawProp(obj, ZMC.DELAY_PROP) == ZMC.DEF_DELAY then changed = changed + 1 else failed = failed + 1 end
     end
-    if not name then
+    -- §529 老版本（§484）写进被动的 3600 秒延迟：现在没有代码再写它，只可能是同一次启动里跑过老代码留下的 → 每次启动只查一次
+    if not name and not ZMC.delayDone then
+        ZMC.delayDone = true
         for _, inst in ipairs(instList("GA_ZhanMa_Passive_C")) do restoreDelay(inst) end
         local ok, cdo = pcall(function() return LO.cdoByName and LO.cdoByName("GA_ZhanMa_Passive_C") end)
         if ok then restoreDelay(cdo) end

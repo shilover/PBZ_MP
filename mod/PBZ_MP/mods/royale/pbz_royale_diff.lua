@@ -62,7 +62,13 @@ function ROY.lengthText(m, en)
     if m == ROY.RUN_MIN_INF then return en and "ENDLESS" or "无限" end
     return string.format(en and "%d MIN" or "%d 分钟", m)
 end
+-- 12-11 挑战模式（第 5 档）：对局时长固定无限（面板不能改）；存档用单独的一次性槽（pbz_royale_save.lua S.CHALLENGE）
+function ROY.isChallenge(n)
+    if not (TIER and TIER.isChallenge) then return false end
+    return TIER.isChallenge(n or ROY.tierShown())
+end
 function ROY.runMin()
+    if ROY.isChallenge() then return ROY.RUN_MIN_INF end
     if isHost() then
         -- 12-02 用户"设置里的时间切换无效"：对局结束后 rule().mid 还是上一局的号，以前对局外也一直返回上一局锁的时长，
         -- 面板点了 cfg 在变、显示始终是旧值。锁定值只在对局进行中用，对局外按房主选的
@@ -90,7 +96,9 @@ function ROY.validChance(v)
     for _, o in ipairs(ROY.CHANCE_OPTS) do if v == o then return true end end
     return false
 end
+-- 12-11 用户"挑战模式人数 / 模式 / 密度 / 刷怪点都不可改"：挑战一律默认密度 / 100%（各台按房主下发的难度算，种子一致）
 function ROY.chanceP()
+    if ROY.isChallenge() then return ROY.CHANCE_DEFAULT end
     if isHost() then
         local idle = (rule().st or "idle") == "idle" and not ROY.active()
         if not idle and ROY.roundChance and ROY.roundChanceMid == rule().mid then return ROY.roundChance end
@@ -104,6 +112,7 @@ function ROY.validSpot(v)
     return false
 end
 function ROY.spotM()
+    if ROY.isChallenge() then return ROY.SPOT_DEFAULT end
     if isHost() then
         local idle = (rule().st or "idle") == "idle" and not ROY.active()
         if not idle and ROY.roundSpot and ROY.roundSpotMid == rule().mid then return ROY.roundSpot end
@@ -125,6 +134,7 @@ function ROY.waveSec() return ROY.WAVE_SEC end
 -- 12-01 怪物互殴掉血（房主定，随 ry|cfg 下发；还没收到按默认开）。开：怪打怪扣血，玩家补最后一击拿奖励，怪打死的没人拿
 -- 12-01 用户："默认开，66 天强制关"：六十六天一律关（怪本来就全同阵营），面板不能切
 function ROY.mobFightForced()
+    if TIER and TIER.like66 then return TIER.like66(ROY.tierShown()) end      -- 12-11 挑战模式同六十六天
     return TIER ~= nil and TIER.SIXTYSIX ~= nil and ROY.tierShown() == TIER.SIXTYSIX
 end
 function ROY.mobFight()
@@ -143,7 +153,7 @@ function ROY.tierName(n, en)
     if not n then return en and "?" or "等房主" end
     return TIER and TIER.name(n, en) or tostring(n)
 end
--- 这局的名单：有难度数据就按档取（六十六天 = 逆天者）；数据表读不到退回旧名单
+-- 这局的名单：有难度数据就按档取（六十六天 = 逆天者的小怪、三档全部 Boss）；数据表读不到退回旧名单
 local function haveTiers() return TIER ~= nil and TIERS_DATA ~= nil end
 function ROY.mobList()
     if not haveTiers() then return DATA.MOBS or {} end
@@ -159,6 +169,7 @@ end
 function ROY.mobLevel(sec)
     if not haveTiers() then return nil end
     local n = ROY.tier()
+    if n and TIER.isChallenge and TIER.isChallenge(n) and ROY.chalLevel and #(ROY.chalDrops or {}) > 0 then return ROY.chalLevel(n, sec) end      -- 12-11 挑战：倒下扣等级
     return n and TIER.level(n, sec) or nil
 end
 -- 12-01 用户"玩家面板右侧最下面显示当前世界等级"：= 这一刻新刷出来的怪 / Boss 会用的等级（时间 = 和怪物同步同一个 fightSeenAt）
@@ -196,6 +207,7 @@ function ROY.lockTier(why)
     if not (ROY.roundMin and ROY.roundMinMid == rule().mid) then      -- 12-01 对局时长：换了房主接着用这局收到的
         local m = (ROY.hostMin and ROY.hostMinMid == rule().mid and ROY.validMin(ROY.hostMin)) and ROY.hostMin
                   or (ROY.validMin(ROY.cfg.minutes) and ROY.cfg.minutes) or ROY.RUN_MIN_DEFAULT
+        if ROY.isChallenge(ROY.tier() or ROY.cfg.tier) then m = ROY.RUN_MIN_INF end      -- 12-11 挑战模式：固定无限
         ROY.roundMin, ROY.roundMinMid = m, rule().mid
         ROY.tl = m == ROY.RUN_MIN_INF and ROY.INF_RUN_SEC or m * 60
         out("庞镇生存（时长）：这一局 %s（%s）", ROY.lengthText(m), tostring(why))
@@ -972,7 +984,7 @@ function ROY.bossNameOfSpawner(sid) local b = bossRecOfSpawner(sid); return b an
 ROY.bossRecOfSpawner = bossRecOfSpawner
 
 local function pickBoss(tn, kind)
-    -- 12-01 四档难度：挑战 Boss 从本档非守关 Boss（TIERS[n].bosses）、湮灭 Boss 从守关 / 龙柱 Boss（finals）里挑；六十六天用逆天者的
+    -- 12-01 四档难度：挑战 Boss 从本档非守关 Boss（TIERS[n].bosses）、湮灭 Boss 从守关 / 龙柱 Boss（finals）里挑；六十六天用三档合起来的（12-10，TIER.bosses）
     local src = ROY.bossList()
     if haveTiers() and ROY.tier() then
         src = kind == "final" and TIER.finalPool(ROY.tier()) or TIER.challengePool(ROY.tier())
@@ -994,6 +1006,8 @@ end
 ROY.BOSS_NEAR, ROY.BOSS_FAR, ROY.BOSS_MIN = 5000, 25000, 3000
 -- 一个场地只能有一个 Boss：所有人还活着 / 还在等生成的 Boss，离场地 40 米内就算占了
 ROY.VENUE_R = 4000
+-- 12-10 用户：同一个刷新点 Boss 死后 15 分钟内不再刷 Boss（0 = 不限）。按点位出生点 40 米内算，和"有 Boss 占着"同一套
+ROY.BOSS_SPOT_CD = 900
 function ROY.liveBossSpots()
     local pts = {}
     for stage, key in pairs(ROY.venueOf or {}) do
@@ -1025,6 +1039,18 @@ function ROY.liveBossSpots()
         end
     end
     if n > 0 then out("庞镇生存：地图里还活着的 Boss %d 个，它们所在的点位不刷", n) end
+    local ms = BOX__.services and BOX__.services.mobs
+    if (ROY.BOSS_SPOT_CD or 0) > 0 and ms and ms.deadBossSpots then
+        local okD, dead = pcall(ms.deadBossSpots, ROY.BOSS_SPOT_CD)
+        if okD and type(dead) == "table" and #dead > 0 then
+            local parts = {}
+            for _, q in ipairs(dead) do
+                pts[#pts + 1] = { x = q.x, y = q.y, cd = true }
+                parts[#parts + 1] = string.format("%s 还要 %.0f 秒", tostring(q.stage), ROY.BOSS_SPOT_CD - (now() - q.at))
+            end
+            out("庞镇生存：%d 个点位的 Boss 死了不到 %d 分钟，先不刷（%s）", #dead, math.floor(ROY.BOSS_SPOT_CD / 60), table.concat(parts, "，"))
+        end
+    end
     return pts
 end
 local function venueBusy(s, live)
@@ -1126,7 +1152,7 @@ local function requestBossAtSpawner(stage, rec)
         if spot and stage ~= "final" and ROY.liveChallenges() >= ROY.challengeCap() then spot, why = nil, "busy" end
         if not spot and why == "busy" then
             ROY.spawnErrors = ROY.spawnErrors or {}
-            if ROY.spawnErrors[stage] ~= "busy" then out("庞镇生存：%s Boss 等场地——%d 个 Boss 点位都有 Boss 了", stage, #(DATA.ARENAS or DATA.SPAWNS)) end
+            if ROY.spawnErrors[stage] ~= "busy" then out("庞镇生存：%s Boss 等场地——%d 个 Boss 点位都有 Boss 或刚死不到 %d 分钟", stage, #(DATA.ARENAS or DATA.SPAWNS), math.floor((ROY.BOSS_SPOT_CD or 0) / 60)) end
             ROY.spawnErrors[stage] = "busy"
             return false
         end
@@ -1245,6 +1271,7 @@ function ROY.onBossLoot(eid, recipient, rec, stage)
     if recipient ~= myPid() then return true end
     if ROY.isFinalStage(stage) then stage = "final" end      -- 12-03 无限：第 11 / 22 / … 个按湮灭 Boss 算分 / 掉落
     ROY.kills = ROY.kills + 1
+    ROY.myKills = ROY.myKills or { b = 0, e = 0, m = 0 }; ROY.myKills.b = ROY.myKills.b + 1      -- 12-11 挑战排行榜
     local pts = 0
     if ROY.bossScore then local okS, n = pcall(ROY.bossScore, stage, eid); pts = okS and tonumber(n) or 0 end      -- 普通 Boss ROY.SCORE_BOSS、湮灭 Boss ROY.SCORE_FINAL
     local lootSummary
@@ -1282,6 +1309,8 @@ local function onKill(ch, rec)
     pcall(function() addr = ch:GetAddress() end)
     local elite = addr and MOB.elite[addr] or false
     if elite then MOB.elite[addr] = nil end
+    ROY.myKills = ROY.myKills or { b = 0, e = 0, m = 0 }
+    if elite then ROY.myKills.e = ROY.myKills.e + 1 else ROY.myKills.m = ROY.myKills.m + 1 end
     if KIT and KIT.live then KIT.mobDrop(elite and 1 or 0) end
 end
 

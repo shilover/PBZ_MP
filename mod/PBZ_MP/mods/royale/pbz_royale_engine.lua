@@ -791,7 +791,102 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
         if env.log then env.log(string.format("royale boss StartAI (%d/3): %s; started %s, initialized %s, scripts %d",
             h.aiStartTries,ok and "called" or ("failed: "..tostring(err)),tostring(p(ai,"bAIStarted")),tostring(p(ai,"bInitialized")),n)) end
     end
-    local function bindTarget(h,target,targetPid)
+    -- 12-10 用户"Boss 一直对着空气打、我打它也不理我"：Boss 是 Chaotic，附近小怪打它 → 游戏的仇恨管理
+    -- （AIScript_HatredManage → 控制器上的 BP_SGameHatredManagerComponent.HatredList）把小怪加进仇恨表，
+    -- 选目标脚本（AIScript_TargetSelector）挨打时按仇恨表换目标、写黑板 AI.BlackboardKey.Object.TargetActor，
+    -- 战斗行为树追的是黑板这个；以前只改脚本的 FoundActor，盖不过它。现在 Boss 定目标时：
+    --   ① 仇恨表里不是参赛玩家的都删掉、目标玩家加进去；② 黑板 TargetActor 写成目标；
+    --   ③ 选目标脚本的换目标冷却拉到 HATRED_HOLD 秒（它自己不再因挨打换目标，目标由这里每秒按最近的玩家定）。
+    -- 都是只对模组的 Boss、在主人那台做；任何一步调不通只记一次日志，不影响原来的 FoundActor。B.HATRED_LOCK=false 关
+    B.HATRED_LOCK=true
+    B.HATRED_HOLD=1.0e6
+    local HATRED_CLS="/SGameAI/Tools/Hatred/BP_SGameHatredManagerComponent.BP_SGameHatredManagerComponent_C"
+    local BB_KEYS={"TargetActor","Target","AI.BlackboardKey.Object.TargetActor"}
+    local function hatredNote(key,msg)
+        BOX__.hatredNotes=BOX__.hatredNotes or {}
+        if BOX__.hatredNotes[key] then return end
+        BOX__.hatredNotes[key]=true
+        if env.log then env.log(msg) end
+    end
+    local function shortName(o)
+        local path=G.pathOf(o); return path and (path:match("([^%.:]+)$") or path) or "?"
+    end
+    local function hatredComp(h,a)
+        local ctrl=p(a,"Controller")
+        local ctrlPath=valid(ctrl) and G.pathOf(ctrl) or nil
+        if h.hatredCtrl==ctrlPath and valid(h.hatredComp) then return h.hatredComp end
+        h.hatredComp,h.hatredCtrl=nil,ctrlPath
+        local cls=BOX__.hatredCls
+        if not valid(cls) then
+            local ok,c=pcall(function() return (G.StaticFindObject or StaticFindObject)(HATRED_CLS) end)
+            cls=ok and valid(c) and c or nil; BOX__.hatredCls=cls
+        end
+        if not cls then hatredNote("cls","!! 庞镇生存（Boss 仇恨）：找不到仇恨组件类 "..HATRED_CLS.."，只改选目标脚本"); return nil end
+        for _,o in ipairs({ctrl,a}) do
+            if valid(o) then
+                local ok,c=pcall(function() return o:GetComponentByClass(cls) end)
+                if ok and valid(c) then h.hatredComp=c; return c end
+            end
+        end
+        hatredNote("comp:"..shortName(a),"!! 庞镇生存（Boss 仇恨）："..shortName(a).." 控制器 / 身上都没找到仇恨组件，只改选目标脚本")
+        return nil
+    end
+    local function blackboardTarget(a,target)
+        local bb=p(p(p(a,"Controller"),"SGameAIComponent"),"BlackboardComponent")
+        if not valid(bb) then hatredNote("bb","!! 庞镇生存（Boss 仇恨）：读不到黑板组件，黑板目标没写"); return false end
+        local want=G.pathOf(target)
+        local keys=BOX__.bbKey and {BOX__.bbKey} or BB_KEYS
+        for _,k in ipairs(keys) do
+            local okR,cur=pcall(function() return bb:GetValueAsObject(fn(k)) end)
+            if okR and valid(cur) and G.pathOf(cur)==want then BOX__.bbKey=k; return true end
+            local okW=pcall(function() bb:SetValueAsObject(fn(k),target) end)
+            local okB,back=pcall(function() return bb:GetValueAsObject(fn(k)) end)
+            if okW and okB and valid(back) and G.pathOf(back)==want then
+                if BOX__.bbKey~=k then BOX__.bbKey=k; hatredNote("bbkey","庞镇生存（Boss 仇恨）：黑板目标键是 "..k) end
+                return true,"changed"
+            end
+        end
+        hatredNote("bbfail","!! 庞镇生存（Boss 仇恨）：黑板目标键 "..table.concat(BB_KEYS," / ").." 都写不进，黑板目标没写")
+        return false
+    end
+    local function lockHatred(h,target,keepPaths)
+        local a=actor(h)
+        local removed,added={},false
+        local comp=hatredComp(h,a)
+        if comp then
+            local list={}
+            pcall(function() each(p(comp,"HatredList"),function(_,o) list[#list+1]=o end) end)
+            local want,has=G.pathOf(target),false
+            for _,o in ipairs(list) do
+                local path=valid(o) and G.pathOf(o) or nil
+                if path==want then has=true
+                elseif path and not keepPaths[path] then
+                    local ok,err=pcall(function() comp:RemoveActorFromHatredList(o) end)
+                    if ok then removed[#removed+1]=shortName(o)
+                    else hatredNote("rm","!! 庞镇生存（Boss 仇恨）：RemoveActorFromHatredList 调不通："..tostring(err)) end
+                end
+            end
+            if not has then
+                local ok,err=pcall(function() comp:AddActorToHatredList(target,{}) end)
+                if ok then added=true else hatredNote("add","!! 庞镇生存（Boss 仇恨）：AddActorToHatredList 调不通："..tostring(err)) end
+            end
+        end
+        local _,bbChanged=blackboardTarget(a,target)
+        for _,script in ipairs(selectorsOf(h)) do
+            local saved=h.savedTargets[G.pathOf(script)]
+            if saved and saved.cooldown==nil then saved.cooldown=p(script,"SwitchTargetCooldown") or false end
+            if (p(script,"SwitchTargetCooldown") or 0)<B.HATRED_HOLD then pcall(function() script.SwitchTargetCooldown=B.HATRED_HOLD end) end
+        end
+        if (#removed>0 or bbChanged=="changed") and env.log then
+            BOX__.hatredLogN=(BOX__.hatredLogN or 0)+1
+            if BOX__.hatredLogN<=30 or BOX__.hatredLogN%50==0 then
+                env.log(string.format("庞镇生存（Boss 仇恨）：%s 目标 → %s%s%s%s（第 %d 次）",shortName(a),shortName(target),
+                    #removed>0 and ("；从仇恨表删掉 "..table.concat(removed,"、")) or "",added and "；把目标加进仇恨表" or "",
+                    bbChanged=="changed" and "；黑板目标改成它" or "",BOX__.hatredLogN))
+            end
+        end
+    end
+    local function bindTarget(h,target,targetPid,keepPaths)
         assert(valid(target),"native target actor unavailable")
         h.savedTargets=h.savedTargets or {}
         for _,script in ipairs(selectorsOf(h)) do
@@ -801,6 +896,10 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
             assert(G.pathOf(p(script,"FoundActor"))==G.pathOf(target),"native target selector readback mismatch")
         end
         h.focusPid=targetPid
+        if B.HATRED_LOCK and keepPaths then
+            local ok,err=pcall(lockHatred,h,target,keepPaths)
+            if not ok then hatredNote("lock:"..tostring(err),"!! 庞镇生存（Boss 仇恨）：出错 "..tostring(err)) end
+        end
     end
     function B.focus(h)
         if not B.exists(h) or h.replica then return false,"authority actor required" end
@@ -809,9 +908,11 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
             ensureAI(h)
             local origin=actor(h):K2_GetActorLocation()
             local nearest,distance,targetPid
+            local keep={}
             for _,pid in ipairs(env.participants()) do
                 if env.participant(pid)==true then
                     local candidate=env.resolvePid(pid)
+                    if valid(candidate) then local cp=G.pathOf(candidate); if cp then keep[cp]=true end end
                     if valid(candidate) and (G.attrOf(candidate,"Health") or 0)>0 then
                         local at=candidate:K2_GetActorLocation()
                         local d=(at.X-origin.X)^2+(at.Y-origin.Y)^2+(at.Z-origin.Z)^2
@@ -820,7 +921,7 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
                 end
             end
             assert(nearest,"no living royale participant target")
-            bindTarget(h,nearest,targetPid)
+            bindTarget(h,nearest,targetPid,keep)
         end)
     end
     local function abilityPath(path)
@@ -1283,7 +1384,10 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
                     faction:SetFaction({TagName=fn(prior.faction)})
                     assert(G.factionName(a,faction)==prior.faction,"restore faction mismatch")
                     for _,saved in pairs(h.savedTargets or {}) do
-                        if valid(saved.script) then saved.script.FoundActor=valid(saved.prior) and saved.prior or nil end
+                        if valid(saved.script) then
+                            saved.script.FoundActor=valid(saved.prior) and saved.prior or nil
+                            if type(saved.cooldown)=="number" then saved.script.SwitchTargetCooldown=saved.cooldown end
+                        end
                     end
                     restoreAttr(a,"Health_Min",prior.minHp,prior.minBase)
                     restoreAttr(a,"Health_Max",prior.maxHp,prior.maxBase)

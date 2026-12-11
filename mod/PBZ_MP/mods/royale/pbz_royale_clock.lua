@@ -86,6 +86,12 @@ function ROY.onChat(rest)
     elseif op == "win" then
         if from == hostPid() and from ~= myPid() then ROY.onWin(data) end
         return true
+    elseif op == "ck" then      -- 12-11 双人挑战：队友的击杀（Boss,精英,小怪）
+        if from ~= myPid() and participant(from) and ROY.onChalKills then ROY.onChalKills(from, data) end
+        return true
+    elseif op == "wl" then      -- 12-11 挑战：世界等级表（房主）
+        if from == hostPid() and from ~= myPid() then ROY.onChalDrops(data) end
+        return true
     elseif op == "dd" or op == "bs" or op == "es" then
         if from ~= myPid() and participant(from) then ROY.scoreEvent(from, op, data) end
         return true
@@ -279,7 +285,11 @@ local function statusTick(tn)
         ROY.configMid = rule().mid
         if ROY.active() then ROY.lockTier("主机发规则") end      -- 换了房主：新房主接着用这局收到的；没收到才用自己面板的
         rel("ry|cfg|" .. ROY.configWire())
+        if ROY.chalOn and ROY.chalOn() and #(ROY.chalDrops or {}) > 0 then rel("ry|wl|" .. ROY.chalDropWire()) end      -- 12-11 中途进来的也拿到
         if rule().st == "fight" then rel(string.format("ry|sc|%d|%s", ROY.scoreSeq or 0, scoreWire())) end      -- 分数整表重发（丢包 / 中途进）
+    end
+    if ROY.chalOn and ROY.chalOn() and (ROY.chalTeam() or 1) >= 2 and participant(myPid()) and rule().st == "fight" then
+        rel("ry|ck|" .. ROY.chalKillsWire())      -- 12-11 双人挑战：击杀共享（内容一样的会被去重，不费流量）
     end
     if ROY.isOut and participant(myPid()) then
         rel("ry|" .. (ROY.cleared and "c" or "o") .. "|" .. myPid() .. "|" .. (ROY.outPids[myPid()] == "clear" and "final" or ROY.outPids[myPid()] or "out"))
@@ -479,6 +489,11 @@ function ROY.leadDrop(why)
     if why then out("庞镇（榜首标记）：撤掉（%s）", tostring(why)) end
 end
 function LEAD.step(tn)
+    if ROY.chalOn and ROY.chalOn() then      -- 12-11 挑战是合作：不标榜首（光柱 / 地图 / 头顶文字都不要）
+        if LEAD.m then ROY.leadDrop("挑战模式") end
+        LEAD.meTop = false
+        return
+    end
     local p1 = getP1()
     if not (p1 and valid(p1)) then return end
     local pc = G.getP1PC and G.getP1PC() or nil

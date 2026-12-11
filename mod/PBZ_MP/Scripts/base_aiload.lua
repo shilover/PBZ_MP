@@ -683,8 +683,9 @@ function NETUI.quickItems(lb, mode, allRooms, items)
     end
     for _, e in ipairs(list) do
         local players, best = NETUI.quickPick(e, allRooms)
-        local label = string.format(T("快捷 · %s（%s） · 在玩 %d 人  %s", "QUICK · %s (%s) · %d PLAYING  %s"),
-            tostring(e.title), tostring(e.sub or ""), players,
+        local sub = (e.sub and e.sub ~= "") and string.format(T("（%s）", " (%s)"), tostring(e.sub)) or ""      -- 12-11 没说明就不带括号
+        local label = string.format(T("快捷 · %s%s · 在玩 %d 人  %s", "QUICK · %s%s · %d PLAYING  %s"),
+            tostring(e.title), sub, players,
             best and T("[加入]", "[JOIN]") or T("[开房]", "[HOST]"))
         items[#items + 1] = { label = label, col = COL_GREEN, quick = e.key,
             act = function()
@@ -969,6 +970,11 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
                                   end }
         end
         NETUI.quickItems(lb, mode, allRooms, items)      -- 12-06 常驻快捷入口（不算房间、不进房间数 / 翻页）
+        do      -- 12-11 标题栏按钮（玩法给的，里武林 = 排行榜）：鼠标面板画在关闭左边；文字面板就是普通一行
+            local hb = BASEHOOK.mp and BASEHOOK.mp.headButton
+            local okh, b = pcall(function() return hb and hb(T) end)
+            if okh and type(b) == "table" and b.label then items[#items + 1] = { label = b.label, nav = "head", act = b.act } end
+        end
         local pages = roomPages(rooms)
         NETUI.roomPage = math.min(math.max(NETUI.roomPage or 1, 1), pages)
         local from = (NETUI.roomPage - 1) * perPage()
@@ -1150,7 +1156,7 @@ UI.page("thanks", function(lb, tn, items, page)     -- v0.27.21 感谢名单（�
         items[#items + 1] = { label = T("特别感谢：", "SPECIAL THANKS:") }     -- 11-29 用户：伊格尼斯还是单独放在特别感谢
         items[#items + 1] = { label = "  " .. T("伊格尼斯 —— 一直以来对数值平衡做出的贡献", "伊格尼斯 - for the ongoing contributions to damage balance") }
         items[#items + 1] = { label = T("参与测试并反馈了 bug 的玩家（B 站/QQ，以首字拼音排序）：", "PLAYERS WHO TESTED AND REPORTED BUGS (BILIBILI/QQ, BY PINYIN):") }     -- 11-27 用户：一个列表、按首字拼音排序（同音看第二个字，"、"没拼音放最后）
-        for _, n in ipairs({ "成步堂芦苇", T("Decision of Fate 与其小伙伴", "Decision of Fate and friends"), "肥格fager、苏苏、风魔唯以及其工作室的小伙伴们", "化境", "絡訸", "谦逊的刘恒宇",
+        for _, n in ipairs({ "成步堂芦苇", T("Decision of Fate 与其小伙伴", "Decision of Fate and friends"), "肥格fager、苏苏、风魔唯以及其工作室的小伙伴们", "FFFD", "化境", "絡訸", "谦逊的刘恒宇",
                              "一一清梦以及他的小伙伴们", "亦如黎明中的花朵_", "、（你没看错）" }) do items[#items + 1] = { label = "  " .. n } end
         items[#items + 1] = { label = T("返回", "BACK"), act = page("settings") }
 end, { "联机 · 感谢名单", "ONLINE · THANKS" })
