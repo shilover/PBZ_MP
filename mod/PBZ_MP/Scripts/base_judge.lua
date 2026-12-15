@@ -77,6 +77,7 @@ function STD.gearSync(p1)
     addGE(STD.GEAR.COMMON)
     addGE(mid and STD.GEAR.MAIN[mid] and STD.GEAR.MAIN[mid].ge)
     addGE(sid and STD.GEAR.SHACHI[sid] and STD.GEAR.SHACHI[sid].ge)
+    STD.noteReal(have, mid, sid)
     local nDel, nAdd, skip = 0, 0, 0
     for path in pairs(STD.gearMine) do
         if not want[path] then
@@ -103,6 +104,52 @@ function STD.gearSync(p1)
         out("标准数值（装备）：手上 %s / 影武 %s：挂 30 级效果 %d 个、摘 %d 个，本来就有 %d 个", tostring(mid), tostring(sid), nAdd, nDel, skip)
     end
 end
+-- 12-13 邪扇奇术标记只剩 2 格 / 紫冥剑放不出布局：我们挂的 30 级效果和游戏按存档给手上那把的是同一个 GE，
+-- 摘的时候用 RemoveActiveGameplayEffectBySourceEffect（按类全摘，UE4SS 传句柄结构体崩过），连游戏自己那份一起摘掉 →
+-- 对局结束还拿着这把时 GE_XieShan_AdditionalElement（第 3 格标记）/ GE_ZiMingJian_CanBuJu（布局）没了，切一次武器游戏才补回。
+-- 切到这把的那一刻我们常比游戏先挂（mp_probe (3) 11:49:04、12-09 14:09:47），所以只看"挂没挂过"分不出来。
+-- 这里记：手上这把（没被我们换成铸魂配置的）身上已经有、又不是我们挂的 = 存档本来就给（本次启动内不变，按武器 + 效果记）
+STD.realHas = STD.realHas or {}
+function STD.wantList(mid, sid)
+    local out_ = {}
+    local function add(id, list)
+        for _, e in ipairs(list or {}) do out_[#out_ + 1] = { id = id, path = e[1] } end
+    end
+    add("*", STD.GEAR.COMMON)
+    add(mid, mid and STD.GEAR.MAIN[mid] and STD.GEAR.MAIN[mid].ge)
+    add(sid, sid and STD.GEAR.SHACHI[sid] and STD.GEAR.SHACHI[sid].ge)
+    return out_
+end
+function STD.swappedId(id)
+    for _, s in ipairs(STD.gearSlots or {}) do if s.id == id then return true end end
+    return false
+end
+function STD.noteReal(have, mid, sid)
+    if not (have and STD.GEAR) then return end
+    for _, w in ipairs(STD.wantList(mid, sid)) do
+        local owner = w.id == "*" and mid or w.id
+        if owner and not STD.swappedId(owner) and have[STD.geShort(w.path)]
+            and not (STD.gearMine and STD.gearMine[w.path]) then
+            local k = tostring(owner) .. "|" .. w.path
+            if not STD.realHas[k] then
+                STD.realHas[k] = true
+                out("标准数值（装备）：%s 存档本来就给 %s（对局结束不摘）", tostring(owner), STD.geShort(w.path))
+            end
+        end
+    end
+end
+-- 对局结束时还拿在手上、存档本来就给的：不摘（摘了会连游戏那份一起摘掉）
+function STD.keepAtEnd(p1, path)
+    local mid = STD.idOf(LO.heldConfig(p1))
+    local sid = STD.idOf(LO.heldConfig(p1, LO.slotShachi()))
+    for _, w in ipairs(STD.wantList(mid, sid)) do
+        if w.path == path then
+            local owner = w.id == "*" and mid or w.id
+            if owner and STD.realHas[tostring(owner) .. "|" .. path] then return true end
+        end
+    end
+    return false
+end
 -- 对局中（STD.tick 每 2 秒）：手上那格的配置被游戏换回原配置了就再换一次（11-08 实测切武器不会换回，这里是保险）
 function STD.gearCheck(p1)
     if not STD.gearSlots or STD.gearFix >= STD.GEAR_FIX_MAX then return end
@@ -120,8 +167,16 @@ function STD.gearOff(p1)
     if not STD.gearMine then return end
     local slots, mine = STD.gearSlots or {}, STD.gearMine
     STD.gearSlots, STD.gearMine, STD.gearKey = nil, nil, nil   -- 角色没了（切图）也不留状态：游戏按背包重建，不用还原；下面的调用自己 pcall
-    local n = 0
-    for path in pairs(mine) do LO.removeGE(p1, path, "标准数值：摘掉 30 级效果 " .. STD.geShort(path)); n = n + 1 end
+    local n, kept = 0, {}
+    for path in pairs(mine) do
+        local okK, keep = pcall(STD.keepAtEnd, p1, path)
+        if okK and keep then
+            kept[#kept + 1] = STD.geShort(path)
+        else
+            LO.removeGE(p1, path, "标准数值：摘掉 30 级效果 " .. STD.geShort(path)); n = n + 1
+        end
+    end
+    if #kept > 0 then out("标准数值（装备）：手上这把存档本来就给的不摘（摘了游戏那份也没了）：%s", table.concat(kept, ",")) end
     local bad = 0
     for i = #slots, 1, -1 do
         local s = slots[i]
@@ -751,7 +806,7 @@ end
 --   格挡：我刚切到格挡反应动作（BLK.isReact，§347 被破不算）→ 观察 OBS 秒，同 finishDeflect 的兜底：中间掉血 ≥ BLK.PEND_HIT 按中招；
 --   杀气单步跳涨 ≥ BLK.PARRY_JUMP → 精防；其余都算普防（§530.2：读不到游戏张力会话，宁可少判精防）。
 --   出手者 = 离我最近、MRES.ATK_WIN 秒内放过招的替身（多人模块 MP.attackerNear）。两边都要新版；旧版对方不发 mres=，什么都不变
-MRES = { MAX = 8, KEEP = 4.0, LOG_MAX = 80, logs = 0, seq = 0, ev = {}, inbox = {}, OBS = 0.4, ATK_WIN = 1.5, lastKind = {} }
+MRES = { MAX = 12, KEEP = 4.0, missQ = {}, hitBy = {}, MISS_HOLD = 0.5, MISS_LEAD = 0.6, LOG_MAX = 80, logs = 0, seq = 0, ev = {}, inbox = {}, OBS = 0.4, ATK_WIN = 1.5, lastKind = {} }
 local function mresLog(fmt, ...)
     MRES.logs = MRES.logs + 1
     if MRES.logs <= MRES.LOG_MAX or MRES.logs % 20 == 0 then out("§530 " .. string.format(fmt, ...)) end
@@ -779,9 +834,9 @@ local function push(pid, kind, v, atk, note)
     MRES.seq = MRES.seq + 1
     MRES.ev[#MRES.ev + 1] = { seq = MRES.seq, pid = pid, kind = kind, v = v or 0, atk = atk or 0, at = os.clock() }
     while #MRES.ev > MRES.MAX do table.remove(MRES.ev, 1) end
-    MRES.lastKind[pid] = kind
+    if kind ~= "ms" then MRES.lastKind[pid] = kind end     -- §535 落空不改"上一条"（连续精防清零只看中招）
     if kind ~= "ht" then mresLog("挨打方记下：%s 号的招 #%s → %s%s%s", tostring(pid), tostring(atk or "?"),
-        ({ zl = "斩马刀吸血招中招", pa = "被我精防", bl = "被我普防" })[kind] or kind,
+        ({ zl = "斩马刀吸血招中招", pa = "被我精防", bl = "被我普防", ms = "落空" })[kind] or kind,
         (kind == "zl") and string.format(" -%.0f", v) or (v == 1 and "（拳挡四方）" or ""), note or "") end
 end
 -- 发送方：每个发包帧（不在 PEER 里）。hm / prev = 我这一帧 / 上一帧的动作
@@ -801,6 +856,7 @@ function MRES.mine(p1, hm, prev, tn)
                     local okP, pid = pcall(mp.hitSourcePid, h.owner)
                     pid = okP and tonumber(pid) or nil
                     if pid then
+                        MRES.hitBy[pid] = os.clock()      -- §535 这个人刚打中过我（压住判成落空的那一下）
                         local atk = mp.peerLastEv and mp.peerLastEv(pid)
                         if MRES.isZlBullet(h.bd) then push(pid, "zl", d, atk, "（" .. tostring(h.bd) .. "）")
                         elseif MRES.lastKind[pid] == "pa" then push(pid, "ht", d, atk) end     -- 夹一下中招，对方的"连续精防"清零
@@ -850,6 +906,18 @@ function MRES.mine(p1, hm, prev, tn)
             mresLog("格挡动作 %s：附近没有刚出过招的替身，不记", hm)
         end
     end
+    -- §535 判成落空的：再等 MISS_HOLD 秒，期间（或判定前 MISS_LEAD 秒起）这个人打中过我 = 判定窗口漏了（飞行物晚到等），不报
+    if #MRES.missQ > 0 then
+        local keepQ, c0 = {}, os.clock()
+        for _, q in ipairs(MRES.missQ) do
+            local hb = MRES.hitBy[q.pid]
+            if hb and hb >= q.at - MRES.MISS_LEAD then
+                mresLog("%s 号的招 #%s 判成落空，但 %.2f 秒前后它打中过我 → 不报落空", tostring(q.pid), tostring(q.atk), hb - q.at)
+            elseif c0 - q.at >= MRES.MISS_HOLD then push(q.pid, "ms", 0, q.atk)
+            else keepQ[#keepQ + 1] = q end
+        end
+        MRES.missQ = keepQ
+    end
     -- 过期的不再发
     local c = os.clock()
     while MRES.ev[1] and c - MRES.ev[1].at > MRES.KEEP do table.remove(MRES.ev, 1) end
@@ -875,7 +943,9 @@ function MRES.onPkt(t, tn, repOn)
     local me = mp and mp.myPid and mp.myPid()
     for seq, pid, kind, v, atk in body:gmatch("(%d+):(%d+):(%a+):([%d%.]+):(%d+)") do
         seq, pid = tonumber(seq), tonumber(pid)
-        if seq > seen and pid == me then
+        if seq > seen and pid == me and kind == "ms" then
+            if PRED and PRED.peerMiss then PRED.peerMiss(tonumber(atk), tn) end     -- §535 在这个替身那份 PRED 里收掉预测的受击
+        elseif seq > seen and pid == me then
             MRES.inbox[#MRES.inbox + 1] = { kind = kind, v = tonumber(v) or 0, atk = tonumber(atk), from = PEER.cur and PEER.cur.tag, tn = tn }
         end
     end
@@ -962,6 +1032,7 @@ function MJ.result(kind, j, v, tn, note)
         push(j.pid, kind == "parry" and "pa" or "bl", j.gp and 1 or 0, j.id, "（§533 判定窗口）")
         MJ.defAt = tn
     elseif MRES.lastKind[j.pid] == "pa" then push(j.pid, "ht", v or 0, j.id) end
+    if kind == "miss" then MRES.missQ[#MRES.missQ + 1] = { pid = j.pid, atk = j.id, at = os.clock() } end     -- §535 落空也回报（先压一会儿）
     return { atk = j.id, kind = kind, v = v or 0, at = tn, pid = j.pid }
 end
 -- MRES.mine 用：判定窗口在管格挡（开着新版窗口 / 正在观察新版那一下 / 刚判过）→ 不粗判

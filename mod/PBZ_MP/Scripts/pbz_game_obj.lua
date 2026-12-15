@@ -1088,6 +1088,7 @@ function LO.config(path)
         local ready, why = LO.configReady(cfg)
         if profile then profile("·配装·配置就绪检查", pt) end
         if ready == false then
+            if LO.keepPut then LO.keepPut(path, cfg) end      -- 12-13 等加载时也留住，别被回收后再读不到（以前之后一直"加载不了"）
             LO.cfgWait = LO.cfgWait or {}
             if not LO.cfgWait[path] then
                 LO.cfgWait[path] = true

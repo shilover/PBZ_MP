@@ -418,11 +418,19 @@ function NPM.setTarget(pup, pos, vel, tn, noExtra, rair, trav)
 end
 
 -- 每帧：这一刻该在的 XY（纯计算，测试用）
+-- 12-13 两边日志：冲刺 / 下砸那一下（妖锯切刀斩、白影空中 A…）包里速度几十米每秒，× 包龄（最多 0.25 秒）一下推出去 10 米上下，
+-- 超过 drivePuppet 的瞬移门槛就直接摆过去，招一停又缩回来 = 看着像替身瞬移。往前推只按跑步上下的速度（EXTRA_VMAX）推，
+-- 真实位移交给每帧平滑跟包（NPM.frame）
+NPM.EXTRA_VMAX = 1200.0
 function NPM.aim(tn)
     local p, v = NPM.pos, NPM.vel or {}
     if NPM.noExtra then return { X = p.X, Y = p.Y } end
     local a = math.min(math.max(tn - NPM.at, 0), NPM.extraMax or NPM.EXTRA_MAX)
-    return { X = p.X + (v.X or 0) * a, Y = p.Y + (v.Y or 0) * a }
+    local vx, vy = v.X or 0, v.Y or 0
+    local sp = math.sqrt(vx * vx + vy * vy)
+    local vmax = NPM.EXTRA_VMAX or 1200.0
+    if sp > vmax then vx, vy = vx / sp * vmax, vy / sp * vmax end
+    return { X = p.X + vx * a, Y = p.Y + vy * a }
 end
 
 -- 每帧：从 cur 往 aim 走一步（纯计算）。返回 新 XY, 是否直接放
@@ -554,9 +562,13 @@ local function drivePuppet(pup, pos, vel, yaw)
         ST.snaps = (ST.snaps or 0) + 1
         if not ST.snapLogAt or now() - ST.snapLogAt > 2.0 then
             ST.snapLogAt = now()
-            out("替身瞬移校正 #%d：本机位置离网络位置 %.0f（%s）", ST.snaps, dist,
+            local np, nv = NPM.pos or {}, NPM.vel or {}
+            out("替身瞬移校正 #%d：本机位置离网络位置 %.0f（%s）；替身 (%.0f, %.0f) → 目标 (%.0f, %.0f)；包 (%.0f, %.0f) 速度 %.0f 包龄 %.2f 秒；动作 %s",
+                ST.snaps, dist,
                 stuck and string.format("落后 > %.0f 已 %.0f 秒", LAG_DIST, LAG_SEC)
-                or string.format(attacking and "出招中 > %.0f" or "> %.0f", attacking and SNAP_ATK or SNAP_DIST))
+                or string.format(attacking and "出招中 > %.0f" or "> %.0f", attacking and SNAP_ATK or SNAP_DIST),
+                cur.X, cur.Y, pos.X, pos.Y, np.X or 0, np.Y or 0, math.sqrt((nv.X or 0) ^ 2 + (nv.Y or 0) ^ 2),
+                NPM.at and (now() - NPM.at) or -1, tostring(montageOf(pup)))
         end
         return dist
     end

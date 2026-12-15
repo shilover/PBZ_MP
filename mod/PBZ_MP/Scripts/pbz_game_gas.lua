@@ -231,6 +231,9 @@ function LO.configReady(cfg)
         if res ~= true or v == nil then return end
         local okV, isObj = pcall(function() return v.IsValid ~= nil end)
         if not (okV and isObj) then return end      -- 不是对象（结构等）：读不到就不查
+        -- 12-13 用户转 FFFD"你火流星是金瓜、软剑是关刀"：配置里空着的技能 / 效果格（null 引用）以前按"类无效"算没加载完，
+        -- 这把武器永远 pending、替身一直拿着本机自己的武器（12-02 起影武换装 0 次成功）。空格不会被给 / 激活，跳过
+        if not valid(v) then return end
         local r, w
         if isGE then r, w = LO.geReady(v) else r, w = LO.classReady(v) end
         if r ~= true then res, reason = r, w end
@@ -256,7 +259,7 @@ function LO.geReady(geCls)
             eachArr(rawProp(comp, "GrantAbilityConfigs"), function(_, cfg)
                 if res ~= true then return end
                 local ab = rawProp(cfg, "Ability")
-                if ab ~= nil then
+                if ab ~= nil and valid(ab) then      -- 12-13 空格跳过（同 configReady）
                     local r2, w2 = LO.classReady(ab)
                     if r2 ~= true then res, reason = r2, w2 end
                 end

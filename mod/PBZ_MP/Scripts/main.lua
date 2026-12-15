@@ -21,7 +21,7 @@
 
 local UEHelpers = require("UEHelpers")
 
-local VERSION = "0.35.12"
+local VERSION = "0.35.15"
 local TAG = "[PBZ_MP] "
 -- v0.14.0：所有文件都放在模组自己的目录（…/Mods/PBZ_MP/），不再写死本机的游戏路径，别人的电脑上也能用。
 -- 从本脚本的路径推出模组目录（脚本在 PBZ_MP/Scripts/main.lua）；拿不到时退回 UE4SS 的工作目录（游戏 exe 所在的 platform/steam）下的相对路径
@@ -645,7 +645,7 @@ function M4.forgetWorld()
     MATCH.autoPup, MATCH.hold = nil, {}
     OPPBAR.actor, OPPBAR.bar, OPPBAR.last, OPPBAR.nameAt = nil, nil, {}, nil
     CHG.list, CHG.fired, CHG.LASER.beams, BOWN.wait = {}, {}, {}, {}
-    LAT.pend, ANIM.pend, ZMX.cur = nil, nil, nil
+    LAT.pend, LAT.verify, ANIM.pend, ZMX.cur = nil, nil, nil, nil
     GCD.reset("换世界")          -- §184 只清 Lua 状态（记着的技能实例是旧世界的）
     DCD.reset("换世界")          -- §200
     STG.forget()                 -- §228 锁着的输入下一次 STG.frame 开回

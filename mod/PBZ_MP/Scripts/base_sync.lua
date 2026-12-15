@@ -93,6 +93,7 @@ LAT.byId = {}        -- 远端招式号 → 替身为它播的蒙太奇名（判
 LAT.notified = {}    -- 蒙太奇短名 → 从通知读到的前摇；false = 读过没找到
 LAT.loaded, LAT.dirty, LAT.savedAt, LAT.learnLogs = false, false, -100, 0
 LAT.pend, LAT.notes = nil, 0
+LAT.SKIP_VERIFY, LAT.verify, LAT.badSkip = 0.3, nil, {}     -- §536
 LAT.activeMontage = G.activeMontage or function() return nil end
 LAT.setPos = G.montageSetPos or function() return false end
 LAT.notifies = G.montageNotifies or function() return nil end
@@ -219,16 +220,20 @@ end
 function LAT.afterFire(pup, e, before, tn)
     if not isAttackAbility(e.name) or e.name:find("_Air", 1, true) then return end    -- 空中招有起跳时机，不跳
     local age = e.age and (e.age + (tn - (e.rcv or tn))) or nil
+    LAT.verify = nil                         -- §536 新的一招放出来了，上一招不用再盯
     LAT.pend = { pup = pup, name = e.name, id = e.id, age = age, before = before, at = tn }
     LAT.step(tn)
 end
 
 -- 每帧：等替身真的开始播这招的蒙太奇了再跳（激活技能和开始播放可能差一帧）
+-- §536：放招那一帧（还在 0.00）就改进度，0.18 秒后替身身上的动作没了（12-13 双开 3/3，关掉追帧 0/3）→
+--   至少等到下一帧、进度真的往前走了（> 0）才跳；跳完盯 SKIP_VERIFY 秒，动作没了就记下这个蒙太奇以后不跳
 function LAT.step(tn)
+    LAT.verifyStep(tn)
     local p = LAT.pend
     if not p then return end
     local an, _, name, pos = LAT.activeMontage(p.pup)
-    local started = an and pos and (name ~= p.before or pos < 0.15)
+    local started = an and pos and tn > p.at and pos > 0 and (name ~= p.before or pos < 0.15)
     if not started then
         if tn - p.at > LAT.SKIP_WAIT then LAT.pend = nil; LAT.noSkip("没等到蒙太奇") end
         return
@@ -238,14 +243,33 @@ function LAT.step(tn)
     if name:find("C_Failed", 1, true) or name:find("Unique_Skill", 1, true) then     -- v0.27.1 大招资源诊断
         ULT.watch(p.pup, true, "替身 " .. p.name .. " → " .. name, tn)
     end
+    if LAT.badSkip[name] then LAT.noSkip("跳过后动作会没（§536）"); return end
     local s, why = LAT.skipFor(p.age, LAT.windupOf(p.pup, name))
     if s <= 0 then LAT.noSkip(why); return end
     local ok = LAT.setPos(p.pup, pos + s)
     if not ok then LAT.noSkip("Montage_SetPosition 失败"); return end
+    LAT.verify = { pup = p.pup, name = name, id = p.id, kind = p.name, at = tn }
     LAT.st.skip, LAT.st.skipMs = LAT.st.skip + 1, LAT.st.skipMs + s * 1000
     if LAT.st.skip <= 20 then
         out("追帧 远端#%d %s：晚了 %.0f ms，%s 从 %.2f 跳到 %.2f", p.id, p.name, (p.age or 0) * 1000, name, pos, pos + s)
     end
+end
+
+-- §536：跳完之后几帧还在不在播这个蒙太奇；身上没动作了 = 这次跳把动作弄没了，这个蒙太奇以后不跳（本次启动内）
+function LAT.verifyStep(tn)
+    local v = LAT.verify
+    if not v then return end
+    local an, _, name = LAT.activeMontage(v.pup)
+    if an and name == v.name then
+        if tn - v.at >= LAT.SKIP_VERIFY then LAT.verify = nil end
+        return
+    end
+    LAT.verify = nil
+    if an and name then return end          -- 换成了别的动作（下一招 / 受击）= 正常，不算跳坏
+    LAT.badSkip[v.name] = true
+    LAT.st.badSkip = (LAT.st.badSkip or 0) + 1
+    out("!! §536 追帧 远端#%d %s：跳完 %.2f 秒替身动作变成 %s（该是 %s），这个蒙太奇以后不追帧", v.id or 0, tostring(v.kind),
+        tn - v.at, tostring(name), v.name)
 end
 
 function LAT.noSkip(why)

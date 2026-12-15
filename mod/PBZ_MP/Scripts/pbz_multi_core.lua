@@ -78,6 +78,24 @@ end
 -- any = true：不管这一局开没开（开局快照、还原时这局可能还没 / 已经不算"在打"）
 function MP.modeHook(key, any)
     local x = any and MODEX.of() or MODEX.cur()
+    -- 12-13 IGNIZ 日志：RULE.mode 只在淘汰 / 积分 / 扩展玩法开局时写，打对决不改、离开房间不清。打过一局里武林后，
+    -- 之后每局对决 / 本地 AI 的开局快照都拿到里武林的 forceFlags（标准数值被关、禁用血瓶失效），开局钩子也跟着跑。
+    -- any = true 时：这个玩法正在打，或在多人房里、这间房现在的玩法就是它（不是对决房），才给它的钩子。
+    -- 收尾（rulesEnd）照旧给：中途离开房间时也要把它的改动还原，没改过就是空操作
+    if x and any and key ~= "rulesEnd" and not (x.active and x.active()) then
+        local duel = BOX__.DUEL and BOX__.DUEL.isDuel and BOX__.DUEL.isDuel()
+        local inMp = MP.inMp and MP.inMp()
+        local rm = (inMp and not duel and MP.roomMode) and MP.roomMode() or nil
+        if MODEX.defs[rm or ""] ~= x then
+            local tag = tostring(x.name) .. "/" .. tostring(rm) .. "/" .. tostring(duel)
+            if MODEX.staleLogged ~= tag then
+                MODEX.staleLogged = tag
+                out("多人：上一局的玩法 %s 不是现在的玩法（%s），开局不用它的挂接点（%s）", tostring(x.name),
+                    duel and "1v1 对决" or (inMp and tostring(rm)) or "不在多人房", tostring(key))
+            end
+            x = nil
+        end
+    end
     if x and type(x.hooks) == "table" then return x.hooks[key] end
     return nil
 end

@@ -1052,6 +1052,30 @@ function PRED.peerTruth(kind, tn)
     return res
 end
 
+-- §535 新版房间对方回报"落空"（mres= 的 ms，12-13 IGNIZ"自己这显示命中了，对方没踉跄也没伤害"）：
+--   以前没有落空回报，我的刀碰到本机替身就留着的受击动作（猜中招）永远不收。现在和旧版 1v1 收到 res= 落空一样：
+--   预播的动作还在播就淡出收掉（G.retract），记猜错、按招式学落空率（以后同一招落空多就不再先播受击）。
+--   对方判落空要等判定窗口（JUDGE_WIN）关上，回报到这里一般是碰到后 1–2 秒：轻受击多半已经播完，重受击 / 击飞能收掉。
+PRED.PEER_MISS_MAX = 3.5
+function PRED.peerMiss(atk, tn)
+    if not (PRED.on and PRED.PEER and atk) then return end
+    local p = PRED.pends and PRED.pends[atk]
+    if not p then return end
+    PRED.pends[atk] = nil
+    if PRED.pend == p then PRED.pend = nil end
+    if p.prior or tn - p.at > PRED.PEER_MISS_MAX then return end
+    PRED.learnSkill(p.skill or (NET and NET.evName and NET.evName[atk]), true, p.isAi)
+    local st = PRED.st
+    if p.kind == "miss" then st.right = st.right + 1; return end
+    if p.kind == "wait" then return end
+    st.wrong = st.wrong + 1
+    local pup = puppet()
+    local still = p.m ~= nil and valid(pup) and montageOf(pup) == p.m
+    if still then G.retract(pup); st.undo = st.undo + 1 end
+    PRED.log("§535 预测错了：我第 #%d 招 猜%s、对方回报落空（%.2f 秒后）→ %s", atk, p.kind == "deflect" and "格挡" or "中招",
+        tn - p.at, still and ("收掉替身预播的 " .. tostring(p.m)) or "预播的动作已经播完 / 换掉了，只记下")
+end
+
 -- ============================================================ §105.3 房间设置"红蓝光反击：关"时不出完美闪避反击
 -- 机制见 HANDOVER §105：没有哪个 GameplayTag 打开它（红 / 蓝是攻击方子弹动作里的 C++ 开关，PBZDeflectSystem），本机常驻被动
 --   BP_PerfectDodgePassive 收到闪避帧后按标签 Ability.Action.Hun.PerfectDodge 激活反击；"精防后再按闪避"、木剑升级两条路也出同一类。
