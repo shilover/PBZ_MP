@@ -259,7 +259,7 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
         return run(function()
             assert(math.type(count)=="integer" and count>0,"invalid count")
             local before=assert(I.count(kind,id))
-            if kind=="medicine" then assert(before==0 and count==1,"medicine is unique unlock"); bp():PushMedicineToInventory(fn(id),false)
+            if kind=="medicine" then assert(before==0 and count==1,"medicine is unique unlock"); (function() if not pcall(function() bp():PushMedicineToInventory(fn(id),false,false) end) then bp():PushMedicineToInventory(fn(id),false) end end)(); pcall(function() local e=un(p(bp(),"MedicineInfos"):Find(fn(id))); local mx=math.max(1,tonumber(e.MaxTime) or 1); e:SetCurrentTime(mx); pcall(function() e:SetDisplayTime(mx) end) end)
             else assert(before+count<=2147483647,"count overflow"); bp():AddPropsToBackPack(count,fn(id),false) end
             assert(I.count(kind,id)==before+count,"native counted grant mismatch")
         end)
@@ -535,7 +535,7 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
     end
     local function create(rec,pos)
         local cls=loadClass(rec)
-        local world=env.UEHelpers and env.UEHelpers.GetWorld()
+        local world=(G.world and G.world()) or (env.UEHelpers and env.UEHelpers.GetWorld())
         assert(valid(world),"UEHelpers world unavailable")
         local a=world:SpawnActor(cls,{X=pos.x,Y=pos.y,Z=pos.z},{Pitch=0,Yaw=pos.yaw or 0,Roll=0})
         assert(valid(a),"native SpawnActor failed")

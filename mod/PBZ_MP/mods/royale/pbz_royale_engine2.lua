@@ -191,7 +191,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
             end
             local cls=scriptClass("PBZTeleportBlockVolume")
             if not valid(cls) then return "!! 找不到 PBZTeleportBlockVolume 类" end
-            local world=env.UEHelpers and env.UEHelpers.GetWorld()
+            local world=(G.world and G.world()) or (env.UEHelpers and env.UEHelpers.GetWorld())
             local okS,a=pcall(function() return world:SpawnActor(cls,{X=at and at.X or 0,Y=at and at.Y or 0,Z=at and at.Z or 0},{Pitch=0,Yaw=0,Roll=0}) end)
             if not (okS and valid(a)) then return "!! 生成禁传区域失败 "..tostring(a) end
             pcall(function() a:SetActorScale3D({X=E.TPZONE_SCALE,Y=E.TPZONE_SCALE,Z=E.TPZONE_SCALE}) end)
@@ -237,7 +237,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
         end
         local cls=scriptClass("MapTargetPointActor")
         if not valid(cls) then return "!! 找不到 MapTargetPointActor 类" end
-        local world=env.UEHelpers and env.UEHelpers.GetWorld()
+        local world=(G.world and G.world()) or (env.UEHelpers and env.UEHelpers.GetWorld())
         local okS,a=pcall(function() return world:SpawnActor(cls,{X=pos.x,Y=pos.y,Z=pos.z},{Pitch=0,Yaw=0,Roll=0}) end)
         if not (okS and valid(a)) then return "!! 生成地图目标点失败 "..tostring(a) end
         TOUCH.spawn("地图目标点",a)
@@ -376,7 +376,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
         if not path then return nil,{"没有这种门 "..tostring(kind)} end
         local okC,cls=pcall(function() return (env.loadObject or G.loadObject)(path) end)
         if not (okC and valid(cls)) then return nil,{"类加载不了 "..path.."："..tostring(cls)} end
-        local world=env.UEHelpers and env.UEHelpers.GetWorld()
+        local world=(G.world and G.world()) or (env.UEHelpers and env.UEHelpers.GetWorld())
         if not valid(world) then return nil,{"拿不到世界"} end
         local okS,a=pcall(function() return world:SpawnActor(cls,{X=pos.x,Y=pos.y,Z=pos.z},{Pitch=0,Yaw=yaw or 0,Roll=0}) end)
         if not (okS and valid(a)) then return nil,{"SpawnActor 失败："..tostring(a)} end
@@ -698,7 +698,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
             local loaded,cls=pcall(E.loadMobClass,path,timing)
             loadMs=(os.clock()-started)*1000
             if not loaded then error(cls,0) end
-            local world=env.UEHelpers and env.UEHelpers.GetWorld()
+            local world=(G.world and G.world()) or (env.UEHelpers and env.UEHelpers.GetWorld())
             assert(valid(world),"UEHelpers world unavailable")
             local actorAt=os.clock()
             local actor=world:SpawnActor(cls,{X=pos.x,Y=pos.y,Z=pos.z},{Pitch=0,Yaw=yaw or 0,Roll=0})
@@ -1348,7 +1348,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
             pcall(function() navCDO=StaticFindObject("/Script/NavigationSystem.Default__NavigationSystemV1") end)
             if not valid(navCDO) then navCDO=nil; return nil end
         end
-        local world=env.UEHelpers and env.UEHelpers.GetWorld()
+        local world=(G.world and G.world()) or (env.UEHelpers and env.UEHelpers.GetWorld())
         if not valid(world) then return nil end
         local ok,path=pcall(function() return navCDO:FindPathToLocationSynchronously(world,from,{X=to.x or to.X,Y=to.y or to.Y,Z=to.z or to.Z},nil,nil) end)
         if not (ok and path and valid(path)) then return nil end

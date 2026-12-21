@@ -136,7 +136,7 @@ export function createRanked({ file, log = () => {}, send, now: clock = Date.now
     // 排序：分数 → 杀 Boss → 杀精英 → 杀小怪（都是多的在前），一样时打得短的在前、先打出来的在前
     const chalCmp = (a, b) => (b.sc - a.sc) || (b.b - a.b) || (b.e - a.e) || (b.m - a.m) || (a.sec - b.sec) || (a.t - b.t);
     // 12-11 后来用户"排行榜也分为单人和双人两个"：单人 = data.chal，双人 = data.chal2（双人的分数 / 击杀是两人合计，两人各记一行）
-    const chalKey = (board) => (String(board) === '2' ? 'chal2' : 'chal');
+    const chalKey = (board) => (String(board) === '2' ? 'chal2' : String(board) === '3' ? 'chal66' : 'chal');      // 12-21 第 3 个榜 = 六十六天（一人一行，分数 = 这局最高分）
     // 12-11 再后来用户"双人榜一队一行"：双人榜的键 = 两人身份排序后用 + 连（队友没排位身份时用 n:<昵称>），值里 pids / names 记两人；
     // 以前一人一行的旧记录（键 = 单个身份、没有 pids）照旧显示成一个名字
     const chalPids = (key, c) => (c && Array.isArray(c.pids) ? c.pids : [key]);
@@ -466,7 +466,7 @@ export function createRanked({ file, log = () => {}, send, now: clock = Date.now
                 const r = { sc: n(6, 1e6), b: n(7, 1e4), e: n(8, 1e5), m: n(9, 1e6), sec: n(10, 30 * 86400), lv: n(11, 999) };
                 if (Object.values(r).some((v) => v === null)) return true;
                 r.t = now;
-                const ck = f[5] === 'c2' ? 'chal2' : 'chal';      // 12-11 第 5 项：c = 单人榜，c2 = 双人榜
+                const ck = f[5] === 'c2' ? 'chal2' : f[5] === 'c66' ? 'chal66' : 'chal';      // 12-11 第 5 项：c = 单人榜，c2 = 双人榜；12-21 c66 = 六十六天
                 data[ck] ||= {};
                 let key = pid, team = null;
                 if (ck === 'chal2' && withMate) {
@@ -482,12 +482,17 @@ export function createRanked({ file, log = () => {}, send, now: clock = Date.now
                 }
                 const old = data[ck][key];
                 // 两人都会交同一局：同样的数字 10 分钟内再来一次不算新的一局
-                const sig = `${r.sc}|${r.b}|${r.e}|${r.m}`;
-                const dup = !!(old && old.lastSig === sig && now - (old.lastT || 0) < 600000);
+                let sig = `${r.sc}|${r.b}|${r.e}|${r.m}`;
+                let dup = !!(old && old.lastSig === sig && now - (old.lastT || 0) < 600000);
+                // 12-21 六十六天一局交好几次（倒下 / 弃权 / 离开房间）：第 13 项 r~<这局编号>，同一局只算一局
+                if (ck === 'chal66' && withMate && /^r~[0-9a-fA-F]{1,16}$/.test(String(f[12] || ''))) {
+                    sig = String(f[12]);
+                    dup = !!(old && old.lastSig === sig);
+                }
                 const runs = (old?.runs || 0) + (dup ? 0 : 1);
                 if (!old || chalCmp(r, old) < 0) {
                     data[ck][key] = { ...r, runs, lastSig: sig, lastT: now, ...(team || {}) };
-                    log(`[ranked] 挑战新纪录（${ck === 'chal2' ? '双人' : '单人'}）${chalNames(key, data[ck][key])}：${r.sc} 分 / Boss ${r.b} / 精英 ${r.e} / 小怪 ${r.m}（${r.sec} 秒）`);
+                    log(`[ranked] 挑战新纪录（${ck === 'chal2' ? '双人' : ck === 'chal66' ? '六十六天' : '单人'}）${chalNames(key, data[ck][key])}：${r.sc} 分 / Boss ${r.b} / 精英 ${r.e} / 小怪 ${r.m}（${r.sec} 秒）`);
                 } else {
                     old.runs = runs;
                     if (!dup) { old.lastSig = sig; old.lastT = now; }
@@ -497,7 +502,7 @@ export function createRanked({ file, log = () => {}, send, now: clock = Date.now
                 return true;
             }
             case 'RCTOP': {      // RCTOP|页|pid（可选，回我的名次）→ RCTOPS|页|总页数|我的名次|我的最好 \n 名次\t昵称\t分数\tBoss\t精英\t小怪\t秒\t等级\t局数
-                const board = f[4] === '2' ? 2 : 1, ck = chalKey(board);      // 12-11 第 4 项 = 哪个榜（旧客户端不发 = 单人）
+                const board = f[4] === '2' ? 2 : f[4] === '3' ? 3 : 1, ck = chalKey(board);      // 12-11 第 4 项 = 哪个榜（旧客户端不发 = 单人）
                 const list = chalList(board), pages = Math.max(1, Math.ceil(list.length / PAGE));
                 const page = Math.min(Math.max(1, Number(f[2]) || 1), pages);
                 // 我的名次 = 有我在里面的最好那一行（双人榜一个人可能和不同队友各有一行）

@@ -175,6 +175,12 @@ function CHAT.open(fromPanel)
     local okP, paused = pcall(function() return G.menuOpen() end)     -- 11-26 游戏菜单真开着（UUU 相机 mod 的暂停不算）
     if okP and paused == true then return end
     if not CHAT.can(netuiRead(now())) then
+        -- 12-21 没连上对方但开着「附近」：翻到大厅快捷短语
+        if ONLINE and ONLINE.canSay and ONLINE.canSay() then
+            if not NETUI.open then netuiSetOpen(true, "附近短语"); CHAT.autoClose = true elseif not fromPanel then CHAT.autoClose = nil end
+            CHAT.pendingSay = true
+            return
+        end
         CHAT.add(nil, T("没连上对方，不能发快捷语", "NOT CONNECTED, NO QUICK PHRASES"), "sys")
         return
     end
@@ -213,6 +219,10 @@ function CHAT.step(tn)
         CHAT.pending = nil
         if NETUI.open and not NETUI.edit then NETUI.page, NETUI.sel = "phrases", 1 end     -- §250.4 翻到快捷语页，点一句就发
     end
+    if CHAT.pendingSay then
+        CHAT.pendingSay = nil
+        if NETUI.open and not NETUI.edit and ONLINE and ONLINE.openSay then ONLINE.openSay() end
+    end
     if HUD.failed then return end
     local all = NETUI.open
     local t, show = os.time(), {}
@@ -228,6 +238,14 @@ function CHAT.step(tn)
     end
     local cv = umgRoot()
     if not cv then return end
+    -- 12-21：屏幕文字那层在游戏暂停时整层藏起来，原来只有画对局 / 房间文字（showHud）时才放回来；
+    -- 不在房间里（附近模式的快捷短语）没人画别的字，暂停过一次就一直藏着、要开面板才看得到 → 这里按暂停状态自己放回
+    local okP, paused = pcall(function() return gstat():IsGamePaused(getP1PC()) end)
+    local hideNow = okP and paused == true
+    if HUD.hidden ~= hideNow then
+        HUD.hidden = hideNow
+        pcall(function() HUD.w:SetVisibility(hideNow and 1 or 3) end)
+    end
     if CHAT.w ~= HUD.w then CHAT.w, CHAT.p = HUD.w, {} end
     local lineH = HUD_PX * CHAT.SIZE * 1.3
     for i = 1, CHAT.LINES do
@@ -319,6 +337,29 @@ local function guiTick(v)
     guiLabel(GUI.title, ttl, COL_LABEL)
     -- 12-06 右下角写模组打包的版本号
     if GUI.ver then guiLabel(GUI.ver, "PBZ_MP v" .. VERSION, COL_GRAY) end
+    -- 12-21 中英切换左边的在线模式开关（独立于房间 / 玩法；开着又没在房间里时显示附近也开着的玩家）
+    if GUI.online and ONLINE then
+        guiVis(GUI.online, 0)
+        local okL, lbl, on = pcall(ONLINE.label, netuiRead(now()) or {})
+        guiLabel(GUI.online, okL and lbl or "", (okL and on) and COL_GREEN or COL_WHITE)
+        guiBg(GUI.online, GUI.online.hov and BG_HOVER or BG_ROW)
+        if guiClicked(GUI.online) then
+            out("联机面板：点在线模式按钮，进在线模式页")
+            pcall(ONLINE.openPage)
+            return
+        end
+    end
+    -- 12-17 用户截图"关闭的左边，增加一个中英切换按钮"：显示要切到的语言，点了 = 系统设置 → 界面与语言 的语言切换
+    if GUI.lang then
+        guiVis(GUI.lang, 0)
+        guiLabel(GUI.lang, T("English", "中文"), COL_WHITE)
+        guiBg(GUI.lang, GUI.lang.hov and BG_HOVER or BG_ROW)
+        if guiClicked(GUI.lang) then
+            out("联机面板：点中英切换（现在 %s）", T("中文", "英文"))
+            netuiCmd("lang", "lang=" .. T("en", "zh") .. "\n")
+            return
+        end
+    end
     guiLabel(GUI.close, T("关闭", "CLOSE"), COL_WHITE)
     guiBg(GUI.close, GUI.close.hov and BG_HOVER or BG_ROW)
     if guiClicked(GUI.close) then netuiSetOpen(false, "点关闭"); return end
@@ -383,7 +424,7 @@ local function guiTick(v)
                 guiBg(GUI.enterMode, GUI.enterMode.hov and BG_HOVER or BG_ROW)
                 if guiClicked(GUI.enterMode) then
                     NETUI.roomWatch = not w
-                    netuiCmd("specq", "on=" .. (w and "0" or "1") .. "\n")
+                    netuiCmd("specq", "on=" .. (w and "1" or "0") .. "\n")     -- 12-21：on=1 = 上场、on=0 = 只观战（以前写反了）
                     netuiFlash(w and T("进入方式：上场", "ENTER AS: PLAY") or T("进入方式：只观战", "ENTER AS: SPECTATE"))
                     return
                 end

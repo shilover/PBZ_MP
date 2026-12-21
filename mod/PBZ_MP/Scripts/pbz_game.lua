@@ -110,7 +110,7 @@ local api = PART("pbz_game_export", {
 -- 放在最后载入：函数运行时才查 LO（别的段先载入也没关系），api 里导出的是转一手的函数
 PART("pbz_game_keep", { out = out, LO = LO, valid = valid, now = now })
 -- 12-08 §521 包 2：对象身份 / 扫描 / 地图块数 / 观战镜头 / 无敌效果路径（LO.ident / findAll / levelCount / camCreate … / INV_GE，pbz_game_share.lua）
-PART("pbz_game_share", { out = out, LO = LO, valid = valid, try = try })
+PART("pbz_game_share", { out = out, LO = LO, valid = valid, try = try, E = E })
 -- 12-08 §522 3a：替身池里和引擎打交道的几步（生成 / 复用、藏起、阵营；LO.pupSpawn / pupHide / pupFaction / pupRelation，pbz_game_pool.lua）
 PART("pbz_game_pool", { LO = LO, valid = valid, try = try, rawProp = rawProp, getP1 = getP1, copyStats = copyStats,
     cancelMoves = cancelMoves, cutMontage = cutMontage, stashAway = stashAway, factionComp = factionComp })

@@ -78,7 +78,7 @@ function MP.roomHead(items, pT)
     if isD and BOX__.DUEL.state ~= "idle" then
         stTxt = "  · " .. BOX__.DUEL.state
     elseif inMatch() then
-        stTxt = "  · " .. (ST_NAME[RULE.st] or RULE.st)
+        stTxt = "  · " .. T(ST_NAME[RULE.st] or RULE.st, (MP.ST_NAME_EN or {})[RULE.st] or RULE.st)
     end
     items[#items + 1] = { label = string.format(T_("房间：我是 %s 号，房间 %s 人%s", "ROOM: I AM #%s, %s IN ROOM%s"),
         tostring(s.mpid), tostring(s.mpn), stTxt) }

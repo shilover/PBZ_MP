@@ -21,7 +21,7 @@
 
 local UEHelpers = require("UEHelpers")
 
-local VERSION = "0.35.16"
+local VERSION = "0.35.18"
 local TAG = "[PBZ_MP] "
 -- v0.14.0：所有文件都放在模组自己的目录（…/Mods/PBZ_MP/），不再写死本机的游戏路径，别人的电脑上也能用。
 -- 从本脚本的路径推出模组目录（脚本在 PBZ_MP/Scripts/main.lua）；拿不到时退回 UE4SS 的工作目录（游戏 exe 所在的 platform/steam）下的相对路径
@@ -464,6 +464,10 @@ local netuiKey, matchStep, saveArena, medProbe, shareProbe, swapTest, respawnRec
     guiBg = guiBg, guiClicked = guiClicked, guiLabel = guiLabel, guiRoot = guiRoot,
     guiVis = guiVis, netuiSetOpen = netuiSetOpen,
 })
+-- 12-21 在线模式（标题栏开关；没在房间里时显示附近也开着的玩家，全局 ONLINE，base_online.lua）
+BASEPARTS.part("base_online", { out = function(...) return out(...) end, G = G, valid = valid, now = function(...) return now(...) end,
+    getP1 = function(...) return getP1(...) end, T = T, UI = UI, NETUI = NETUI, netuiCmd = netuiCmd, netuiFlash = netuiFlash, MATCH = MATCH, MAPGO = MAPGO,
+    COL = { orange = COL_ORANGE, label = COL_LABEL, green = COL_GREEN, gray = COL_GRAY, white = COL_WHITE } })
 -- ↓ 界面探针 / 自动出招 / 读动画 / 替身生成收起钩子 搬到 base_uiprobe.lua（拆分大文件，docs/SPLIT_FILES.md）
 local npcExperiment, zhanmaTest, zhanmaCheck, AUTOHIT, autoHitStep = BASEPARTS.part("base_uiprobe", {
     ROOT = ROOT, NET_DIR = NET_DIR, ST = ST, NET = NET,
@@ -544,6 +548,7 @@ local function onTick()
 
     RECM.recordStep()
     RECM.replayStep()
+    if ONLINE then FMATCH.guard(ONLINE, "err", "在线模式", ONLINE.tick, p1, tn) end     -- 12-21 在线模式（没开 / 在房间里时立刻返回）
     if SHADOWPASSIVES then FMATCH.guard(SHADOWPASSIVES, 'err', 'shadow passives', SHADOWPASSIVES.step, p1, tn) end
     if DAMAGEPARTS then FMATCH.guard(DAMAGEPARTS, 'err', 'damage part probe', DAMAGEPARTS.step, p1, tn) end
     netStep()
@@ -639,6 +644,7 @@ end
 -- 角色的 Mesh → UE4SS 里访问违例。加载钩子来了就把所有"跨帧记着的角色"丢掉；只清 Lua 状态，不碰任何游戏对象。
 -- 旧世界的对象别指望 valid() 兜住：UE4SS 的 IsValid 也要先读对象自己的内存（序号），对象已释放时读到的是别的数据
 function M4.forgetWorld()
+    if ONLINE then pcall(ONLINE.forgetWorld) end     -- 12-21 在线替身随旧世界没了，只扔引用
     ST.secondPC, ST.secondPawn, ST.abList, ST.abIdx, ST.pupWeapon, ST.bareTest = nil, nil, nil, 0, nil, nil
     ST.watch.pup = {}
     ST.npcStore, ST.npcCtl, ST.p1pc, ST.testMonster = nil, nil, nil, nil

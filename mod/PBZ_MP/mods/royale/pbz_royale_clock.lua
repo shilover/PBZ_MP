@@ -34,6 +34,7 @@ function ROY.onChat(rest)
             and data:match("^%d+$") and #data <= 10 then
             ROY.lockTier("客机请求规则")
             rel("ry|cfgreply|" .. from .. "|" .. data .. "|" .. ROY.configWire())
+            rel("ry|lt|" .. (ROY.lootRandom() and "1" or "0"))
         end
         return true
     end
@@ -66,11 +67,19 @@ function ROY.onChat(rest)
                 ROY.hostChance, ROY.hostChanceMid = ch, rule().mid
             end
             if from ~= myPid() and (tier or not ROY.tier()) then
-                ROY.onTierCfg(tonumber(tier) or (TIER and TIER.DEFAULT))
+                ROY.onTierCfg(tonumber(tier) or 1)      -- 12-21 没带难度的旧房主 = 入阵者（默认档后来改成六十六天，这里不跟）
             end
             if ROY.startAt and ROY.runMin() ~= previousMinutes then
                 ROY._setClock(ROY.startAt, ROY.clock.src)
             end
+        end
+        return true
+    end
+    if op == "lt" then      -- 12-15 房主的掉落方式：0 = 固定掉落，1 = 全随机掉落
+        if from == hostPid() and from ~= myPid() and (data == "0" or data == "1") then
+            local v = data == "1"
+            if v ~= ROY.hostLoot then out("庞镇生存（掉落方式）：房主定的 %s", ROY.lootText(v)) end
+            ROY.hostLoot, ROY.hostLootMid = v, rule().mid
         end
         return true
     end
@@ -85,6 +94,9 @@ function ROY.onChat(rest)
         return true
     elseif op == "win" then
         if from == hostPid() and from ~= myPid() then ROY.onWin(data) end
+        return true
+    elseif op == "cpn" or op == "cp" or op == "cpt" or op == "cpg" then      -- 12-21 倒下留遗物
+        if ROY.CORPSE then ROY.CORPSE.onOp(from, op, data) end
         return true
     elseif op == "ck" then      -- 12-11 双人挑战：队友的击杀（Boss,精英,小怪）
         if from ~= myPid() and participant(from) and ROY.onChalKills then ROY.onChalKills(from, data) end
@@ -161,7 +173,7 @@ local function setClock(t0, src)
     local old = ROY.startAt
     ROY.startAt = t0
     ROY.challengeAt = ROY.waveTimes(t0)
-    ROY.finalAt = (not ROY.infinite()) and (t0 + ROY.finalSec()) or nil      -- 12-03 无限：湮灭 Boss 是每第 11 个，没有单独的时刻
+    ROY.finalAt = (not ROY.infinite()) and (t0 + ROY.finalSec()) or nil      -- 12-03 无限：湮灭 Boss 是每第 INF_FINAL_EVERY 个，没有单独的时刻
     ROY.clock.src = src
     if ROY.stats then ROY.stats.startAt = t0 end
     return old
@@ -239,6 +251,7 @@ function ROY.onFight(tn)
         ROY.arrived = tn
         ROY.installBell()
         kitBegin("到出生点")
+        if ROY.CORPSE and ROY.CORPSE.enabled() then ROY.CORPSE.handFix("到出生点") end
         if isHost() and not ROY.startAt then
             setClock(tn + ROY.START_DELAY, "host")
             out("庞镇生存（计时）：主机到了出生点（开打后 %.1f 秒），%.0f 秒后开始计时（开打时刻 %.2f）", tn - ROY.fightSeenAt,
@@ -266,9 +279,10 @@ function ROY.onFight(tn)
     spawnNearSpawn(tn)
     out("庞镇生存：计时开始（%s时钟，已过 %.1f 秒；到出生点后等了 %.1f 秒）", ROY.clock.src == "host" and "主机" or "本机",
         tn - ROY.startAt, tn - ROY.arrived)
-    if ctx.notice and ROY.infinite() then ctx.notice(T("里武林（随机PvPvE） · 开始（无限）", "HIDDEN WULIN (RANDOM PvPvE) · ENDLESS"),
-        T("每 3 分钟一个 Boss，第 11 个是湮灭 Boss；每 30 分钟小怪复活、宝箱可重开", "A BOSS EVERY 3 MIN, EVERY 11TH IS A FINAL BOSS; MOBS AND CHESTS REFRESH EVERY 30 MIN"), 4.0)
-    elseif ctx.notice then ctx.notice(T("里武林（随机PvPvE） · 开始", "HIDDEN WULIN (RANDOM PvPvE)"),
+    if ctx.notice and ROY.infinite() then ctx.notice(T("里武林 · 开始（无限）", "HIDDEN WULIN · ENDLESS"),
+        T(string.format("每 3 分钟一个 Boss，第 %d 个是湮灭 Boss；每 30 分钟小怪复活、宝箱可重开", ROY.INF_FINAL_EVERY),
+          string.format("A BOSS EVERY 3 MIN, EVERY %dTH IS A FINAL BOSS; MOBS AND CHESTS REFRESH EVERY 30 MIN", ROY.INF_FINAL_EVERY)), 4.0)
+    elseif ctx.notice then ctx.notice(T("里武林 · 开始", "HIDDEN WULIN"),
         string.format((TEAMS and TEAMS.isCoop and TEAMS.isCoop()) and T("打精英 / Boss 得分；%d 分钟到时分数最高者获胜", "SCORE ON ELITES / BOSSES; TOP SCORE AT %d MIN WINS")
                       or T("打精英 / Boss / 玩家得分；%d 分钟到时分数最高者获胜", "SCORE ON ELITES / BOSSES / PLAYERS; TOP SCORE AT %d MIN WINS"), ROY.runMin()), 4.0) end
 end
@@ -285,6 +299,7 @@ local function statusTick(tn)
         ROY.configMid = rule().mid
         if ROY.active() then ROY.lockTier("主机发规则") end      -- 换了房主：新房主接着用这局收到的；没收到才用自己面板的
         rel("ry|cfg|" .. ROY.configWire())
+        rel("ry|lt|" .. (ROY.lootRandom() and "1" or "0"))      -- 12-15 掉落方式（单独一条：加进 cfg 旧版整条认不出）
         if ROY.chalOn and ROY.chalOn() and #(ROY.chalDrops or {}) > 0 then rel("ry|wl|" .. ROY.chalDropWire()) end      -- 12-11 中途进来的也拿到
         if rule().st == "fight" then rel(string.format("ry|sc|%d|%s", ROY.scoreSeq or 0, scoreWire())) end      -- 分数整表重发（丢包 / 中途进）
     end
@@ -353,7 +368,7 @@ end
 function ROY.markReset()      -- 换图：光柱 / 文字随旧世界没了，只清记录
     MARK.list, MARK.at = {}, -1e9
 end
-local function bossName(stage, st)
+local function bossNameZh(stage, st)
     if stage == "near" then return ROY.nearBossName end
     if st and st.name and tostring(stage):find("#", 1, true) then return st.name end      -- 同伴
     local b = (ROY.requestedBosses or {})[stage]
@@ -363,6 +378,7 @@ local function bossName(stage, st)
     for _, r in ipairs(DATA.BOSSES or {}) do if r.id == rid then return r.name end end
     return nil
 end
+local function bossName(stage, st) return ROY.dispName(bossNameZh(stage, st)) end      -- 12-17：英文界面显示英文名
 local DIRS = { "前方", "右前", "右侧", "右后", "后方", "左后", "左侧", "左前" }
 local DIRS_EN = { "AHEAD", "FRONT-RIGHT", "RIGHT", "BACK-RIGHT", "BEHIND", "BACK-LEFT", "LEFT", "FRONT-LEFT" }
 local function dirOf(p1, l, x, y)
@@ -386,7 +402,10 @@ function MARK.step(tn)
     -- 12-01 双 Boss：同伴也各有一个标记（"challenge1#1" …），排在主 Boss 后面
     if refresh or not MARK.rows then
         local rows = {}
-        for _, row in ipairs(ROY.markStages()) do
+        local list = {}
+        for _, row in ipairs(ROY.markStages()) do list[#list + 1] = row end
+        if ROY.hiddenMarkRows then for _, row in ipairs(ROY.hiddenMarkRows()) do list[#list + 1] = row end end      -- 12-22 隐藏 Boss 也有标记 / 播报
+        for _, row in ipairs(list) do
             rows[#rows + 1] = row
             if row[1] ~= "near" then
                 for k = 1, 3 do
@@ -430,8 +449,10 @@ function MARK.step(tn)
                     if stage ~= "near" and not stage:find("#", 1, true) and not MARK.noticed[stage] and ctx.notice then
                         MARK.noticed[stage] = true
                         local fin = ROY.isFinalStage(stage)
-                        ctx.notice(string.format(T("%s刷新 · +%d 分", "%s INCOMING · +%d PTS"), fin and T("湮灭 Boss ", "FINAL BOSS ") or T("Boss ", "BOSS "),
-                                                 fin and ROY.SCORE_FINAL or ROY.SCORE_BOSS),
+                        local hph = ROY.hiddenPhase and ROY.hiddenPhase(stage)
+                        -- 12-17 用户：刷新提示不写分数（挑战等模式分数不是这个数）
+                        ctx.notice(hph == 1 and T("隐藏 Boss 出现", "HIDDEN BOSS APPEARS") or hph == 2 and T("隐藏 Boss · 第二阶段", "HIDDEN BOSS · PHASE 2")
+                                   or string.format(T("%s刷新", "%s INCOMING"), fin and T("湮灭 Boss", "FINAL BOSS") or "Boss"),
                                    string.format(T("%s · %s %.0f 米", "%s · %s %.0f M"), m.name, dirOf(p1, l, x, y),
                                                  math.sqrt((x - l.X) ^ 2 + (y - l.Y) ^ 2 + (z - l.Z) ^ 2) / 100.0), 5.0)
                     end
@@ -450,7 +471,7 @@ function MARK.step(tn)
                     local txt
                     if ROY.BOSS_ICON_R and m.dist > ROY.BOSS_ICON_R then txt = ROY.BOSS_ICON or "◆"
                     else txt = string.format("%s · %.0f %s", m.name, m.dist, T("米", "M")) end
-                    pcall(G.nameTagSet, m.tag, txt)
+                    if m.txt ~= txt then m.txt = txt; pcall(G.nameTagSet, m.tag, txt) end      -- 12-21：没变不重写（远处 ◆ 一直是同一个字）
                 end
             end
         end
@@ -865,7 +886,7 @@ function PORTAL.interact(e, p1, pc, tn)
         PORTAL.hold = { key = e.to_key, x = d.x, y = d.y, pair = e.pair }
         PORTAL.startCool(e.pair, tn)
         out("庞镇生存（传送点）：%s「%s」→ %s（%.0f, %.0f, %.0f），冷却 %.0f 秒", e.key, e.name, e.to_key, d.x, d.y, d.z, ROY.PORTAL_COOLDOWN)
-        if ctx.notice then ctx.notice(T("传送", "TELEPORT"), e.name, 1.5) end
+        if ctx.notice then ctx.notice(T("传送", "TELEPORT"), T(e.name, (tostring(e.name):gsub("传送点", "PORTAL"))), 1.5) end
     else
         out("!! 庞镇生存（传送点）：%s → %s 摆不过去（%s）", e.key, e.to_key, tostring(placed))
     end
@@ -1315,7 +1336,7 @@ function ROY.planBosses(tn)
         for _, c in ipairs(b.companions or {}) do recs[#recs + 1] = c; names[#names + 1] = "+" .. tostring(c.name or c.id) end
     end
     local ch = shuffled(TIER.challengePool(tier))
-    if ROY.infinite() then      -- 12-03 无限：先定第一轮 11 个（第 11 个是湮灭 Boss），之后的刷的时候现挑
+    if ROY.infinite() then      -- 12-03 无限：先定第一轮 INF_FINAL_EVERY 个（最后一个是湮灭 Boss），之后的刷的时候现挑
         local fp = shuffled(TIER.finalPool(tier))
         local nc = 0
         for i = 1, ROY.INF_FINAL_EVERY do

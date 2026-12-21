@@ -232,10 +232,10 @@ return {
       acc = { "AC_ShachiRegen", "AC_UltimateBreak", "AC_Combo", "AC_AnimMovement", "AC_ShachiWeapon", "AC_ResistFire", "AC_DrinkCost", "AC_RangedWeapon", "AC_ResistThunder", "AC_ResistBleed", "AC_Ignite", "AC_Bleed" },  -- 杀气头巾、绝技护符、碧血云天、舞扇、暗源方块、辟火符、深宅药罐、无相神镜、避雷符、凝血符、瑞狮火球、雪与血
     },
     [3] = {
-      weapon = {  },  -- 单子没列
+      weapon = { "ZiMingJian" },  -- 紫冥剑
       shachi = { "NiTouche", "MoJian", "XuKongHuaShan" },  -- 泥头车、墨血无痕、虚空华扇
       med = { "Medicine_ShachiAttack", "Medicine_UltimateCharge", "Medicine_Ghost", "Medicine_Element", "Medicine_Attack", "Medicine_Interrupt" },  -- 杀气溶血催化剂、长生饮、幻体灵药、法事药酒、悲鸣药、幽冥鬼药
-      acc = { "AC_Loot", "AC_TimerEndure", "AC_Execution", "AC_Ranged", "AC_Poison", "AC_ShachiCool", "AC_ElementRegen", "AC_Frost", "AC_ExecutionSwitchCool", "AC_Elemental", "AC_MagicWeapon", "AC_Electrified", "AC_LowHealth", "AC_ShachiAttack", "AC_BigHit", "AC_MartialWeapon", "AC_SwitchEndure", "AC_Counter", "AC_UltimateCharge", "AC_LowShachi", "AC_PowerWeapon" },  -- 聚宝盆、百战魔躯、万杀巧锁、神射之眼、猛毒袋、胭脂盒、灭法拂尘丝、灭法冰棱、刽子手头巾、羽扇残羽、百相傩面、月雷华灯、绝地求生令、白山密令、绝望护符、粗糙煌心、神奇刀鞘、反击护腕、无名大师的扳指、同心双鱼佩、力士神像
+      acc = { "AC_Loot", "AC_TimerEndure", "AC_Execution", "AC_Ranged", "AC_Poison", "AC_ShachiCool", "AC_ElementRegen", "AC_Frost", "AC_ExecutionSwitchCool", "AC_Elemental", "AC_MagicWeapon", "AC_Electrified", "AC_LowHealth", "AC_ShachiAttack", "AC_BigHit", "AC_MartialWeapon", "AC_SwitchEndure", "AC_Counter", "AC_UltimateCharge", "AC_LowShachi", "AC_PowerWeapon", "AC_HeavyAttackDamage", "AC_EvadePhantom", "AC_RandomDrink" },  -- 聚宝盆、百战魔躯、万杀巧锁、神射之眼、猛毒袋、胭脂盒、灭法拂尘丝、灭法冰棱、刽子手头巾、羽扇残羽、百相傩面、月雷华灯、绝地求生令、白山密令、绝望护符、粗糙煌心、神奇刀鞘、反击护腕、无名大师的扳指、同心双鱼佩、力士神像、残破容器、影魅面具、开光玉佩
     },
   },
   BOSS_DROP = {

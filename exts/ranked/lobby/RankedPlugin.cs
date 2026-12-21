@@ -222,8 +222,8 @@ namespace ForNet
                                 rk.Publish();
                             }
                             break;
-                        case "chal": rk.SubmitChallenge(G(d, "sc"), G(d, "b"), G(d, "e"), G(d, "m"), G(d, "sec"), G(d, "lv"), G(d, "k"), G(d, "mate"), G(d, "maten")); break;      // 12-11 里武林挑战
-                        case "ctop": rk.RequestChalTop(int.TryParse(G(d, "page"), out pg) ? pg : 1, G(d, "board") == "2" ? 2 : 1); break;
+                        case "chal": rk.SubmitChallenge(G(d, "sc"), G(d, "b"), G(d, "e"), G(d, "m"), G(d, "sec"), G(d, "lv"), G(d, "k"), G(d, "mate"), G(d, "maten"), G(d, "rid")); break;      // 12-11 里武林挑战
+                        case "ctop": rk.RequestChalTop(int.TryParse(G(d, "page"), out pg) ? pg : 1, G(d, "board") == "2" ? 2 : G(d, "board") == "3" ? 3 : 1); break;
                         case "who": { var pid = G(d, "pid"); var t = rk.TitleOf(pid); if (t.Length > 0) Host.Reply("_who_" + pid, t); } break;
                     }
                 }

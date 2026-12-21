@@ -156,12 +156,41 @@ function K.potionUi()
     end)
     return n
 end
+-- 12-17 用户"药吃完图标变灰，杀小怪补了次数图标没变回来"：图标灰度是药格控件 WB_quickslot_C 的
+-- TopCurRatio / BottomCurRatio（游戏内实测：AddMedicineAmount 只改次数、不改显示次数也不复原图标；控件的 Restore_Bottom 调了也没变）。
+-- 实测有效：写次数 + 显示次数 → UpdateNum → 两个比例写 1 → "Update Top Medicine" / UpdateBottomBrush
+function K.potionIconRestore(id)
+    local bp = backpack()
+    if type(FindAllOf) ~= "function" or not (bp and id) then return 0 end
+    local top, bot
+    pcall(function() top = nameOf(bp.TopMedicineID) end)
+    pcall(function() bot = nameOf(bp.BottomMedicineID) end)
+    local n = 0
+    pcall(function()
+        for _, w in ipairs(FindAllOf("WB_quickslot_C") or {}) do
+            if id == top and pcall(function()
+                w.TopCurRatio = 1.0; w.TopTargetRatio = 1.0
+                w["Update Top Medicine"](w)
+            end) then n = n + 1 end
+            if id == bot and pcall(function()
+                w.BottomCurRatio = 1.0; w["Bottom Target Ratio"] = 1.0
+                w:UpdateBottomBrush()
+            end) then n = n + 1 end
+        end
+    end)
+    return n
+end
 local function setPotion(p, n)
     if not (p and p.ent) then return false end
     n = math.max(0, math.min(p.max or n, n))
+    local old = tonumber(p.cur) or 0
     local ok = pcall(function() p.ent:SetCurrentTime(n) end)
     pcall(function() p.ent:SetDisplayTime(n) end)
     K.potionUi()
+    if n > old and n > 0 then
+        local k = K.potionIconRestore(p.id)
+        if old <= 0 then out("庞镇生存（药格）：%s %d → %d，复原药格图标 %d 处", p.id, old, n, k) end
+    end
     return ok
 end
 local function takeOffAcc(idx)
@@ -369,7 +398,7 @@ function K.restoreGame(og, why)
             out("!! 庞镇生存（局内背包）：换回后配装和原来对不上：现在 主 %s / 影 %s；原来 主 %s / 影 %s。请手动换回，账本留在 %s",
                 join(m), join(s2), join(og.m), join(og.s), tostring(o.ledger))
             if o.notice then
-                o.notice(T("里武林（随机PvPvE）：配装没换回", "Wulin: loadout not restored"),
+                o.notice(T("里武林：配装没换回", "Wulin: loadout not restored"),
                     string.format(T("原来 主 %s / 影 %s，请手动换回", "was main %s / shadow %s, please re-equip"), join(og.m), join(og.s)), 10.0)
             end
             K.mismatch = { m = og.m, s = og.s, acc = og.acc }
@@ -414,7 +443,7 @@ function K.cleanup(why)
         out("!! 庞镇生存（局内背包）：存档里的配装和账本对不上——局内配装可能被存进存档了。现在 主 %s / 影 %s / 饰品 %s；原来 主 %s / 影 %s / 饰品 %s。请手动换回，账本留在 %s",
             join(m), join(s2), acc and join(acc) or "?", kv.m or "-", kv.s or "-", kv.acc or "-", tostring(o.ledger))
         if o.notice then
-            o.notice(T("里武林（随机PvPvE）：配装可能没换回", "Wulin: loadout may not be restored"),
+            o.notice(T("里武林：配装可能没换回", "Wulin: loadout may not be restored"),
                 string.format(T("原来 主 %s / 影 %s，请手动换回（详见日志）", "was main %s / shadow %s, please re-equip (see log)"), kv.m or "-", kv.s or "-"), 10.0)
         end
         K.mismatch = { m = og.m, s = og.s, acc = og.acc }
@@ -518,16 +547,25 @@ function K.add(kind, id, quiet)
     end
     return res
 end
--- 药：上格 +n（不超过上限）；quiet = 不单独弹提示（新号掉落合在一条里）
+-- 药：两格里没满的那格 +n（不超过上限；两格都没满补用得多的那格，一样多补上格）；quiet = 不单独弹提示（新号掉落合在一条里）
+-- 12-17 用户"杀小怪补血瓶只补其中一个，另一个不补"：以前只看上格，上格满了就不给，下格永远补不上
 function K.potion(n, quiet)
     local pot = K.potions()
-    local p = pot and (pot.top or pot.bot)
-    if not p then return false end
-    local want = math.min(p.max, p.cur + (n or 1))
-    if want <= p.cur then
-        out("庞镇生存（掉落）：药 %s 已满 %d 次，这次不给（11-24：药满不再换强化石）", p.id, p.cur)
+    if not pot then return false end
+    local p
+    for _, c in ipairs({ pot.top, pot.bot }) do
+        if c and (c.max or 0) > c.cur then
+            if not p or (c.cur / c.max) < (p.cur / p.max) then p = c end
+        end
+    end
+    if not p then
+        local f = pot.top or pot.bot
+        if not f then return false end
+        out("庞镇生存（掉落）：药两格都满（%s %d%s），这次不给（11-24：药满不再换强化石）", f.id, f.cur,
+            pot.top and pot.bot and string.format(" / %s %d", pot.bot.id, pot.bot.cur) or "")
         return false
     end
+    local want = math.min(p.max, p.cur + (n or 1))
     setPotion(p, want)
     out("庞镇生存（掉落）：药 %s %d → %d", p.id, p.cur, want)
     if o.notice and not quiet then o.notice(T("拾取药品", "POTION"), string.format("%s +%d", o.itemName and o.itemName("medicine", p.id) or p.id, want - p.cur), 1.5) end
@@ -559,7 +597,7 @@ end
 -- 规则和以前一样"先掷件数，再逐件掷是什么"：
 --   小怪：初级材料（全部种类）/ 药瓶补充 / 意识尘埃
 --   精英：必回 1 暗源；随机 中级材料 / 随机饰品 / 随机没有的药瓶 / 黑石 / 杀气琥珀 / 大型记忆之花（后三样各最多 10 个）
---   中途 Boss：必掉 1 件兵器（主武器或影之武装）；再随机 高级材料 / 随机武器 / 随机影之武装 / 随机铸魂材料 / 黑石 / 杀气琥珀 / 大型记忆之花 / 随机激活一个天赋
+--   中途 Boss：必掉 1 件兵器（主武器或影之武装）；再随机 高级材料 / 随机武器 / 随机影之武装 / 随机铸魂材料 / 黑石 / 杀气琥珀 / 大型记忆之花 / 随机激活一个天赋（12-17 用户：去掉了，不再产出）
 --   湮灭 Boss：必掉 1 件兵器（主武器或影之武装）+ 1 件铸魂材料 + 黑石 + 杀气琥珀 + 大型记忆之花，再掷一次中途 Boss 的随机部分
 --   （11-30 用户：湮灭 Boss 必掉里去掉天赋；中途 Boss 必掉一件武器 / 影武）
 -- 某一件给不了（满了 / 没有新的 / 读不到）就换成这一档的材料，不白掉。
@@ -574,7 +612,25 @@ table.insert(K.MAT.mat1, "Ac_Material_1"); table.insert(K.MAT.mat1, "Medi_Materi
 table.insert(K.MAT.mat2, "Ac_Material_4"); table.insert(K.MAT.mat2, "Medi_Material_2")
 table.insert(K.MAT.mat3, "Medi_Material_3")      -- 饰品打磨只有两档
 K.MAT_N = { mat1 = { 1, 3 }, mat2 = { 1, 2 }, mat3 = { 1, 1 } }      -- 一件材料给几个
+-- 12-17 用户"非影武的三类材料，掉落数量翻倍"：主武器的三种金属（铸造 / 双生 / 长板，各档 = Weapon_Material_01–09）数量 ×2；
+-- 溶剂和影武材料不变。全随机 / 固定掉落都算
+K.MAIN_METAL_X = 2
+function K.matQty(id, n)
+    local k = tonumber(tostring(id or ""):match("^Weapon_Material_(%d+)$"))
+    if k and k >= 1 and k <= 9 then return n * K.MAIN_METAL_X end
+    return n
+end
 K.DUST = { 300, 800 }                                                   -- 一件"货币"给多少意识尘埃
+-- 12-21 用户"精英和 Boss 也加上意识尘埃掉落，分别是小怪的 3 倍和 10 倍"：必掉，数量 = 小怪那份 × 倍数（宝箱走精英表，也是 3 倍）
+K.DUST_X = { elite = 3, boss = 10 }
+-- 12-21 用户"小怪的武器升级材料掉落数量 ×1.5"：小怪掉的主武器金属 / 溶剂 / 影武材料数量 ×1.5（四舍五入；主武器金属的 ×2 照旧叠上）；
+-- 饰品打磨 / 药瓶升级材料不算
+K.MOB_MAT_X = 1.5
+function K.mobQty(id, n)
+    local s = tostring(id or "")
+    if s:match("^Ac_Material_") or s:match("^Medi_Material_") then return n end
+    return math.floor(n * K.MOB_MAT_X + 0.5)
+end
 K.HEISHI, K.HUPO, K.CAP = "Item_001", "Item_002", 10                    -- 黑石 / 杀气琥珀，各最多 10 个（游戏本身也是 10 个）
 -- 铸魂材料（catalog 里写"可用于 xx 铸魂"的成品；碎片、魔切 / 魔手这两把没投放的不算）
 K.SOUL = { "TU_01001", "TU_02001", "TU_1302", "TU_03001", "TU_03002", "TU_03003", "TU_04001", "TU_04003", "TU_05003", "TU_05004",
@@ -625,33 +681,43 @@ local TALENT_NAMES = {
 }
 K.LOOT = {
     normal = { count = { { 0.60, 1 }, { 0.25, 2 }, { 0.10, 3 }, { 0.05, 4 } }, base = "mat1",
-               item = { { 0.60, "mat1" }, { 0.20, "refill" }, { 0.20, "dust" } } },
+               item = { { 0.75, "mat1" }, { 0.25, "refill" } }, always = { "dust" } },      -- 12-17 用户：尘埃每只必掉、不进随机（原 0.6 / 0.2 / 0.2 去掉尘埃按比例放大）
     elite = { count = { { 0.50, 1 }, { 0.35, 2 }, { 0.15, 3 } }, base = "mat2",
               -- 11-30 用户：暗源恢复改回每只必给（pbz_royale.lua ROY.onMobKill），不进随机
               item = { { 0.35, "mat2" }, { 0.20, "accessory" }, { 0.15, "newMed" },
-                       { 0.10, "heishi" }, { 0.10, "hupo" }, { 0.10, "flower" } } },
+                       { 0.10, "heishi" }, { 0.10, "hupo" }, { 0.10, "flower" } }, always = { "dustElite" } },
     boss = { count = { { 0.40, 3 }, { 0.40, 4 }, { 0.20, 5 } }, base = "mat3",
-             item = { { 0.25, "mat3" }, { 0.15, "weapon" }, { 0.15, "shachi" }, { 0.15, "soul" },
-                      { 0.075, "heishi" }, { 0.075, "hupo" }, { 0.075, "flower" }, { 0.075, "talent" } } },
+             item = { { 0.325, "mat3" }, { 0.15, "weapon" }, { 0.15, "shachi" }, { 0.15, "soul" },      -- 12-17 用户：去掉临时天赋，那 0.075 并给材料
+                      { 0.075, "heishi" }, { 0.075, "hupo" }, { 0.075, "flower" } }, always = { "dustBoss" } },
 }
 -- 12-01 一到三档（docs/ROYALE_TIERS.md §3）：材料只给本档（"mat" = 本档材料）；精英 / 宝箱的兵器、饰品、药从本档随机库抽；
 -- Boss 只掉自己的兵器（BOSS_DROP，没有就不掉兵器）、不掉铸魂、不随机掉别的兵器——其余（黑石 / 琥珀 / 记忆之花 / 天赋）照旧
 K.LOOT_TIER = {
-    normal = { count = K.LOOT.normal.count, base = "mat", item = { { 0.60, "mat" }, { 0.20, "refill" }, { 0.20, "dust" } } },
-    elite = { count = K.LOOT.elite.count, base = "mat",
-              item = { { 0.30, "mat" }, { 0.15, "accessory" }, { 0.10, "newMed" }, { 0.10, "weapon" }, { 0.10, "shachi" },
-                       { 0.083, "heishi" }, { 0.083, "hupo" }, { 0.084, "flower" } } },
-    boss = { count = K.LOOT.boss.count, base = "mat",
-             item = { { 0.25 / 0.55, "mat" }, { 0.075 / 0.55, "heishi" }, { 0.075 / 0.55, "hupo" }, { 0.075 / 0.55, "flower" },
-                      { 0.075 / 0.55, "talent" } } },      -- = K.LOOT.boss 去掉 weapon / shachi / soul（共 0.45），剩下的按比例放大到 1
+    normal = { count = K.LOOT.normal.count, base = "mat", item = { { 0.75, "mat" }, { 0.25, "refill" } }, always = { "dust" } },
+    elite = { count = K.LOOT.elite.count, base = "matE",      -- 12-17：精英 / 宝箱 / Boss 的材料 = 饰品打磨 / 药瓶升级 / 溶剂各 1/3
+              item = { { 0.30, "matE" }, { 0.15, "accessory" }, { 0.10, "newMed" }, { 0.10, "weapon" }, { 0.10, "shachi" },
+                       { 0.083, "heishi" }, { 0.083, "hupo" }, { 0.084, "flower" } },
+              always = { "matAcc", "matMed", "matSol", "dustElite" } },      -- 12-17 用户：精英 / 宝箱必掉饰品打磨 / 药瓶升级 / 溶剂各 1 份，不占随机件数
+    boss = { count = K.LOOT.boss.count, base = "matE",
+             item = { { 0.325 / 0.55, "matE" }, { 0.075 / 0.55, "heishi" }, { 0.075 / 0.55, "hupo" }, { 0.075 / 0.55, "flower" } },      -- 12-17：去掉临时天赋
+             always = { "matAcc", "matMed", "matSol", "dustBoss" } },      -- 12-17 用户：Boss 同精英，三样各 1 份必掉；= K.LOOT.boss 去掉 weapon / shachi / soul（共 0.45），剩下的按比例放大到 1
 }
 K.FINAL_TIER = { "own", "heishi", "hupo", "flower" }      -- 湮灭 Boss：自己的兵器 + 原来必掉里除兵器 / 铸魂的
+K.FINAL_TIER_ALL = { "own", "soul", "heishi", "hupo", "flower" }      -- 12-21 用户：六十六天 / 挑战（三档合用，tr.matsByTier）湮灭 Boss 另外必掉 1 件铸魂材料
 K.MID_TIER = { "own" }
+-- 12-21 用户"可"：冷荼从 Boss 名单拿掉，它的幽冥鬼药改成固定掉落下每个湮灭 Boss 都掉（和 Boss 自己的东西一样：没有才给，有了换材料）
+K.FINAL_OWN_EXTRA = { { kind = "medicine", id = "Medicine_Interrupt", how = "final" } }
+K.MID_SOUL_P = 0.20      -- 12-21 用户：六十六天 / 挑战（tr.matsByTier）中途 Boss 20% 掉 1 件铸魂材料（单独掷、不占件数，都有了换材料）
 K.FINAL = { "arms", "soul", "heishi", "hupo", "flower" }      -- 湮灭 Boss 必掉，之后再掷一次 boss（随机部分，不再加 K.MID）
 K.MID = { "arms" }                                              -- 中途 Boss 必掉（主武器 / 影之武装各半），之后掷 boss
 -- 12-03 用户"榕树之心加入 boss 的掉落组，但是要很低的概率"：每只 Boss（四档都算）另外单独掷一次，和别的掉落不抢位置；
 -- 中途 Boss 1%、湮灭 Boss 3%。获胜奖励那颗（ROY.WIN_PRIZE）照旧
 K.BANYAN, K.BANYAN_P = "I_060002", { mid = 0.01, final = 0.03 }
+K.BANYAN_P_CHAL = { mid = 0.10, final = 0.50 }      -- 12-21 用户：挑战模式里中途 Boss 10%、湮灭 Boss 50%（tierRule().chal）
+-- 12-21 用户"精英 / 宝箱再加 5% 掉兵刃逆炼符"：同榕树之心，单独掷、不占随机件数；固定 / 全随机、四档都算，Boss 不掉
+K.REFORGE, K.REFORGE_P = "Return_Weapon_1", 0.05
+-- 12-21 用户"漏了影之消退符，跟兵刃逆炼符一样掉"：另外单独掷一次 5%，和兵刃逆炼符互不影响
+K.REFORGE_LIST = { { id = "Return_Weapon_1", name = "兵刃逆炼符" }, { id = "Return_ShaqiWeapon_1", name = "影之消退符" } }
 K.ITEM_NAME = {
     Weapon_Material_01 = "铸造金属", Weapon_Material_02 = "抛光铸造金属", Weapon_Material_03 = "无瑕铸造金属",
     Weapon_Material_04 = "双生金属", Weapon_Material_05 = "抛光双生金属", Weapon_Material_06 = "无瑕双生金属",
@@ -665,8 +731,22 @@ K.ITEM_NAME = {
     Ac_Material_1 = "污秽残晶", Ac_Material_4 = "提纯靛晶",
     Medi_Material_1 = "学徒药师记忆", Medi_Material_2 = "熟练药师记忆", Medi_Material_3 = "大师药师记忆",
     Item_001 = "黑石", Item_002 = "杀气琥珀", I_060002 = "榕树之心",
+    Return_Weapon_1 = "兵刃逆炼符", Return_ShaqiWeapon_1 = "影之消退符",      -- 12-21 用户"补上显示名"：逆炼符 / 铸魂材料以前显示成编号
+    TU_01001 = "鸽饲料", TU_02001 = "离别悲歌", TU_1302 = "灭世拳心", TU_03001 = "戍边旗帜", TU_03002 = "戍边诗集", TU_03003 = "金色弹药",
+    TU_04001 = "鞋跟加固零件", TU_04003 = "雷霆电核", TU_05003 = "妙手心经", TU_05004 = "烈焰的训练狮头", TU_06001 = "义结金兰之歃血刀", TU_06002 = "老旧的木制梳子",
+    TU_06004 = "锋锐乌金", TU_06005 = "强韧弓弦", TU_07001 = "舞者丝带", TU_0701 = "痴者执念", TU_08001 = "朴素的剑穗", TU_08002 = "强化电锯",
+    TU_09001 = "铁杀面具", TU_0901 = "复原的宝鼎", TU_10001 = "超合金镰头", TU_10002 = "水行帮规", TU_10003 = "强力水泵", TU_11002 = "青铜精华",
+    TU_11003 = "六道门缉拿令", TU_11005 = "工匠的工具组", TU_11006 = "绣花鞋", TU_11007 = "白山派头带", TU_1101 = "蛇的记忆", TU_11011 = "养护机油",
+    TU_11012 = "长明灯火", TU_12001 = "合金钢片", TU_12002 = "郎君的玉面", TU_13001 = "忠义英雄像", TU_13005 = "寒冰印", TU_14001 = "梦差的丝线残余",
+    TU_15001 = "炎火之握", TU_15002 = "混沌双铁", TU_17001 = "暗魔天堡面具", TU_18001 = "最初的混沌容器", TU_18008 = "破碎龙体", TU_18009 = "男孩全套旧衣物",
+    TU_18011 = "圣母头冠", TU_19001 = "洞察之眼", TU_19002 = "组织至高令牌", TU_19003 = "少年回忆", TU_19004 = "苦叶寺经卷", TU_19005 = "紫金之花",
+    TU_19006 = "不灭侠胆",
 }
-local function nm(id) return K.ITEM_NAME[id] or (o.itemName and o.itemName("prop", id)) or id end
+local function nm(id)
+    local zh = K.ITEM_NAME[id]
+    if zh then return o.dispName and o.dispName(zh) or zh end      -- 12-17：英文界面显示英文名
+    return (o.itemName and o.itemName("prop", id)) or id
+end
 local function between(a, b) return a + math.floor(rand() * (b - a + 1)) end
 local function cnt(id) if o.count then return o.count(id) end; return nil end
 local function pickFrom(list, ok)
@@ -713,34 +793,151 @@ local GIVE = {}
 for _, tier in ipairs({ "mat1", "mat2", "mat3" }) do
     GIVE[tier] = function()
         local id = pickFrom(K.MAT[tier])
-        return id and prop(id, between(K.MAT_N[tier][1], K.MAT_N[tier][2])) or nil
+        local n = K.matQty(id, between(K.MAT_N[tier][1], K.MAT_N[tier][2]))
+        if id and tier == "mat1" then n = K.mobQty(id, n) end      -- mat1 只有小怪用（全随机表的 normal）
+        return id and prop(id, n) or nil
     end
 end
 -- 12-01 用户"铃铛里的饰品和药瓶升级也要打开 / 对应材料有掉落么"：生成的 TIER_MATS 只有武器材料，
--- 这里按档补饰品打磨 / 药瓶升级材料（和武器材料一起均匀抽）。饰品打磨只有两档：入阵者 / 破局者给首次打磨的，逆天者给二次打磨的
+-- 这里按档补饰品打磨 / 药瓶升级材料（12-17 起只给精英 / 宝箱 / Boss，见 K.matList）。饰品打磨只有两档：入阵者 / 破局者给首次打磨的，逆天者给二次打磨的
 K.TIER_EXTRA = {
     [1] = { "Ac_Material_1", "Medi_Material_1" },
     [2] = { "Ac_Material_1", "Medi_Material_2" },      -- 12-01 用户：饰品前两档都给污秽残晶
     [3] = { "Ac_Material_4", "Medi_Material_3" },
 }
-function K.tierMats(tr)
-    local all = {}
-    for _, id in ipairs(tr.mats or {}) do all[#all + 1] = id end
-    for _, id in ipairs(K.TIER_EXTRA[tr.n] or {}) do all[#all + 1] = id end
-    return all
+-- 12-17 六十六天 / 挑战（tr.matsByTier）：三档材料都掉，数量按抽中的那档
+-- 12-17 用户"掉落比例 5 3 2，越高越难"：先按权重挑一档（入阵者 5 / 破局者 3 / 逆天者 2），再在那档里均匀抽
+K.MAT_TIER_W = { 5, 3, 2 }
+function K.pickMatTier(r)
+    local sum = 0
+    for _, w in ipairs(K.MAT_TIER_W) do sum = sum + w end
+    local x, acc = (r or rand()) * sum, 0
+    for t, w in ipairs(K.MAT_TIER_W) do
+        acc = acc + w
+        if x < acc then return t end
+    end
+    return #K.MAT_TIER_W
 end
-function GIVE.mat()      -- 一到三档：本档材料（数量按 K.MAT_N 的 mat<n>）
+-- 12-17 用户：固定掉落的材料按来源分开——
+--   小怪（"mat"）：只掉武器系 9 种；饰品打磨 / 药瓶升级让出来的两份给溶剂（溶剂 3/11，其余 8 系各 1/11）
+--   精英 / 宝箱 / Boss（"matE"）：只掉 饰品打磨 / 药瓶升级 / 溶剂，各 1/3
+--   六十六天 / 挑战先按 5:3:2 挑档；数量按那档（K.MAT_N）。全随机掉落不走这里（K.LOOT 的 mat1/2/3）
+K.SOLVENT = { "Weapon_Material_10", "Weapon_Material_11", "Weapon_Material_12" }      -- 溶剂 / 浓缩溶剂 / 熔合万物之溶剂
+function K.matList(tr, which, t)
+    local mats = (type(tr.matsByTier) == "table" and tr.matsByTier[t]) or tr.mats or {}
+    local sol, extra = K.SOLVENT[t], K.TIER_EXTRA[t] or {}
+    local list = {}
+    if which == "elite" then
+        for _, id in ipairs(extra) do list[#list + 1] = id end
+        if sol then list[#list + 1] = sol end
+        return list
+    end
+    for _, id in ipairs(mats) do
+        list[#list + 1] = id
+        if id == sol then for _ = 1, #extra do list[#list + 1] = id end end
+    end
+    return list
+end
+-- 12-17 用户"判断当前装备的武器 / 影武，掉材料时提升这类的掉率"→"按 60% 做"：
+--   小怪掉材料时先掷 K.GEAR_BOOST：中了就在"身上这套用得上的系列"里平均抽（主武器 = 它那种金属 + 溶剂，影武 = 它那一种），
+--   没中照常（K.matList）。系列按游戏表 DT_WeaponData / DT_ShaqiWeaponData 的升级用料（12-17 读的）。读不到装备照常
+-- 系列号 f：1 铸造金属 / 2 双生金属 / 3 长板金属 / 4 溶剂 / 5 异铜 / 6 魔火炭 / 7 机关齿轮 / 8 古木 / 9 香灰；材料 ID = Weapon_Material_((f-1)*3+档)
+K.GEAR_BOOST = 0.6
+K.GEAR_SERIES = {
+    -- 主武器（都还要溶剂 4）
+    tang = 1, luanying = 1, zimingjian = 1, renouqingtongjian = 1, chizhecanjian = 1, slitheringsword = 1, ironblade = 1, cigunhundun = 1, woodenswordhun = 1,
+    double = 2, jadedualchakram = 2, baishanshuangjian = 2, tianshashuangyue = 2, fanghuaxieshan = 2, yuublade = 2, snakedual = 2, dualhook = 2,
+    long = 3, baiying = 3, zhanmablade = 3, renouyanyuedao = 3, pojun = 3, guitoublade = 3, horizontalblade = 3, jigsaw = 3,
+    -- 影武
+    huoliuxing = 5, mojian = 5, shachihook = 5, tiegongzhuquantao = 5, thunderspear = 5,
+    brutalaxe = 6, nitouche = 6, tigercannon = 6, tanlang = 6, jingua = 6,
+    cuixinpipa = 7, zhuobidun = 7, youlongtou = 7, lionhead = 7, xuedizi = 7,
+    unnamedbow = 8, duyangong = 8, youlongcha = 8, miaoshoufeidao = 8, huangjinhuochong = 8,
+    jiankezhaojiling = 9, caoousixian = 9, kuyesizhuchuan = 9, xukonghuashan = 9,
+}
+-- 身上这套用得上的系列（按系列号排好、去重）；读不到 / 一件都不认识 = nil
+function K.gearSeries(m, s)
+    if m == nil and s == nil then
+        if not G.loadoutLists then return nil end
+        local ok, a, b = pcall(G.loadoutLists)
+        if not ok then return nil end
+        m, s = a, b
+    end
+    local set, main, lvOf, mainLv = {}, false, {}, nil
+    local function low(f, lv) if lv and (lvOf[f] == nil or lv < lvOf[f]) then lvOf[f] = lv end end
+    for li, list in ipairs({ m or {}, s or {} }) do
+        for _, id in ipairs(list) do
+            local f = K.GEAR_SERIES[string.lower(tostring(id))]
+            if f then
+                set[f] = true
+                -- 12-17：那把武器的当前等级（背包子系统 GetWeaponLevel；读不到 nil = 这一系列照旧 5:3:2）
+                local lv
+                if G.weaponLevel then
+                    local okL, v = pcall(G.weaponLevel, id, li == 1)
+                    lv = okL and tonumber(v) or nil
+                    if lv and lv <= 0 then lv = nil end
+                end
+                low(f, lv)
+                if f <= 3 then
+                    main = true
+                    if lv and (mainLv == nil or lv < mainLv) then mainLv = lv end
+                end
+            end
+        end
+    end
+    if main then set[4] = true; low(4, mainLv) end
+    local out = {}
+    for f = 1, 9 do if set[f] then out[#out + 1] = f end end
+    return #out > 0 and out or nil, lvOf
+end
+-- 武器从 L 级升到 L+1 级用哪档材料（游戏表：1–9 → 10 用一档，10–19 → 20 用二档，20 起三档）
+function K.tierForLevel(lv)
+    lv = tonumber(lv)
+    if not lv then return nil end
+    return lv < 10 and 1 or (lv < 20 and 2 or 3)
+end
+local function giveMat(which)
     local tr = tierRule()
     if not (tr and type(tr.mats) == "table") then return nil end
-    local id = pickFrom(K.tierMats(tr), idOk)
-    local nn = K.MAT_N["mat" .. tostring(tr.n)] or { 1, 2 }
-    return id and prop(id, between(nn[1], nn[2])) or nil
+    local t = type(tr.matsByTier) == "table" and K.pickMatTier() or tr.n
+    local list
+    if which == "mob" and rand() < K.GEAR_BOOST then
+        local fs, lvOf = K.gearSeries()
+        if fs then
+            local f = fs[rand(#fs)]
+            -- 12-17 用户：六十六天 / 挑战（三档都掉）时，偏向这部分按用这一系列的武器的当前等级给档（两把共用取等级低的）
+            if type(tr.matsByTier) == "table" then t = K.tierForLevel(lvOf and lvOf[f]) or t end
+            list = { string.format("Weapon_Material_%02d", (f - 1) * 3 + t) }
+        end
+    end
+    local id = pickFrom(list or K.matList(tr, which, t), idOk)
+    local nn = K.MAT_N["mat" .. tostring(t)] or { 1, 2 }
+    local n = id and K.matQty(id, between(nn[1], nn[2]))
+    if id and which == "mob" then n = K.mobQty(id, n) end
+    return id and prop(id, n) or nil
 end
-function GIVE.dust()
-    local n = between(K.DUST[1], K.DUST[2])
+function GIVE.mat() return giveMat("mob") end
+function GIVE.matE() return giveMat("elite") end
+-- 12-17 必掉那三份：k = 1 饰品打磨 / 2 药瓶升级 / 3 溶剂；档和数量同 matE（挑战 / 六十六天先按 5:3:2 挑档）
+local function giveMatK(k)
+    local tr = tierRule()
+    if not (tr and type(tr.mats) == "table") then return nil end
+    local t = type(tr.matsByTier) == "table" and K.pickMatTier() or tr.n
+    local id = k == 3 and K.SOLVENT[t] or (K.TIER_EXTRA[t] or {})[k]
+    if not (id and idOk(id)) then return nil end
+    local nn = K.MAT_N["mat" .. tostring(t)] or { 1, 2 }
+    return prop(id, between(nn[1], nn[2]))
+end
+function GIVE.matAcc() return giveMatK(1) end
+function GIVE.matMed() return giveMatK(2) end
+function GIVE.matSol() return giveMatK(3) end
+function GIVE.dust(x)
+    local n = between(K.DUST[1], K.DUST[2]) * (x or 1)
     if not (o.dust and o.dust(n)) then return nil end
     return string.format(T("意识尘埃 +%d", "DUST +%d"), n)
 end
+function GIVE.dustElite() return GIVE.dust(K.DUST_X.elite) end
+function GIVE.dustBoss() return GIVE.dust(K.DUST_X.boss) end
 function GIVE.refill()
     if not K.potion(1, true) then return nil end
     return T("药瓶 +1 次", "POTION +1")
@@ -803,7 +1000,7 @@ local function giveArms(kind)
     local id = K.pick(kind)
     if not id then return nil end
     if not K.add(kind, id, true) then return nil end
-    return string.format("%s：%s", T(K.NAME[kind][1], K.NAME[kind][2]), o.itemName and o.itemName(kind, id) or id)
+    return string.format(T("%s：%s", "%s: %s"), T(K.NAME[kind][1], K.NAME[kind][2]), o.itemName and o.itemName(kind, id) or id)
 end
 function GIVE.weapon() return giveArms("weapon") or giveArms("shachi") end
 function GIVE.shachi() return giveArms("shachi") or giveArms("weapon") end
@@ -824,7 +1021,7 @@ function GIVE.own()
         return nil
     end
     if not K.add(d.kind, d.id, true) then return nil end
-    return string.format("%s：%s", T(K.NAME[d.kind][1], K.NAME[d.kind][2]), o.itemName and o.itemName(d.kind, d.id) or d.id)
+    return string.format(T("%s：%s", "%s: %s"), T(K.NAME[d.kind][1], K.NAME[d.kind][2]), o.itemName and o.itemName(d.kind, d.id) or d.id)
 end
 -- 一件：给不了就换成这一档的材料
 function K.giveNative(what, base)
@@ -851,8 +1048,23 @@ local function dropNative(tier, title, must, stage)
         local txt = K.giveNative(roll(L.item), L.base)
         if txt then got[#got + 1] = txt end
     end
+    for _, what in ipairs(L.always or {}) do      -- 12-17：必掉、不占随机件数、给不了也不换材料
+        local txt = K.giveNative(what)
+        if txt then got[#got + 1] = txt end
+    end
+    if tier == "elite" and K.REFORGE_P > 0 then      -- 精英 / 宝箱：两种逆炼符各自单独掷（取顶端那一截）
+        for _, rf in ipairs(K.REFORGE_LIST) do
+            if rand() > 1 - K.REFORGE_P then
+                local txt = prop(rf.id, 1)
+                out("庞镇生存（掉落）：%s 掉了%s（概率 %.0f%%）%s", title, rf.name, K.REFORGE_P * 100, txt and "" or "，!! 没加上")
+                if txt then got[#got + 1] = txt end
+            end
+        end
+    end
     if stage then      -- Boss：榕树之心单独掷（取随机数顶端那一截，rand() 偏小的测试不受影响）
-        local p = K.BANYAN_P[stage == "final" and "final" or "mid"] or 0
+        local tr = tierRule()
+        local P = (tr and tr.chal) and K.BANYAN_P_CHAL or K.BANYAN_P
+        local p = P[stage == "final" and "final" or "mid"] or 0
         local r = rand()
         if p > 0 and r > 1 - p then
             local txt = prop(K.BANYAN, 1)
@@ -882,9 +1094,9 @@ function K.mobDrop(extra, how, rec)
         if d then
             out("庞镇生存（掉落）：难度 %s，精英 %s 必掉 %s %s", tostring(tr.n), tostring(rec.id), d.kind, d.id)
             K.ownDrop = d
-            local n, got = dropNative("elite", T("精英掉落", "ELITE LOOT"), { "own" })
+            local n, got, sum = dropNative("elite", T("精英掉落", "ELITE LOOT"), { "own" })
             K.ownDrop = nil
-            return n, got
+            return n, got, sum
         end
     end
     if K.NATIVE then
@@ -912,6 +1124,65 @@ function K.mobDrop(extra, how, rec)
     return n, got
 end
 -- Boss 死了（我是最后一击）；rec = Boss 记录（一到三档按 rec.id 查自己的兵器）
+-- 12-22 隐藏 Boss（结局左殇二阶段）打死：100 万意识尘埃 + 10 把武器 + 10 把影武 + 10 个铸魂材料 + 10 件饰品 + 10 种药（用户后加饰品 / 药）。
+-- 都只给还没有的；从全部的武器 / 影武 / 饰品 / 药里挑（不是本档的随机库——04:00 实测本档库里的已经全有了，给了 0 把）；
+-- 只从各自 Boss 掉的兵器（紫冥剑 / 别离残钩，TIER.POOL_REMOVE）不给。某一类给光了，剩下的换成精英档材料（不白掉）
+K.HIDDEN_DUST, K.HIDDEN_N = 1000000, 10
+local function hiddenPick(kind)
+    local rm = (o.tierRemove and o.tierRemove()) or {}
+    local cand = {}
+    if kind == "medicine" then
+        for _, id in ipairs(K.MEDS or {}) do
+            if idOk(id) and o.medOwned and o.medOwned(id) == false then cand[#cand + 1] = id end
+        end
+    else
+        for _, id in ipairs((o.pools or {})[kind] or {}) do
+            if idOk(id) and not rm[id] and o.owned and o.owned(kind, id) ~= true then cand[#cand + 1] = id end
+        end
+    end
+    if #cand == 0 then return nil, 0 end
+    return cand[rand(#cand)], #cand
+end
+local function hiddenGive(kind)
+    if kind == "soul" then return GIVE.soul() end
+    local id, n = hiddenPick(kind)
+    if not id then return nil end
+    if kind == "medicine" then
+        if not (o.grant and o.grant("medicine", id, 1)) or (o.medOwned and o.medOwned(id) == false) then
+            out("!! 庞镇生存（隐藏 Boss 掉落）：药 %s 加进游戏背包失败", id); return nil
+        end
+        return string.format(T("新药：%s", "NEW POTION: %s"), o.itemName and o.itemName("medicine", id) or id)
+    end
+    if not K.add(kind, id, true) then out("!! 庞镇生存（隐藏 Boss 掉落）：%s %s 没加上（候选 %d 个）", kind, id, n); return nil end
+    return string.format(T("%s：%s", "%s: %s"), T(K.NAME[kind][1], K.NAME[kind][2]), o.itemName and o.itemName(kind, id) or id)
+end
+function K.hiddenDrop()
+    if not (K.live and K.st) then return nil end
+    local got = {}
+    if o.dust and o.dust(K.HIDDEN_DUST) then got[#got + 1] = string.format(T("意识尘埃 +%d", "DUST +%d"), K.HIDDEN_DUST)
+    else out("!! 庞镇生存（隐藏 Boss 掉落）：意识尘埃 %d 没加上", K.HIDDEN_DUST) end
+    local KINDS = { "weapon", "shachi", "soul", "accessory", "medicine" }
+    local cnt = { mat = 0 }
+    for _, kind in ipairs(KINDS) do
+        cnt[kind] = 0
+        local left
+        if kind ~= "soul" then left = select(2, hiddenPick(kind)) end
+        for _ = 1, K.HIDDEN_N do
+            local txt = hiddenGive(kind)
+            if txt then cnt[kind] = cnt[kind] + 1; got[#got + 1] = txt
+            else
+                local m = GIVE.matE()
+                if m then cnt.mat = cnt.mat + 1; got[#got + 1] = m end
+            end
+        end
+        if left then out("庞镇生存（隐藏 Boss 掉落）：%s 还没有的 %d 种，给了 %d", kind, left, cnt[kind]) end
+    end
+    out("庞镇生存（隐藏 Boss 掉落）：意识尘埃 %d、武器 %d、影武 %d、铸魂材料 %d、饰品 %d、药 %d（没有新的换成材料 %d 份），共 %d 件：%s",
+        K.HIDDEN_DUST, cnt.weapon, cnt.shachi, cnt.soul, cnt.accessory, cnt.medicine, cnt.mat, #got, table.concat(got, "、"))
+    local summary = string.format(T("意识尘埃 +%d · 武器 %d · 影武 %d · 铸魂 %d · 饰品 %d · 药 %d", "DUST +%d · WEAPONS %d · EDGES %d · SOUL %d · ACC %d · POTIONS %d"),
+        K.HIDDEN_DUST, cnt.weapon, cnt.shachi, cnt.soul, cnt.accessory, cnt.medicine) .. (cnt.mat > 0 and string.format(T(" · 材料 %d", " · MATS %d"), cnt.mat) or "")
+    return #got, got, summary
+end
 function K.bossDrop(stage, rec)
     if not (K.live and K.st) then return nil end
     local tr = tierRule()
@@ -925,10 +1196,21 @@ function K.bossDrop(stage, rec)
             out("庞镇生存（掉落）：难度 %s，Boss %s 的兵器：%s", tostring(tr.n), tostring(r.id or "?"), d and (d.kind .. " " .. d.id) or "没有（不掉兵器）")
             if d then drops[#drops + 1] = d end
         end
+        if stage == "final" then
+            for _, d in ipairs(K.FINAL_OWN_EXTRA) do
+                drops[#drops + 1] = { kind = d.kind, id = d.id, how = d.how }
+                out("庞镇生存（掉落）：湮灭 Boss 另外掉 %s %s", d.kind, d.id)
+            end
+        end
         K.ownQueue = drops
         local must = {}
-        for _, w in ipairs(stage == "final" and K.FINAL_TIER or K.MID_TIER) do
+        local finalSet = tr.matsByTier and K.FINAL_TIER_ALL or K.FINAL_TIER
+        for _, w in ipairs(stage == "final" and finalSet or K.MID_TIER) do
             if w == "own" then for _ = 1, #drops do must[#must + 1] = "own" end else must[#must + 1] = w end
+        end
+        if stage ~= "final" and tr.matsByTier and K.MID_SOUL_P > 0 and rand() > 1 - K.MID_SOUL_P then      -- 取顶端那一截
+            must[#must + 1] = "soul"
+            out("庞镇生存（掉落）：中途 Boss 掉铸魂材料（概率 %.0f%%）", K.MID_SOUL_P * 100)
         end
         local n, got, summary = dropNative("boss", stage == "final" and T("湮灭 Boss 掉落", "FINAL BOSS LOOT") or T("Boss 掉落", "BOSS LOOT"), must, stage)
         K.ownQueue = nil
@@ -954,9 +1236,10 @@ end
 function K.chestDrop(what)
     if not (K.live and K.st) then return nil end
     if K.NATIVE then
-        local n = dropNative("elite", T("宝箱", "CHEST"))
+        local n, _, sum = dropNative("elite", T("宝箱", "CHEST"))
         out("庞镇生存（宝箱）：%s 开出精英掉落 %d 件", tostring(what or "?"), n or 0)
-        if o.eliteSpirit then pcall(o.eliteSpirit, "开宝箱 " .. tostring(what or "?"), T("宝箱", "CHEST")) end
+        -- 12-17：回暗源的提示会盖掉刚弹的掉落提示 → 暗源和掉落写在同一条里
+        if o.eliteSpirit then pcall(o.eliteSpirit, "开宝箱 " .. tostring(what or "?"), T("宝箱", "CHEST"), sum and (" · " .. sum) or nil, sum and 2.5 or nil) end
         return (n or 0) > 0
     end
     local got = giveOne("arms")

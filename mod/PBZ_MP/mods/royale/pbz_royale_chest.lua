@@ -281,6 +281,10 @@ local function adopt(a, nm, map)
     local op = opened(a)
     if isStory then rec.state = "story"
     elseif op == true then rec.state = "far"
+    elseif op == false and not o.lockUnopened then
+        -- 12-17 用户"开箱子没拿到新药"：挑战存档里写的"开过"运行时没生效，箱子是没开的原样 → 以前不接管、开出来是原版掉落。
+        -- 现在和开过的一样：走近清掉原版掉落，打开给模组掉落（= 杀一只精英）
+        rec.state = "far"
     elseif op == false then rec.state = "locked"; lock(rec)
     else rec.state = "story"; out("!! 庞镇生存（宝箱）：%s 读不到 CurSwitchState，不动它", nm) end
     -- 存档记录：键不知道是什么（11-24 实测按 actor 名一个都找不到）→ 依次试 actor 名 / 路径名 / 全名去掉类名，记下第一次见到时的 JSON，结束核对

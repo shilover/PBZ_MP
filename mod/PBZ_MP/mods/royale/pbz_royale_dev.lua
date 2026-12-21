@@ -377,19 +377,26 @@ function ROY.onMobKill(info)
     ROY.kills = ROY.kills + 1
     ROY.myKills = ROY.myKills or { b = 0, e = 0, m = 0 }
     if info.elite then ROY.myKills.e = ROY.myKills.e + 1 else ROY.myKills.m = ROY.myKills.m + 1 end      -- 12-11 挑战排行榜
-    if KIT and KIT.live then KIT.mobDrop(0, info.elite and "elite" or "normal", info.rec) end      -- rec：一到三档精英查 ELITE_DROP
+    local lootSum
+    if KIT and KIT.live then
+        local _, _, sum = KIT.mobDrop(0, info.elite and "elite" or "normal", info.rec)      -- rec：一到三档精英查 ELITE_DROP
+        lootSum = sum
+    end
     if not info.elite then return true end      -- 精英每只必回暗源（11-30 用户：改回必掉，不进随机）
     pcall(ROY.eliteScore, info.id, info.revive)      -- 12-01 用户：精英 +1 分（开宝箱不给）；12-03 复活后的同一只再算一次
-    ROY.eliteSpirit("击杀精英 " .. tostring(info.name), T("击杀精英", "ELITE DOWN"),
-        string.format(T(" · +%d 分", " · +%d PTS"), ROY.SCORE_ELITE))
+    -- 12-17 用户"精英怪击杀屏幕上只显示了加分"：掉落提示和加分提示同一帧，后一条盖掉前一条 → 合成一条：
+    -- 标题"击杀精英 · +1 分"，下面写掉了什么（+ 暗源），停 2.5 秒
+    ROY.eliteSpirit("击杀精英 " .. tostring(info.name),
+        string.format(T("击杀精英 · +%d 分", "ELITE DOWN · +%d PTS"), ROY.SCORE_ELITE),
+        lootSum and (" · " .. lootSum) or "", lootSum and 2.5 or nil)
     return true
 end
 -- 精英那份暗源（击杀精英 / 开宝箱都给）；title = 屏幕提示的标题
-function ROY.eliteSpirit(why, title, extra)
+function ROY.eliteSpirit(why, title, extra, sec)
     local got = ROY.spiritAdd(ROY.ELITE_SPIRIT, why)
     if ctx.notice and ((got and got > 0) or extra) then
         local sub = (got and got > 0 and string.format(T("暗源 +%d", "REMNANT SPARK +%d"), got) or "") .. (extra or "")
-        ctx.notice(title or T("暗源", "REMNANT SPARK"), (sub:gsub("^ · ", "")), 1.5)
+        ctx.notice(title or T("暗源", "REMNANT SPARK"), (sub:gsub("^ · ", "")), sec or 1.5)
     end
     return got
 end

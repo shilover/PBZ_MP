@@ -1,0 +1,722 @@
+-- base_online.lua —— 12-21 在线模式（联机面板标题栏、中英切换左边的按钮，和房间 / 玩法互不影响）。
+-- 开着时每 0.2 秒把自己的昵称 / 地图 / 位置 / 朝向 / 速度 / 当前动作（每 2 秒再带一次皮肤 / 武器）交给联机程序（管道 ol_out.txt），
+-- 大厅服务器只把同一张图、离得近、也开着的几位玩家互相介绍，状态 / 邀请 / 短语由联机程序和他们直接收发（打洞；12-21 晚用户定，
+-- 服务器不转发数据）；打洞不通的看不到；开了"隐藏我的 IP"不直连，只能经桥接看到桥接好友（桥接这块还没做）。
+-- 联机程序把附近直连通了的人交回来（ol_in.txt，协议见 fornet/lobby/ServerLobby.Online.cs）：
+--   没在房间里：给每人一个在线替身（友方、不挡路、按包走路 + 播同名动作、换上对方的皮肤 / 武器、头顶挂名字），只显示、打不到、不改存档；
+--   在房间里（1v1 / 多人房 / 对决 / 本地 AI 都算）：不显示替身，只每秒报一次（标"房间中"），好让附近的人能邀请你、你也能邀请他们。
+-- 邀请：点标题栏按钮进"在线模式"页，附近的人可以多选，点"邀请进房间"：
+--   没在房间里 → 换到服务器大厅、按玩法设置开一间多人房，房间号下来后发邀请；
+--   已经在服务器大厅的多人房里（房主或成员）→ 直接用这间房的房间号发；别的房间（局域网 / 桥接 / 旧版 1v1 / 本地 AI）不能邀请，写明原因。
+--   收到的邀请在同一页（屏幕中间也提示一次），点"加入"= 离开当前房间（如果在）→ 换到服务器大厅 → 按房间号加入；600 秒没理就过期。
+-- 加载中 / 没填服务器 / 管道没连 / 仅本地模式 / 没同意 = 不发（告诉联机程序 on=0、替身收起），回来自动接上。开关存本机偏好 online=1。
+-- 全局 ONLINE（主代码块的 local 已满）；base_chatui 画标题栏按钮，main.lua onTick 调 ONLINE.tick。
+return function(P__)
+local out, G, valid, now, getP1, T = P__.out, P__.G, P__.valid, P__.now, P__.getP1, P__.T
+local UI, NETUI, netuiCmd, netuiFlash, MATCH = P__.UI, P__.NETUI, P__.netuiCmd, P__.netuiFlash, P__.MATCH
+local MAPGO = P__.MAPGO
+local COL = P__.COL or {}
+
+ONLINE = {
+    SEND_EVERY = 0.2,       -- 秒：交给联机程序的频率（联机程序 / 服务器那边也按 5 次 / 秒）
+    ROOM_EVERY = 1.0,       -- 秒：在房间里只报这么勤（只为了能互相邀请）
+    LOOK_EVERY = 10,        -- 每几包带一次皮肤 / 武器（服务器只留最新一包，接收方合并记住）
+    POS_EVERY = 0.1,        -- 秒：替身追位置的频率（同多人房位置档）
+    SNAP = 600.0,           -- 厘米：差这么远直接摆过去
+    GONE_SEC = 3.0,         -- 秒：这么久没在回话里出现就收起 / 从列表拿掉
+    MT_GAP = 0.2,           -- 秒：两次新动作查表至少隔多久（第一次查动作表会建缓存）
+    MAX = 8,                -- 最多几个在线替身（服务器也只给最近 8 个）
+    HOST_WAIT = 25.0,       -- 秒：为了邀请开房，等房间号最多这么久
+    INV_KEEP = 600.0,       -- 秒：收到的邀请留多久（联机程序那边也是 600，用户 12-21 定）
+    TAG_UP = 120.0,
+    PAGE = "online",
+    PAGE_INV = "online_inv",
+    PAGE_SAY = "online_say",
+    -- 12-21 大厅快捷短语（和对决里的 CHAT.PHRASES 分开，用户定：招呼 / 约开房这类）。只传编号，收方按自己的表显示；
+    -- 只能往后加，不能改旧句的位置。附近开着、不在房间里才能发；服务器转给同图半径内的人，每人 2 秒一句
+    PHRASES = {     -- 12-21 晚用户定：功能性优先（约玩什么模式 + 回应），不要语气词；还没发布，编号重排过
+        { "来打 1v1 对决吗", "1V1 DUEL?" }, { "来打里武林·挑战吗", "HIDDEN WULIN: CHALLENGE?" },
+        { "来打里武林·六十六天吗", "HIDDEN WULIN: 66 DAYS?" }, { "来打里武林·收集吗", "HIDDEN WULIN: COLLECT?" },
+        { "来打单局淘汰吗", "ELIMINATION?" }, { "来打积分赛吗", "SCORE ATTACK?" },
+        { "好", "OK" }, { "不了", "NO" }, { "换个模式吧", "ANOTHER MODE?" },
+        { "我开房", "I'LL HOST" }, { "已邀请你，看面板", "INVITED YOU, CHECK THE PANEL" }, { "稍等", "WAIT A SEC" },
+    },
+    saySeen = {}, sayAt = {},
+    -- 12-21 联机大厅 = 西谷上空三面魔偶那片独立场地（从圣母像裂隙进；空气墙 BP_FogDoor_C_UAID_60CF848099092CEE02 的位置）。
+    -- 不在这里时页面多一个"前往联机大厅"，走游戏传送（MAPGO.goToPeer，同"前往房主所在地图"：会先自动存档、对局中不行）
+    HUB = { level = "PBZ_Xigu_WP", X = 4253.0, Y = 289773.0, Z = 1999306.0, R = 6000.0, ZR = 5000.0, SPREAD = 300.0 },
+    on = false,             -- 玩家开没开（本机偏好）
+    active = false,         -- 这一刻在不在发
+    show = false,           -- 这一刻显不显示替身（没在房间里）
+    pause = "",             -- 不发 / 不显示的原因（面板提示）
+    store = {},             -- PUPPOOL 的存放表（替身藏起来留着复用）
+    ghosts = {},            -- 编号 → 在线替身 / 列表里的人
+    sel = {},               -- 面板里选中的编号
+    invites = {},           -- 收到的邀请（ol_in.txt i<k>=）
+    seenInv = {},           -- 已经提示过的邀请（编号 + 房间）
+    sentAt = -100, rev = -1, mtAt = -100, nSent = 0,
+}
+
+function ONLINE.init()
+    ONLINE.on = PREF and PREF.get and PREF.get("online") == "1" or false
+end
+
+local function clean(s) return (tostring(s or ""):gsub("[;=\r\n\t|]", " ")) end
+local function lobby(tn) return (UI and UI.netuiRead and UI.netuiRead(tn or now())) or {} end
+local function flash(msg, col) if netuiFlash and msg then pcall(netuiFlash, msg, col) end end
+local function notice(title, sub, sec)
+    if MATCH then MATCH.toast = { rows = { { c = title, col = COL.orange, size = 1.3 }, sub and { c = sub, col = COL.label } or nil }, till = now() + (sec or 3.0) } end
+end
+local function cmd(c, body) if netuiCmd then netuiCmd(c, body or "") end end
+
+-- 在不在房间里（只看已有的状态，不读游戏对象）
+local function inRoom(lb)
+    if (lb.role or "none") ~= "none" then return true end
+    return BASEHOOK and BASEHOOK.inMp and BASEHOOK.inMp() or false
+end
+
+-- 为什么不能发（空 = 能发）
+function ONLINE.blocked(lb)
+    if not ONLINE.on then return "off" end
+    if not (PIPE and PIPE.on) then return T("联机程序没连上", "helper not connected") end
+    if CONSENT and CONSENT.has and not CONSENT.has("online") then return T("还没同意", "not agreed yet") end
+    if (lb.srv or "") == "" then return T("没填大厅服务器", "no lobby server set") end
+    if lb.safe == "1" then return T("仅本地模式", "local-only mode") end
+    if (tonumber(rawget(_G, "PBZ_TRAVEL_UNTIL")) or 0) > os.time() then return T("加载中", "loading") end
+    return ""
+end
+
+-- 开关：打开前先过"填了服务器"和同意
+function ONLINE.toggle()
+    if ONLINE.on then
+        ONLINE.on = false
+        if PREF and PREF.set then PREF.set("online", "0") end
+        out("在线模式：关")
+        return T("附近：关", "NEARBY: OFF")
+    end
+    if (lobby().srv or "") == "" then return T("「附近」要先在系统设置里填大厅服务器", "SET A LOBBY SERVER IN SYSTEM SETTINGS FIRST") end
+    local function turnOn()
+        ONLINE.on = true
+        if PREF and PREF.set then PREF.set("online", "1") end
+        out("在线模式：开")
+    end
+    if CONSENT and CONSENT.ask then
+        if not CONSENT.ask("online", turnOn) then return nil end     -- 翻到确认页，同意后开
+    else turnOn() end
+    return T("附近：开（没在房间里时显示附近也开着的玩家）", "NEARBY: ON (NEARBY PLAYERS SHOW WHEN YOU ARE NOT IN A ROOM)")
+end
+
+-- 标题栏按钮的文字（开 / 关 + 附近几人 / 暂停）；有没处理的邀请时带个数
+function ONLINE.label(lb)
+    local ninv = #ONLINE.invites
+    local tail = ninv > 0 and string.format(T(" · 邀请 %d", " · %d INVITE"), ninv) or ""
+    if not ONLINE.on then return T("附近：关", "NEARBY: OFF"), false end
+    if ONLINE.active then
+        local n = 0
+        for _ in pairs(ONLINE.ghosts) do n = n + 1 end
+        return (n > 0 and string.format(T("附近：%d 人", "NEARBY: %d"), n) or T("附近：开", "NEARBY: ON")) .. tail, true
+    end
+    return T("附近：暂停", "NEARBY: PAUSED") .. tail, true
+end
+
+-- 标题栏按钮点了：进"在线模式"页
+function ONLINE.openPage()
+    ONLINE.ensurePage()
+    if NETUI then NETUI.page, NETUI.sel = ONLINE.PAGE, 1 end
+end
+
+-- ---------------------------------------------------------------- 邀请
+-- 现在这间房能不能拿来邀请：返回 房间号 或 nil, 原因
+function ONLINE.roomForInvite(lb)
+    if (lb.role or "none") == "none" then return nil, "none" end
+    if lb.mode ~= "server" then return nil, T("现在的房间不在服务器大厅，不能邀请（换成服务器大厅再开房）", "THIS ROOM IS NOT ON THE LOBBY SERVER, SO NO INVITES") end
+    if lb.mp ~= "1" then return nil, T("旧版 1v1 / 本地 AI 的房间不能邀请（开一间多人房）", "OLD 1V1 / LOCAL AI ROOMS CANNOT INVITE") end
+    if (lb.room or "") == "" then return nil, T("房间号还没下来，稍等再点", "NO ROOM NUMBER YET, TRY AGAIN SHORTLY") end
+    return lb.room
+end
+
+local function selIds()
+    local ids = {}
+    for id in pairs(ONLINE.sel) do if ONLINE.ghosts[id] then ids[#ids + 1] = id end end
+    table.sort(ids, function(a, b) return tonumber(a) < tonumber(b) end)
+    return ids
+end
+
+local function sendInvite(room, ids, lb)
+    cmd("olinv", string.format("room=%s\nname=%s\nids=%s\n", room, clean(lb.name), table.concat(ids, ",")))
+    ONLINE.invWait = { n = #ids, at = now() }
+    out("在线模式：邀请 %d 人进房间 %s", #ids, tostring(room))
+    ONLINE.sel = {}
+end
+
+function ONLINE.inviteSelected()
+    local ids = selIds()
+    if #ids == 0 then return T("先在列表里点选要邀请的人", "PICK PEOPLE IN THE LIST FIRST") end
+    local lb = lobby()
+    local room, why = ONLINE.roomForInvite(lb)
+    if room then sendInvite(room, ids, lb); return string.format(T("已向 %d 人发出邀请", "INVITED %d"), #ids) end
+    if why ~= "none" then return why end
+    -- 没在房间里：换到服务器大厅、开一间多人房，房间号下来再发（tick 里等）
+    if lb.mode ~= "server" then cmd("mode", "mode=server\n") end
+    local n = 4
+    local mp = BASEHOOK and BASEHOOK.mp
+    if mp and mp.cfg and tonumber(mp.cfg.size) then n = math.max(tonumber(mp.cfg.size), #ids + 1) end
+    cmd("mphost", "n=" .. tostring(n) .. "\n")
+    ONLINE.pendHost = { ids = ids, at = now() }
+    out("在线模式：为了邀请 %d 人开房（%d 人房）", #ids, n)
+    return T("正在开房，房间号下来后自动发邀请", "OPENING A ROOM; INVITES GO OUT WHEN IT IS READY")
+end
+
+function ONLINE.accept(inv)
+    local lb = lobby()
+    out("在线模式：接受 %s 的邀请（房间 %s）", tostring(inv.name), tostring(inv.room))
+    if (lb.role or "none") ~= "none" then cmd("stop") end
+    if lb.mode ~= "server" then cmd("mode", "mode=server\n") end
+    cmd("mpjoin", "target=" .. inv.room .. "\nplay=1\n")     -- 按上场进（不管"进入方式：只观战"）
+    ONLINE.dropInvite(inv)
+    if NETUI then NETUI.page, NETUI.sel = "main", 1 end
+end
+
+function ONLINE.dropInvite(inv)
+    for i, x in ipairs(ONLINE.invites) do
+        if x.from == inv.from and x.room == inv.room then table.remove(ONLINE.invites, i); break end
+    end
+    ONLINE.dismissed = ONLINE.dismissed or {}
+    ONLINE.dismissed[inv.from .. "|" .. inv.room] = true
+end
+
+-- ---------------------------------------------------------------- 联机大厅
+-- 在不在联机大厅（只在面板建行时算一次，不轮询）
+function ONLINE.atHub()
+    local p1 = getP1()
+    if not valid(p1) then return true end         -- 读不到就不显示按钮
+    local h = ONLINE.HUB
+    local okL, l = pcall(function() return p1:K2_GetActorLocation() end)
+    if not (okL and l) then return true end
+    local okW, w = pcall(function() return p1:GetWorld():GetFName():ToString() end)
+    if okW and w and w ~= h.level then return false end
+    return math.abs(l.Z - h.Z) < h.ZR and ((l.X - h.X) ^ 2 + (l.Y - h.Y) ^ 2) < h.R * h.R
+end
+
+function ONLINE.goHub()
+    if not (MAPGO and MAPGO.goToPeer) then return T("这个版本不能传送", "TRAVEL NOT AVAILABLE") end
+    local h = ONLINE.HUB
+    local p1 = getP1()
+    local okW, w = pcall(function() return p1:GetWorld():GetFName():ToString() end)
+    local same = okW and w == h.level
+    -- 落点 = 大厅点 ±SPREAD 随机，再由 goToPeer 往右挪 1.5 米，几个人同时去不叠在一起
+    local a, r = math.random() * math.pi * 2, math.random() * h.SPREAD
+    local pos = { X = h.X + math.cos(a) * r, Y = h.Y + math.sin(a) * r, Z = h.Z }
+    local ok, why = MAPGO.goToPeer(h.level, pos, math.random() * 360.0, same)
+    out("在线模式：前往联机大厅 %s%s", ok and "（游戏传送中）" or "失败：", ok and "" or tostring(why))
+    if ok then
+        if NETUI then NETUI.page, NETUI.sel = "main", 1 end
+        return T("正在前往联机大厅（会先自动存档）", "GOING TO THE ONLINE HALL (THE GAME SAVES FIRST)")
+    end
+    return T("不能前往联机大厅：", "CANNOT GO TO THE ONLINE HALL: ") .. tostring(why)
+end
+
+-- ---------------------------------------------------------------- 大厅快捷短语
+function ONLINE.phrase(id) local p = ONLINE.PHRASES[id]; return p and T(p[1], p[2]) or nil end
+
+-- 能不能发：附近开着、在发、不在房间里
+function ONLINE.canSay()
+    if not ONLINE.on then return false, T("「附近」关着", "NEARBY IS OFF") end
+    if not ONLINE.active then return false, (ONLINE.pause ~= "" and ONLINE.pause) or T("还没连上大厅服务器", "NOT CONNECTED TO THE LOBBY SERVER") end
+    if not ONLINE.show then return false, T("在房间里用房间的快捷语", "IN A ROOM: USE THE ROOM PHRASES") end
+    return true
+end
+
+function ONLINE.say(id)
+    local text = ONLINE.phrase(id)
+    if not text then return false end
+    local ok, why = ONLINE.canSay()
+    if not ok then flash(T("发不了：", "CANNOT SEND: ") .. tostring(why)); return false end
+    local fine, keep = true, nil
+    if CHAT and CHAT.allow then fine, keep = CHAT.allow(ONLINE.sayAt, now()); ONLINE.sayAt = keep end
+    if not fine then flash(T("发得太快了，歇一下", "TOO FAST, SLOW DOWN")); return false end
+    local lb = lobby()
+    cmd("olsay", string.format("ph=%d\nname=%s\n", id, clean(lb.name)))     -- ph=：id= 是命令自己的编号
+    if CHAT and CHAT.add then CHAT.add(T("我（附近）", "ME (NEARBY)"), text, "me", id) end
+    if CHAT and CHAT.autoClose then CHAT.autoClose = nil; if CHAT.close then CHAT.close("附近短语已发") end end
+    return true
+end
+
+-- Delete 键 / 面板"快捷语"在没连上对方时：附近能发就翻到这一页（base_chatui CHAT.open 调）
+function ONLINE.openSay()
+    if not ONLINE.canSay() then return false end
+    ONLINE.ensurePage()
+    if NETUI then NETUI.page, NETUI.sel = ONLINE.PAGE_SAY, 1 end
+    return true
+end
+
+-- 收到的短语（ol_in.txt s<k>=<说话人编号>\t<短语编号>\t<昵称>\t<流水号>）
+local function sayIn(line)
+    local from, id, name, seq = line:match("^s%d+=(%d+)\t(%d+)\t([^\t]*)\t(%d+)$")
+    if not from then return false end
+    if ONLINE.saySeen[seq] then return true end
+    ONLINE.saySeen[seq] = true
+    local text = ONLINE.phrase(tonumber(id))
+    if not text then return true end
+    if CHAT and CHAT.muted and CHAT.muted() then return true end
+    local who = (name ~= "" and name) or ("#" .. from)
+    if CHAT and CHAT.add then CHAT.add((CHAT.clean and CHAT.clean(who) or who):sub(1, 48) .. T("（附近）", " (NEARBY)"), text, "peer", tonumber(id)) end
+    return true
+end
+ONLINE.sayIn = sayIn
+
+-- ---------------------------------------------------------------- 面板页
+function ONLINE.ensurePage()
+    if ONLINE.pageReg or not (UI and UI.page) then return end
+    ONLINE.pageReg = true
+    UI.page(ONLINE.PAGE, function(lb, tn, items, page)
+        local okB, errB = pcall(ONLINE.buildPage, lb, tn, items, page)
+        if not okB then out("!! 在线模式页出错：%s", tostring(errB)) end
+        items[#items + 1] = { label = T("返回", "BACK"), act = page("main") }
+    end, { "联机 · 附近", "ONLINE · NEARBY" })
+    -- 12-21 邀请拆成二级页：附近的人（多选）+ 开房并邀请 / 邀请进我的房间
+    UI.page(ONLINE.PAGE_INV, function(lb, tn, items, page)
+        local okB, errB = pcall(ONLINE.buildInvPage, lb, tn, items, page)
+        if not okB then out("!! 在线模式邀请页出错：%s", tostring(errB)) end
+        items[#items + 1] = { label = T("返回", "BACK"), act = page(ONLINE.PAGE) }
+    end, { "联机 · 邀请", "ONLINE · INVITE" })
+    UI.page(ONLINE.PAGE_SAY, function(lb, tn, items, page)
+        local ok, why = ONLINE.canSay()
+        if not ok then items[#items + 1] = { label = T("现在发不了：", "CANNOT SEND NOW: ") .. tostring(why), col = COL.gray } end
+        for i = 1, #ONLINE.PHRASES do
+            items[#items + 1] = { label = i .. ". " .. ONLINE.phrase(i), col = ok and nil or COL.gray, act = function() ONLINE.say(i) end }
+        end
+        items[#items + 1] = { label = T("（发给附近也开着「附近」的人；只能发这些固定短语）", "(SENT TO NEARBY PLAYERS; FIXED PHRASES ONLY)"), col = COL.gray }
+        items[#items + 1] = { label = T("返回", "BACK"), act = page(ONLINE.PAGE) }
+    end, { "联机 · 附近短语", "ONLINE · NEARBY PHRASES" })
+end
+
+function ONLINE.buildPage(lb, tn, items, page)
+    local on = ONLINE.on
+    items[#items + 1] = { label = on and T("显示附近的人：开（点击关掉）", "SHOW NEARBY PLAYERS: ON (CLICK TO TURN OFF)") or T("显示附近的人：关（点击打开）", "SHOW NEARBY PLAYERS: OFF (CLICK TO TURN ON)"),
+        col = on and COL.green or nil,
+        act = function() local m = ONLINE.toggle(); if m then flash(m) end end }
+    if on and ONLINE.pause ~= "" then
+        items[#items + 1] = { label = T("（暂停：", "(PAUSED: ") .. ONLINE.pause .. T("）", ")"), col = COL.gray }
+    elseif on and not ONLINE.show then
+        items[#items + 1] = { label = T("（在房间里：不显示附近的人，照样能邀请 / 被邀请）", "(IN A ROOM: NOBODY SHOWN, INVITES STILL WORK)"), col = COL.gray }
+    end
+    -- 联机程序的状态：附近几人 / 几人连不上（打洞不通）/ 隐藏 IP 时只能桥接好友
+    -- 只在有额外信息时显示（有人连不上 / 隐藏 IP / 服务器没回应等）；只是人数的话下面"邀请…（附近 N 人）"已经写了（用户 12-21）
+    local st = lb.olst or ""
+    local plain = st:match("^附近 %d+ 人$") or st:match("^%d+ nearby$") or st == "在线（附近没人）" or st == "Online (nobody nearby)"
+    if on and ONLINE.pause == "" and st ~= "" and not plain then
+        items[#items + 1] = { label = T("（", "(") .. st .. T("）", ")"), col = COL.gray }
+    end
+    -- 不在联机大厅：前往（会自动存档）
+    if not ONLINE.atHub() then
+        items[#items + 1] = { label = T("前往联机大厅（会先自动存档）", "GO TO THE ONLINE HALL (THE GAME SAVES FIRST)"), col = COL.green,
+            act = function() local m = ONLINE.goHub(); if m then flash(m) end end }
+    end
+    if on then
+        local n = #ONLINE.nearList()
+        items[#items + 1] = { label = string.format(T("邀请…（附近 %d 人）", "INVITE... (%d NEARBY)"), n),
+            act = function() if NETUI then NETUI.page, NETUI.sel = ONLINE.PAGE_INV, 1 end end }
+        items[#items + 1] = { label = T("快捷短语…", "PHRASES..."),
+            act = function() if NETUI then NETUI.page, NETUI.sel = ONLINE.PAGE_SAY, 1 end end }
+    end
+    -- 收到的邀请
+    for _, inv in ipairs(ONLINE.invites) do
+        local left = math.max(0, math.floor(ONLINE.INV_KEEP - (tn - inv.at)))
+        items[#items + 1] = { label = string.format(T("%s 邀请你进房间 %s（%d 秒）：加入", "%s INVITES YOU TO ROOM %s (%d S): JOIN"), inv.name, inv.room, left),
+            col = COL.green, act = function() ONLINE.accept(inv) end }
+        items[#items + 1] = { label = string.format(T("　　拒绝 %s 的邀请", "    DECLINE %s"), inv.name),
+            act = function() ONLINE.dropInvite(inv); flash(T("已拒绝", "DECLINED")) end }
+    end
+    if ONLINE.pendHost then items[#items + 1] = { label = T("正在开房，房间号下来后自动发邀请…", "OPENING A ROOM..."), col = COL.gray } end
+end
+
+-- 邀请页：附近的人（按距离，点一下选中 / 取消）+ 开房并邀请 / 邀请进我的房间
+function ONLINE.buildInvPage(lb, tn, items, page)
+    if not ONLINE.on then
+        items[#items + 1] = { label = T("「附近」关着，先在上一页打开", "NEARBY IS OFF; TURN IT ON ON THE PREVIOUS PAGE"), col = COL.gray }
+        return
+    end
+    local list = ONLINE.nearList()
+    if #list == 0 then
+        items[#items + 1] = { label = T("附近没有也开着「附近」的人", "NOBODY NEARBY WITH NEARBY ON"), col = COL.gray }
+    end
+    for _, g in ipairs(list) do
+        local picked = ONLINE.sel[g.id] == true
+        local d = g.dist and string.format(T(" · %d 米", " · %d M"), math.floor(g.dist / 100)) or ""
+        local st = g.inRoom and T(" · 房间中", " · IN A ROOM") or ""
+        items[#items + 1] = { label = (picked and "[√] " or "[  ] ") .. ((g.nm ~= "" and g.nm) or ("#" .. g.id)) .. d .. st,
+            col = picked and COL.green or nil,
+            act = function() ONLINE.sel[g.id] = (not picked) or nil end }
+    end
+    local n = #selIds()
+    local room, why = ONLINE.roomForInvite(lb)
+    local lbl, can
+    if room then
+        lbl = n > 0 and string.format(T("邀请选中的 %d 人进我的房间 %s", "INVITE %d TO MY ROOM %s"), n, room)
+                    or string.format(T("邀请进我的房间 %s（先在上面点选，可以多选）", "INVITE TO MY ROOM %s (PICK ABOVE; MULTIPLE OK)"), room)
+        can = n > 0
+    elseif why == "none" then
+        lbl = n > 0 and string.format(T("创建房间并邀请选中的 %d 人", "OPEN A ROOM AND INVITE %d"), n)
+                    or T("创建房间并邀请（先在上面点选，可以多选）", "OPEN A ROOM AND INVITE (PICK ABOVE; MULTIPLE OK)")
+        can = n > 0
+    else
+        lbl, can = T("现在的房间不能邀请：", "THIS ROOM CANNOT INVITE: ") .. tostring(why), false
+    end
+    items[#items + 1] = { label = lbl, col = can and COL.green or COL.gray,
+        act = function() local m = ONLINE.inviteSelected(); if m then flash(m) end end }
+    if ONLINE.pendHost then items[#items + 1] = { label = T("正在开房，房间号下来后自动发邀请…", "OPENING A ROOM..."), col = COL.gray } end
+end
+
+-- 列表：编号 / 名字 / 距离 / 在不在房间里，按距离排
+function ONLINE.nearList()
+    local p1 = getP1()
+    local me = nil
+    if valid(p1) then pcall(function() me = p1:K2_GetActorLocation() end) end
+    local list = {}
+    for id, g in pairs(ONLINE.ghosts) do
+        if g.aim then
+            g.dist = me and math.sqrt((g.aim.X - me.X) ^ 2 + (g.aim.Y - me.Y) ^ 2) or nil
+            list[#list + 1] = g
+        end
+    end
+    table.sort(list, function(a, b) return (a.dist or 1e12) < (b.dist or 1e12) end)
+    return list
+end
+
+-- ---------------------------------------------------------------- 在线替身
+local function ghostHide(g, why)
+    if g.tag then G.nameTagRemove(g.tag); g.tag = nil end
+    if valid(g.pup) then PUPPOOL.hide(g.pup); out("在线模式：收起 #%s %s（%s）", tostring(g.id), tostring(g.nm or ""), why) end
+    g.pup, g.lookKey, g.mtNow = nil, nil, nil
+end
+
+function ONLINE.dropAll(why)
+    for id, g in pairs(ONLINE.ghosts) do ghostHide(g, why); ONLINE.ghosts[id] = nil end
+    ONLINE.sel = {}
+end
+
+local function hideAll(why) for _, g in pairs(ONLINE.ghosts) do ghostHide(g, why) end end
+
+-- 换世界：旧替身随旧世界没了，引用一律扔掉（不碰对象）
+function ONLINE.forgetWorld()
+    for _, g in pairs(ONLINE.ghosts) do
+        if g.tag then pcall(G.nameTagRemove, g.tag) end
+        g.tag, g.pup, g.lookKey, g.mtNow = nil, nil, nil, nil
+    end
+    ONLINE.store = {}
+end
+
+local function parseBlob(b)
+    local t = {}
+    for k, v in tostring(b or ""):gmatch("([%w_]+)=([^;]*)") do t[k] = v end
+    return t
+end
+
+-- 武器配置路径太长，发的时候 /Game/PBZContent/ 缩成 ~
+local function packPath(p) return p and (p:gsub("^/Game/PBZContent/", "~")) or "" end
+local function unpackPath(p) if not p or p == "" then return nil end return (p:gsub("^~", "/Game/PBZContent/")) end
+
+local function ghostSpawn(g)
+    local pos = { X = g.aim.X, Y = g.aim.Y, Z = g.aim.Z + 30.0 }
+    local pup = PUPPOOL.spawn(ONLINE.store, "ol" .. g.id, pos, { what = "online" })
+    if not valid(pup) then return false end
+    g.pup = pup
+    PUPPOOL.faction(pup, "Faction.Player")      -- 友方：打不到、锁不上
+    -- 不挡路：胶囊对角色（Pawn 通道）忽略，脚下照样站得住
+    pcall(function()
+        local cap = pup.CapsuleComponent
+        if valid(cap) then cap:SetCollisionResponseToChannel(2, 0) end
+    end)
+    g.cm = pup.CharacterMovement
+    g.lookKey, g.mtNow, g.yawSet = nil, nil, nil
+    if G.setYaw and g.aim.yaw then G.setYaw(pup, g.aim.yaw) end
+    out("在线模式：生成 #%s %s", tostring(g.id), tostring(g.nm or ""))
+    return true
+end
+
+-- 皮肤 / 武器：变了才换（同 1v1 替身的 §109 / 换装那套，只是不跟 NET 绑）；换完 3 秒补一次（替身蓝图可能按本机存档刷回去）
+local function ghostDress(g, tn)
+    local lk = g.look
+    if not lk then return end
+    local key = table.concat({ lk.of or "", lk.wc or "", lk.ws or "", lk.ar or "" }, "|")
+    if key == g.lookKey and not (g.lookAgain and tn >= g.lookAgain) then return end
+    local first = key ~= g.lookKey
+    g.lookKey, g.lookAgain = key, first and (tn + 3.0) or nil
+    local L = G.LO
+    if not L then return end
+    local o = L.decodeOutfitStr and L.decodeOutfitStr(lk.of) or nil
+    if not o and lk.of then
+        local a, b, c = tostring(lk.of):match("^([%w_%-]+):([%d%-]+):([01%-])$")
+        if a then
+            o = { outfit = (L.outfitOk and L.outfitOk(a)) and a or nil, skin = tonumber(b) }
+            if c == "1" then o.hat = true elseif c == "0" then o.hat = false end
+        end
+    end
+    if o and (o.outfit or o.skin) and L.applyOutfit then pcall(L.applyOutfit, g.pup, o.outfit, o.skin, o.hat) end
+    local cwc = g.pup["Character Weapons Component"]
+    if valid(cwc) and L.config then
+        local function put(slot, path)
+            path = unpackPath(path)
+            if not path or (L.heldConfig and L.heldConfig(g.pup, slot, cwc) == path) then return end
+            local cfg, why = L.config(path)
+            if not cfg then
+                if why == "pending" then g.lookAgain = tn + 0.5 end      -- 配置里的技能还没加载完：0.5 秒后再试
+                return
+            end
+            local idx = 0
+            pcall(function() idx = math.max(cwc:GetCurrentWeaponIndex(slot, false) or 0, 0) end)
+            pcall(function() cwc:SetSlotWeapon(slot, idx, cfg) end)
+        end
+        if L.slot then put(L.slot(), lk.wc) end
+        if L.slotShachi then put(L.slotShachi(), lk.ws) end
+        if lk.ar == "1" or lk.ar == "0" then pcall(function() cwc:SetArmed(L.slot(), lk.ar == "1") end) end
+    end
+    if first then out("在线模式：#%s 换外观 %s / %s", tostring(g.id), tostring(lk.of), tostring(lk.wc)) end
+end
+
+local function ghostPos(g, tn)
+    local a = g.aim
+    if tn - (g.posAt or -1e9) < ONLINE.POS_EVERY then return end
+    g.posAt = tn
+    local ok, cur = pcall(function() return g.pup:K2_GetActorLocation() end)
+    if not ok or not cur then return end
+    local age = math.min(math.max(tn - a.at, 0), 0.5)
+    local tx, ty = a.X + a.vx * age, a.Y + a.vy * age
+    local dx, dy = tx - cur.X, ty - cur.Y
+    local vx, vy
+    if dx * dx + dy * dy > ONLINE.SNAP ^ 2 or math.abs(a.Z - cur.Z) > 300.0 then
+        pcall(function() g.pup:K2_SetActorLocation({ X = tx, Y = ty, Z = a.Z + 20.0 }, false, {}, true) end)
+        vx, vy = a.vx, a.vy
+    else
+        vx, vy = a.vx + dx * 2.0, a.vy + dy * 2.0
+        local sp = math.sqrt(vx * vx + vy * vy)
+        if sp > 1200.0 then vx, vy = vx / sp * 1200.0, vy / sp * 1200.0 end
+    end
+    if valid(g.cm) then pcall(function() local vz = g.cm.Velocity.Z; g.cm.Velocity = { X = vx, Y = vy, Z = vz } end) end
+    local sp = math.sqrt(vx * vx + vy * vy)
+    g.feed = sp > 30.0 and { dir = { X = vx / sp, Y = vy / sp, Z = 0.0 }, scale = math.min(1.0, sp / 600.0) } or nil
+    if a.yaw and (not g.yawSet or math.abs((a.yaw - g.yawSet + 180) % 360 - 180) > 3.0) and G.setYaw then
+        g.yawSet = a.yaw
+        G.setYaw(g.pup, a.yaw)
+    end
+end
+
+local function ghostMontage(g, tn)
+    local mt = g.aim.mt or ""
+    if mt == (g.mtNow or "") then return end
+    if mt == "" then
+        -- 对方没在放了：自己这边还在放就掐掉（不留着循环动作）
+        g.mtEmptyAt = g.mtEmptyAt or tn
+        if tn - g.mtEmptyAt > 0.3 then
+            if G.cutMontage then pcall(G.cutMontage, g.pup) end
+            g.mtNow = ""
+        end
+        return
+    end
+    g.mtEmptyAt = nil
+    if tn - ONLINE.mtAt < ONLINE.MT_GAP then return end
+    ONLINE.mtAt = tn
+    g.mtNow = mt
+    local asset = G.montageByName and G.montageByName(mt) or nil
+    if asset and valid(asset) then pcall(G.playOn, g.pup, asset) end
+end
+
+local function placeTag(g, pc, hide)
+    if not g.tag then
+        g.tag = G.nameTagNew(pc, false)
+        if not g.tag then return end
+    end
+    G.nameTagSet(g.tag, (g.nm ~= "" and g.nm) or ("#" .. tostring(g.id)))
+    local ok, l = pcall(function() return g.pup:K2_GetActorLocation() end)
+    G.nameTagPlace(g.tag, pc, (ok and l and not hide) and { X = l.X, Y = l.Y, Z = l.Z + ONLINE.TAG_UP } or nil)
+end
+
+-- 联机程序回的附近玩家 / 邀请（ol_in.txt 变了才解析）
+local function readIn(tn)
+    local rev = PIPE.rev and PIPE.rev["ol_in.txt"] or 0
+    if rev == ONLINE.rev then
+        -- 联机程序只在内容变了才换 ol_in.txt：对方站着不动 / 在房间里（每秒报一次、内容不变）时这里收不到新的一份，
+        -- 但他还在名单里。名单里的人照样算"刚见过"，不然 3 秒后被当成走了（替身一闪一闪、房间里的人从邀请列表消失）
+        for id in pairs(ONLINE.listed or {}) do local g = ONLINE.ghosts[id]; if g then g.seen = tn end end
+        return
+    end
+    ONLINE.rev = rev
+    ONLINE.listed = {}
+    local body = PIPE.blob and PIPE.blob["ol_in.txt"] or ""
+    local n, invs = 0, {}
+    for line in body:gmatch("[^\n]+") do
+        local id, b = line:match("^p%d+=(%d+)\t(.*)$")
+        if id and n < ONLINE.MAX then
+            n = n + 1
+            local t = parseBlob(b)
+            local x, y, z = tonumber(t.x), tonumber(t.y), tonumber(t.z)
+            if x and y and z then
+                local g = ONLINE.ghosts[id] or { id = id }
+                ONLINE.ghosts[id] = g
+                g.nm = t.nm or ""
+                g.seen = tn
+                ONLINE.listed[id] = true
+                g.inRoom = t.r == "1"
+                g.aim = { X = x, Y = y, Z = z, vx = tonumber(t.vx) or 0, vy = tonumber(t.vy) or 0, yaw = tonumber(t.yw), mt = t.mt or "", at = tn }
+                if t.of or t.wc or t.ws then     -- 外观每 2 秒才带一次：合并记住
+                    g.look = g.look or {}
+                    if t.of then g.look.of = t.of end
+                    if t.wc then g.look.wc = t.wc end
+                    if t.ws then g.look.ws = t.ws end
+                    if t.ar then g.look.ar = t.ar end
+                end
+            end
+        end
+        if line:sub(1, 1) == "s" then sayIn(line) end
+        local from, room, name, at = line:match("^i%d+=(%d+)\t([%w_%-]+)\t([^\t]*)\t(%d+)$")
+        if from then invs[#invs + 1] = { from = from, room = room, name = (name ~= "" and name) or ("#" .. from), stamp = at } end
+        local sent, seq = line:match("^inv=(%-?%d+)@(%d+)$")
+        if sent and ONLINE.invWait and seq ~= ONLINE.invSeqSeen then
+            ONLINE.invSeqSeen = seq
+            local k = tonumber(sent) or 0
+            flash(k > 0 and string.format(T("邀请已送到 %d 人（等对方确认）", "INVITE DELIVERED TO %d"), k)
+                or T("邀请没送到（对方走远了 / 关了「附近」）", "INVITE NOT DELIVERED (MOVED AWAY / NEARBY OFF)"))
+            ONLINE.invWait = nil
+        end
+    end
+    -- 收到的邀请：新的提示一次；拒绝过的不再列
+    local keep = {}
+    for _, inv in ipairs(invs) do
+        local k = inv.from .. "|" .. inv.room
+        if not (ONLINE.dismissed and ONLINE.dismissed[k]) then
+            local old
+            for _, x in ipairs(ONLINE.invites) do if x.from == inv.from and x.room == inv.room then old = x end end
+            inv.at = old and old.at or tn
+            keep[#keep + 1] = inv
+            if not ONLINE.seenInv[k .. "|" .. inv.stamp] then
+                ONLINE.seenInv[k .. "|" .. inv.stamp] = true
+                out("在线模式：%s 邀请进房间 %s", inv.name, inv.room)
+                notice(string.format(T("%s 邀请你进房间", "%s INVITES YOU TO A ROOM"), inv.name),
+                    T("按 Home → 标题栏「附近」→ 加入（10 分钟内）", "HOME → TITLE BAR NEARBY → JOIN (WITHIN 10 MIN)"), 5.0)
+            end
+        end
+    end
+    ONLINE.invites = keep
+end
+
+-- 本机这一包
+local function myBlob(p1, lb, room)
+    local ok, l = pcall(function() return p1:K2_GetActorLocation() end)
+    if not ok or not l then return nil end
+    local yaw = 0
+    pcall(function() yaw = p1:K2_GetActorRotation().Yaw end)
+    local vx, vy = 0, 0
+    pcall(function() local v = p1:GetVelocity(); vx, vy = v.X, v.Y end)
+    local area = G.mapName and G.mapName(p1) or nil
+    if not area or area == "" then return nil end
+    local mt = room and "" or (G.montageOf and G.montageOf(p1) or "")
+    local b = string.format("nm=%s;x=%d;y=%d;z=%d;yw=%d;vx=%d;vy=%d;mt=%s", clean(lb.name), math.floor(l.X), math.floor(l.Y), math.floor(l.Z),
+        math.floor(yaw), math.floor(vx), math.floor(vy), clean(mt))
+    if room then b = b .. ";r=1" end
+    ONLINE.nSent = ONLINE.nSent + 1
+    if not room and ONLINE.nSent % ONLINE.LOOK_EVERY == 1 then
+        local L = G.LO
+        if L then
+            local of = L.encodeOutfit and L.encodeOutfit(p1) or nil
+            if not of and L.outfitOf then
+                local o = L.outfitOf(p1)
+                if o then of = string.format("%s:%s:%s", (L.outfitOk and L.outfitOk(o.outfit)) and o.outfit or "-", o.skin and tostring(o.skin) or "-", o.hat == true and "1" or o.hat == false and "0" or "-") end
+            end
+            if of then b = b .. ";of=" .. clean(of) end
+            local okW, wc = pcall(L.heldConfig, p1, L.slot and L.slot() or nil)
+            if okW and wc then b = b .. ";wc=" .. clean(packPath(wc)) end
+            local okS, ws = pcall(L.heldConfig, p1, L.slotShachi and L.slotShachi() or nil)
+            if okS and ws then b = b .. ";ws=" .. clean(packPath(ws)) end
+            local okA, ar = pcall(L.armed, p1)
+            if okA and ar ~= nil then b = b .. ";ar=" .. (ar and "1" or "0") end
+        end
+    end
+    return string.format("on=1\narea=%s\nx=%d\ny=%d\nb=%s\n", clean(area), math.floor(l.X / 100), math.floor(l.Y / 100), b)
+end
+
+-- 主循环每拍（世界稳了之后）
+function ONLINE.tick(p1, tn)
+    ONLINE.ensurePage()
+    local lb = lobby(tn)
+    local why = ONLINE.blocked(lb)
+    local act = why == ""
+    local room = act and inRoom(lb)
+    local show = act and not room
+    if act ~= ONLINE.active then
+        ONLINE.active = act
+        if not act then
+            if PIPE and PIPE.on then PIPE.putUp("ol_out.txt", "on=0\n") end
+            ONLINE.dropAll(why == "off" and "关掉了" or ("暂停：" .. why))
+            ONLINE.invites, ONLINE.pendHost, ONLINE.saySeen = {}, nil, {}
+            out("在线模式：暂停（%s）", why == "off" and "关" or why)
+        else
+            out("在线模式：开始")
+        end
+    end
+    if show ~= ONLINE.show then
+        ONLINE.show = show
+        if act and not show then hideAll("进房间了"); out("在线模式：在房间里，只报位置供邀请") end
+    end
+    ONLINE.pause = act and "" or why
+    if not act then return end
+    -- 为了邀请开的房：房间号下来就发；等太久放弃
+    local ph = ONLINE.pendHost
+    if ph then
+        local r = ONLINE.roomForInvite(lb)
+        if r and lb.role == "host" then
+            ONLINE.pendHost = nil
+            sendInvite(r, ph.ids, lb)
+            flash(string.format(T("房间 %s 开好了，已向 %d 人发出邀请", "ROOM %s READY, INVITED %d"), r, #ph.ids))
+        elseif tn - ph.at > ONLINE.HOST_WAIT then
+            ONLINE.pendHost = nil
+            flash(T("开房没成功，邀请没发（看看联机面板的提示）", "COULD NOT OPEN A ROOM, NO INVITES SENT"), COL.orange)
+            out("在线模式：等房间号超时（%s / %s），邀请没发", tostring(lb.role), tostring(lb.room))
+        end
+    end
+    if tn - ONLINE.sentAt >= (room and ONLINE.ROOM_EVERY or ONLINE.SEND_EVERY) then
+        ONLINE.sentAt = tn
+        local text = myBlob(p1, lb, room)
+        if text then PIPE.putUp("ol_out.txt", text) end
+        if PIPE.poll then PIPE.poll() end
+    end
+    readIn(tn)
+    local pc = G.getP1PC and G.getP1PC() or nil
+    local hide = UIM and UIM.hideMod and UIM.hideMod() or false
+    for id, g in pairs(ONLINE.ghosts) do
+        if tn - (g.seen or -100) > ONLINE.GONE_SEC then
+            ghostHide(g, "走远 / 关了")
+            ONLINE.ghosts[id] = nil
+            ONLINE.sel[id] = nil
+        elseif not show or g.inRoom then
+            if g.pup then ghostHide(g, show and "对方进房间了" or "我在房间里") end
+        else
+            if not valid(g.pup) and tn >= (g.retryAt or 0) then
+                g.retryAt = tn + 2.0
+                ghostSpawn(g)
+            end
+            if valid(g.pup) then
+                local okD, errD = pcall(function()
+                    ghostPos(g, tn)
+                    if g.feed then g.pup:AddMovementInput(g.feed.dir, g.feed.scale, true) end
+                    ghostMontage(g, tn)
+                    ghostDress(g, tn)
+                    if valid(pc) then placeTag(g, pc, hide) end
+                end)
+                if not okD then
+                    g.errN = (g.errN or 0) + 1
+                    if g.errN <= 3 then out("!! 在线模式：驱动 #%s 出错：%s", tostring(id), tostring(errD)) end
+                    if g.errN >= 30 then ghostHide(g, "连续出错"); ONLINE.ghosts[id] = nil end
+                end
+            end
+        end
+    end
+    -- 过期的邀请
+    for i = #ONLINE.invites, 1, -1 do
+        if tn - ONLINE.invites[i].at > ONLINE.INV_KEEP then ONLINE.dropInvite(ONLINE.invites[i]) end     -- 记成处理过：联机程序那边晚一点删时不再列回来
+    end
+end
+
+ONLINE.init()
+return ONLINE
+end

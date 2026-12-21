@@ -481,6 +481,12 @@ local function factory(env)
     function T.step(tn)
         tn=finite(tn) and tn or clock()
         for peer,s in pairs(streams) do if tn-s.at>10 then streams[peer]=nil end end
+        -- 12-21 实测 2.2 ms/秒：T.ready() 每次逐张读背包表，而真实转移默认关、账本里没有要发的。先看账本（纯 Lua），没有待发的就不读背包
+        local todo=false
+        for _,r in pairs(J.all()) do
+            if (not r.grant or r.role=="source") and (r.phase=="offered" or r.phase=="accepted" or r.phase=="committed" or r.phase=="grant_pending") then todo=true; break end
+        end
+        if not todo then return true end
         if not T.ready() then return false end
         for k,r in pairs(J.all()) do
             if scope(r) and (not r.grant or r.role=="source") then

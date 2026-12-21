@@ -261,8 +261,82 @@ M.CHESTS = {
 M.CHESTS_OPEN = true
 
 M.WEAPON_UPGRADE_TAG = "UI.VisibilityTag.WeaponUpgrade"
-M.UI_TAGS = { M.WEAPON_UPGRADE_TAG, "UI.VisibilityTag.Accessory", "UI.VisibilityTag.MedicineUpgrade" }
+M.UI_TAGS = { M.WEAPON_UPGRADE_TAG, "UI.VisibilityTag.Accessory", "UI.VisibilityTag.MedicineUpgrade", "UI.VisibilityTag.Shop" }      -- 12-21 用户"铃铛里的商店也默认打开"：加 Shop
 -- roy、real 是 J.decode 出来的整份存档；把 real 的剧情状态拷进 roy（就地改），返回统计
+-- 生成自 DT_ShopTable（BuyShop.XiaoZhang / BuyShop.XiGu 全部区域的货）
+M.SHOP_UNLOCK = { "fjzl.藏身处小张.第一次对话之后", "ljc.藏身处小张.第一次对话之后", "pz.藏身处小张.第一次对话之后", "mgxl.藏身处小张.第一次对话之后", "xsd.藏身处小张.第一次对话之后" }
+M.SHOP_ITEMS = {
+    ["BuyShop.XiaoZhang"] = {
+        { "FJZL_XiaoZhang_Weapon_Material_01", 12 }, { "FJZL_XiaoZhang_Weapon_Material_04", 12 }, { "FJZL_XiaoZhang_Weapon_Material_07", 12 }, { "FJZL_XiaoZhang_Weapon_Material_10", 36 },
+        { "FJZL_XiaoZhang_Weapon_Material_13", 6 }, { "FJZL_XiaoZhang_Weapon_Material_16", 6 }, { "FJZL_XiaoZhang_Weapon_Material_19", 6 }, { "FJZL_XiaoZhang_Weapon_Material_22", 6 },
+        { "FJZL_XiaoZhang_Ac_Material_1", 1 }, { "FJZL_XiaoZhang_Ac_Tang", 1 }, { "FJZL_XiaoZhang_Ac_Double", 1 }, { "FJZL_XiaoZhang_Return_Weapon_1", 2 },
+        { "FJZL_XiaoZhang_Return_ShaqiWeapon_1", 2 }, { "FJZL_XiaoZhang_Item_Traversing", 2 }, { "LJC_XiaoZhang_Weapon_Material_01", 24 }, { "LJC_XiaoZhang_Weapon_Material_04", 24 },
+        { "LJC_XiaoZhang_Weapon_Material_07", 24 }, { "LJC_XiaoZhang_Weapon_Material_10", 48 }, { "LJC_XiaoZhang_Weapon_Material_13", 24 }, { "LJC_XiaoZhang_Weapon_Material_16", 24 },
+        { "LJC_XiaoZhang_Weapon_Material_19", 24 }, { "LJC_XiaoZhang_Weapon_Material_22", 24 }, { "LJC_XiaoZhang_Weapon_Material_25", 24 }, { "LJC_XiaoZhang_Ac_Material_1", 2 },
+        { "LJC_XiaoZhang_Ac_Material_4", 1 }, { "LJC_XiaoZhang_Return_Weapon_1", 2 }, { "LJC_XiaoZhang_Return_ShaqiWeapon_1", 2 }, { "LJC_XiaoZhang_I_060002", 1 },
+        { "LJC_XiaoZhang_Item_Traversing", 2 }, { "PZ_XiaoZhang_Weapon_Material_01", 24 }, { "PZ_XiaoZhang_Weapon_Material_04", 24 }, { "PZ_XiaoZhang_Weapon_Material_07", 24 },
+        { "PZ_XiaoZhang_Weapon_Material_10", 40 }, { "PZ_XiaoZhang_Weapon_Material_13", 24 }, { "PZ_XiaoZhang_Weapon_Material_16", 24 }, { "PZ_XiaoZhang_Weapon_Material_19", 24 },
+        { "PZ_XiaoZhang_Weapon_Material_22", 24 }, { "PZ_XiaoZhang_Weapon_Material_25", 24 }, { "PZ_XiaoZhang_Weapon_Material_02", 12 }, { "PZ_XiaoZhang_Weapon_Material_05", 12 },
+        { "PZ_XiaoZhang_Weapon_Material_08", 12 }, { "PZ_XiaoZhang_Weapon_Material_11", 36 }, { "PZ_XiaoZhang_Weapon_Material_14", 6 }, { "PZ_XiaoZhang_Weapon_Material_17", 6 },
+        { "PZ_XiaoZhang_Weapon_Material_20", 6 }, { "PZ_XiaoZhang_Weapon_Material_23", 6 }, { "PZ_XiaoZhang_Weapon_Material_26", 6 }, { "PZ_XiaoZhang_Ac_Material_1", 2 },
+        { "PZ_XiaoZhang_Ac_Material_4", 1 }, { "PZ_XiaoZhang_Medi_Material_1", 2 }, { "PZ_XiaoZhang_Medi_Material_2", 2 }, { "PZ_XiaoZhang_TU_05003", 1 },
+        { "PZ_XiaoZhang_Return_Weapon_1", 3 }, { "PZ_XiaoZhang_Return_ShaqiWeapon_1", 3 }, { "PZ_XiaoZhang_I_060002", 1 }, { "PZ_XiaoZhang_Item_Traversing", 3 },
+        { "MGH_XiaoZhang_Weapon_Material_13", 12 }, { "MGH_XiaoZhang_Weapon_Material_16", 12 }, { "MGH_XiaoZhang_Weapon_Material_19", 12 }, { "MGH_XiaoZhang_Weapon_Material_22", 12 },
+        { "MGH_XiaoZhang_Weapon_Material_25", 12 }, { "MGH_XiaoZhang_Weapon_Material_02", 24 }, { "MGH_XiaoZhang_Weapon_Material_05", 24 }, { "MGH_XiaoZhang_Weapon_Material_08", 24 },
+        { "MGH_XiaoZhang_Weapon_Material_11", 72 }, { "MGH_XiaoZhang_Weapon_Material_14", 12 }, { "MGH_XiaoZhang_Weapon_Material_17", 12 }, { "MGH_XiaoZhang_Weapon_Material_20", 12 },
+        { "MGH_XiaoZhang_Weapon_Material_23", 12 }, { "MGH_XiaoZhang_Weapon_Material_26", 12 }, { "MGH_XiaoZhang_Ac_Material_1", 3 }, { "MGH_XiaoZhang_Ac_Material_4", 1 },
+        { "MGH_XiaoZhang_Medi_Material_1", 2 }, { "MGH_XiaoZhang_Medi_Material_2", 2 }, { "MGH_XiaoZhang_Medi_Material_3", 1 }, { "MGH_XiaoZhang_Return_Weapon_1", 5 },
+        { "MGH_XiaoZhang_Return_ShaqiWeapon_1", 5 }, { "XL_XiaoZhang_I_060002", 1 }, { "MGH_XiaoZhang_Item_Traversing", 5 }, { "XSSL_XiaoZhang_Weapon_Material_03", 12 },
+        { "XSSL_XiaoZhang_Weapon_Material_06", 12 }, { "XSSL_XiaoZhang_Weapon_Material_09", 12 }, { "XSSL_XiaoZhang_Weapon_Material_12", 12 }, { "XSSL_XiaoZhang_Weapon_Material_15", 12 },
+        { "XSSL_XiaoZhang_Weapon_Material_18", 12 }, { "XSSL_XiaoZhang_Weapon_Material_21", 12 }, { "XSSL_XiaoZhang_Weapon_Material_24", 12 }, { "XSSL_XiaoZhang_Weapon_Material_27", 12 },
+        { "XSSL_XiaoZhang_Ac_Material_1", 4 }, { "XSSL_XiaoZhang_Ac_Material_4", 2 }, { "XSSL_XiaoZhang_Medi_Material_2", 4 }, { "XSSL_XiaoZhang_Medi_Material_3", 2 },
+        { "XSSL_XiaoZhang_Return_Weapon_1", 5 }, { "XSSL_XiaoZhang_Return_ShaqiWeapon_1", 5 }, { "XSSL_XiaoZhang_Weapon_Material_02", 36 }, { "XSSL_XiaoZhang_Weapon_Material_05", 36 },
+        { "XSSL_XiaoZhang_Weapon_Material_08", 36 }, { "XSSL_XiaoZhang_Weapon_Material_11", 72 }, { "XSSL_XiaoZhang_Weapon_Material_14", 20 }, { "XSSL_XiaoZhang_Weapon_Material_17", 20 },
+        { "XSSL_XiaoZhang_Weapon_Material_20", 20 }, { "XSSL_XiaoZhang_Weapon_Material_23", 20 }, { "XSSL_XiaoZhang_Weapon_Material_26", 20 }, { "XSSL_XiaoZhang_Item_Traversing", 5 },
+    },
+    ["BuyShop.XiGu"] = {
+        { "Xigu_HuoLang_Weapon_Material_01", 6 }, { "Xigu_HuoLang_Weapon_Material_04", 6 }, { "Xigu_HuoLang_Weapon_Material_07", 6 }, { "Xigu_HuoLang_Weapon_Material_10", 12 },
+        { "Xigu_HuoLang_Weapon_Material_13", 3 }, { "Xigu_HuoLang_Weapon_Material_16", 3 }, { "Xigu_HuoLang_Weapon_Material_19", 3 }, { "Xigu_HuoLang_Weapon_Material_22", 3 },
+        { "Weapon_Material_02", 2 }, { "Weapon_Material_05", 2 }, { "Weapon_Material_08", 2 }, { "Weapon_Material_11", 3 },
+        { "Weapon_Material_14", 1 }, { "Weapon_Material_17", 1 },
+    },
+}
+
+-- 12-21 用户"商店里没东西卖"：铃铛商店只列 ShopSystem.HasShopTags 里的店，庞镇号这项是空的（真实进度靠剧情事件开店、货也是那时填的）。
+-- 每次进庞镇 / 挑战存档：开 小张 / 溪谷货郎 两家店、解锁标签补齐、每样货补到表里的满数（买光了下一局又满）
+function M.fillShop(roy)
+    local ss = child(roy, "ShopSystem", J.obj)
+    local want = J.arr()
+    for g in pairs(M.SHOP_ITEMS) do J.push(want, g) end
+    local n = unionArr(child(ss, "HasShopTags", J.arr), want)
+    local ul = J.arr()
+    for _, t in ipairs(M.SHOP_UNLOCK) do J.push(ul, t) end
+    n = n + unionArr(child(ss, "UnLockShopTags", J.arr), ul)
+    local map = child(ss, "ShopItemMap", J.arr)
+    local now = (os and os.date) and os.date("%Y.%m.%d-%H.%M.%S") or "2026.12.21-00.00.00"
+    for g, items in pairs(M.SHOP_ITEMS) do
+        local grp
+        for i = 1, map.n do
+            if J.isObj(map[i]) and J.get(map[i], "ShopGroupTag") == g then grp = map[i] end
+        end
+        if not grp then grp = J.obj(); J.set(grp, "ShopGroupTag", g); J.set(grp, "Items", J.arr()); J.push(map, grp) end
+        local arr = child(grp, "Items", J.arr)
+        local have = {}
+        for i = 1, arr.n do if J.isObj(arr[i]) then have[J.get(arr[i], "ItemID")] = arr[i] end end
+        for _, it in ipairs(items) do
+            local e = have[it[1]]
+            if not e then
+                e = J.obj(); J.set(e, "ItemID", it[1]); J.set(e, "CurrentAmount", num("0"))
+                J.set(e, "DateTime", now); J.set(e, "bHasRedPoint", true); J.push(arr, e)
+            end
+            local cur = J.get(e, "CurrentAmount")
+            cur = J.isNum(cur) and tonumber(cur.raw) or tonumber(cur) or 0
+            if cur < it[2] then J.set(e, "CurrentAmount", num(tostring(it[2]))); n = n + 1 end
+        end
+    end
+    return n
+end
+
 function M.merge(roy, real)
     local st = {}
     local epR, epS = child(roy, "EventPipeline", J.obj), child(real, "EventPipeline")
@@ -330,7 +404,7 @@ function M.merge(roy, real)
     end
     -- 11-30 用户："菜单里的『强化武器』一直能用"：铃铛菜单的强化武器按钮外面套着 PBZVisibilityBorder，
     -- 看 UIVisibilityManager.ActivateTags 里有没有 UI.VisibilityTag.WeaponUpgrade（真实进度 8 个标签，庞镇新号只有 WeaponSnapSoul）。
-    -- 只补这一个，别的菜单解锁（商店 / 饰品 / 药 / 地图进阶）不动；不管真实进度有没有都补
+    -- 地图进阶不动；不管真实进度有没有都补
     local vis = child(child(roy, "UIVisibilityManager", J.obj), "ActivateTags", J.arr)
     -- 12-01 用户"铃铛里的饰品和药瓶升级也要打开"：再补饰品（Accessory）/ 药瓶升级（MedicineUpgrade）
     local want = J.arr()
@@ -338,6 +412,8 @@ function M.merge(roy, real)
     st.uiTags = unionArr(vis, want)
     if not st.sample and st.uiTags > 0 then st.sample = M.WEAPON_UPGRADE_TAG end      -- 只补了这个标签时也等写盘再读档
     if not st.sample and st.chestSample then st.sample = st.chestSample end           -- 只改了宝箱时也等写盘再读档
+    st.shop = M.fillShop(roy)
+    if not st.sample and st.shop > 0 then st.sample = "BuyShop.XiaoZhang" end         -- 只补了商店时也等写盘再读档
     if not st.sample and (st.bells or 0) > 0 then                                     -- 只补了钟时也等写盘再读档
         local ids = J.get(bR, "ActivateBellIDs")
         if J.isArr(ids) and ids.n > 0 then st.sample = ids[ids.n] end
@@ -515,10 +591,10 @@ function M.newCharacterString(realStr, now, pos)
 end
 
 function M.describe(st)
-    return string.format("剧情标签 +%d、流程标签 +%d、流程节点 +%d、剧情物件 %d / 站位 %d、数据层 %d、关卡物件 %d、地图锁 +%d / 锁组 %d、任务进度 %s、教程 +%d、菜单解锁（强化武器 / 饰品 / 药瓶升级）+%d、宝箱设成开过 +%d、钟设成激活过 +%d、高潮天赋树熄掉 %d 格",
+    return string.format("剧情标签 +%d、流程标签 +%d、流程节点 +%d、剧情物件 %d / 站位 %d、数据层 %d、关卡物件 %d、地图锁 +%d / 锁组 %d、任务进度 %s、教程 +%d、菜单解锁（强化武器 / 饰品 / 药瓶升级 / 商店）+%d、宝箱设成开过 +%d、钟设成激活过 +%d、高潮天赋树熄掉 %d 格、商店补货 %d 样",
         st.tags or 0, st.flowTags or 0, st.nodes or 0, st.comps or 0, st.owners or 0, st.layers or 0, st.actors or 0,
         st.locks or 0, st.lockMaps or 0, st.narrative and "拷了" or "没拷", st.tutorials or 0, st.uiTags or 0, st.chests or 0, st.bells or 0,
-        st.climax or 0)
+        st.climax or 0, st.shop or 0)
 end
 
 return M

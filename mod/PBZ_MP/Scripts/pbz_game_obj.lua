@@ -160,6 +160,17 @@ local function getP1()
     return nil
 end
 
+-- 【适配】当前世界：从玩家1 角色取（getP1 有缓存，只读一个指针）；拿不到才退回 UEHelpers.GetWorld()
+-- 12-21 实测：UEHelpers.GetWorld() 每次都 FindAllOf("PlayerController")，一次约 3 ms；里武林寻路 / 地图块数每秒调好几次
+function E.world()
+    local p = getP1()
+    if p then
+        local ok, w = pcall(function() return p:GetWorld() end)
+        if ok and valid(w) then return w end
+    end
+    return UEHelpers.GetWorld()
+end
+
 -- 【适配】替身：ST.secondPC.Pawn / ST.secondPawn（v0.13.0 起是 SpawnActor + AIController）
 local function puppet()
     if valid(ST.secondPC) then

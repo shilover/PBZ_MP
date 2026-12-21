@@ -37,6 +37,7 @@ MP.rule = RULE
 MP.cfg = { size = 4, lives = 1, tl = 300, mode = "duel", teams = 0, buffs = 1, siege = 1, duelRot = "loser", rotv = 2, ai = 0, far = "auto" }     -- §295 观众上限不在这里：用房间设置"观战 / 排队人数上限"（联机程序的 maxspec）
 MP.SIZES, MP.LIVES, MP.TLS = { 3, 4, 5, 6, 8, 10, 12 }, { 1, 2, 3, 5 }, { 120, 180, 300, 600 }
 local ST_NAME = { idle = "没开打", cd = "倒计时", fight = "交手中", ["end"] = "打完了" }
+MP.ST_NAME_EN = { idle = "IDLE", cd = "COUNTDOWN", fight = "IN MATCH", ["end"] = "FINISHED" }      -- 12-17：面板显示用
 
 local function ses() return ctx.session and ctx.session() or {} end
 -- 12-01 用户："只观战关着，准备时提示我要关只观战"：从"观战"进的房（session mpwatch=1）进房时已经转成 MP.myWatch = true（MP.wire 里 §324），
@@ -325,7 +326,16 @@ function MP.hostModes(T_)
                       or m == "duel" and T_("1v1 对决", "1V1 DUEL")
                       or m == "score" and T_("积分赛", "SCORE ATTACK")
                       or T_("单局淘汰", "ELIMINATION")
-        list[#list + 1] = { key = m, title = title }
+        -- 12-21 玩法自己的二级菜单（钩子 hostSubs(T) → { key, title, sub, last, size, preset }；里武林 = 挑战 / 六十六天 / 收集）
+        local x = MODEX.of(m)
+        local hf = x and type(x.hooks) == "table" and x.hooks.hostSubs or nil
+        local subs
+        if type(hf) == "function" then
+            local okh, r = pcall(hf, T_)
+            if okh and type(r) == "table" and #r > 0 then subs = r
+            elseif not okh then out("!! 开房菜单：玩法 %s 的二级菜单出错 %s", m, tostring(r)) end
+        end
+        list[#list + 1] = { key = m, title = title, subs = subs }
     end
     for _, m in ipairs(MP.HOST_ORDER) do add(m) end
     for _, m in ipairs(MP.MODES_GAME) do add(m) end
@@ -397,6 +407,17 @@ function MP.headButton(T_)
     return nil
 end
 function MP.tagRefresh() notifyMpTag() end
+-- 12-21 开房二级菜单选了一项：先切玩法、再跑这项的预设；返回这间房的人数（档位外的只这间房用，不存）
+function MP.hostSub(mode, e)
+    if not MP.setMode(mode) then return nil end
+    if type(e) == "table" and type(e.preset) == "function" then
+        local okp, err = pcall(e.preset)
+        if not okp then out("!! 开房菜单 %s/%s：预设出错 %s", tostring(mode), tostring(e.key), tostring(err)) end
+    end
+    local size = type(e) == "table" and tonumber(e.size) or nil
+    if size and size >= 2 and size <= 12 then return size end
+    return MP.cfg.size
+end
 function MP.setMode(m)
     if not MP.modeKnown(m) then return false end
     if MP.cfg.mode ~= m then MP.cfgStep("mode", { m }) end     -- 只有一项的列表 = 直接设成它（同一套存盘 / 对决开关 / AI 清零）
@@ -409,26 +430,26 @@ function MP.stepMode()
 end
 
 nameOf = function(pid)
-    if pid == myPid() then return "你" end
+    if pid == myPid() then return T("你", "You") end
     local s = NETP.side[pid]
-    if s and s.nick and s.nick ~= "" then return aiPrefixed(pid, s.nick) .. "（" .. pid .. "号）" end
+    if s and s.nick and s.nick ~= "" then return aiPrefixed(pid, s.nick) .. T("（" .. pid .. "号）", " (#" .. pid .. ")") end
     local mpl = ses().mpl or ""
     if ctx and ctx.roster and ctx.roster.nick then     -- 12-08 §522 3g 名单串取昵称走基础包 ROSTER（同下面）；老基础包没有 = 下面照旧
         local nm = ctx.roster.nick(mpl, pid)
-        if nm then return aiPrefixed(pid, nm) .. "（" .. pid .. "号）" end
+        if nm then return aiPrefixed(pid, nm) .. T("（" .. pid .. "号）", " (#" .. pid .. ")") end
     else
     for idStr, nm in mpl:gmatch("(%d+):([^,]*)") do
-        if tonumber(idStr) == pid and nm ~= "" then return aiPrefixed(pid, nm) .. "（" .. pid .. "号）" end
+        if tonumber(idStr) == pid and nm ~= "" then return aiPrefixed(pid, nm) .. T("（" .. pid .. "号）", " (#" .. pid .. ")") end
     end
     end
-    if MP.isAiPid(pid) then return "[AI] " .. pid .. "号" end
-    return pid .. "号"
+    if MP.isAiPid(pid) then return "[AI] " .. T(pid .. "号", "#" .. pid) end
+    return T(pid .. "号", "#" .. pid)
 end
 
 -- 血条名字：对局里带剩余命数（多条命时）/ 出局 / 积分赛 k/d / 两队前缀
 local function renameBars()
     for pid, s in pairs(NETP.side) do
-        local base = (s.nick and s.nick ~= "") and (aiPrefixed(pid, s.nick) .. "（" .. pid .. "号）")
+        local base = (s.nick and s.nick ~= "") and (aiPrefixed(pid, s.nick) .. T("（" .. pid .. "号）", " (#" .. pid .. ")"))
                      or (MP.isAiPid(pid) and ("[AI] " .. pid .. "号") or (pid .. "号"))
         local prefix = ""
         if inMatch() and MP.teamsOn(RULE.teams) and RULE.teamOf then

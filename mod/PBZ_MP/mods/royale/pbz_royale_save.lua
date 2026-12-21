@@ -261,8 +261,17 @@ function S.copySlot(src, dst)
         pcall(function() v = r:get() end)
         if v == false then error("JsonSaveToDisk false") end
     end)
-    out("庞镇存档：%s 复制到 %s：%s", src, dst, okC and "成功" or ("!! " .. tostring(err)))
+    if not okC and S.busyErr(err) then
+        out("庞镇存档：%s 复制到 %s：存档系统正忙（上一次还在写盘），1 秒后再写", src, dst)
+    else
+        out("庞镇存档：%s 复制到 %s：%s", src, dst, okC and "成功" or ("!! " .. tostring(err)))
+    end
     return okC
+end
+-- 12-17：存档系统正忙（上一次写盘还没完）的那种失败——会自动 1 秒后重试，不算报错（ReplaceSaveString 返回 1 / JsonSaveToDisk false）
+function S.busyErr(err)
+    local e = tostring(err or "")
+    return e:find("ReplaceSaveString 1", 1, true) ~= nil or e:find("JsonSaveToDisk false", 1, true) ~= nil
 end
 
 -- 剧情 = 已完成（11-30 用户，pbz_royale_story.lua）：读庞镇存档前把真实进度的剧情状态拷进去。
@@ -330,7 +339,10 @@ function S.applyStory(why, slot)
         out("庞镇存档：剧情设成已完成（%s）：%s；%d → %d 字节", tostring(why), STORY.describe(st), #royStr, #merged)
         S.logPos(pos, st)
     end)
-    if not okA then out("!! 庞镇存档：剧情设成已完成没做成（%s）：%s", tostring(why), tostring(err)) end
+    if not okA then
+        if S.busyErr(err) then out("庞镇存档：存档系统正忙（上一次还在写盘），1 秒后再写剧情（%s）", tostring(why))
+        else out("!! 庞镇存档：剧情设成已完成没做成（%s）：%s", tostring(why), tostring(err)) end
+    end
     out("庞镇存档：剧情合并用了 %.2f 秒", os.clock() - t0)
     return okA, sample, spawn
 end
@@ -367,7 +379,10 @@ function S.writeNewCharacter(why)
         out("庞镇存档：新号直接拼好写进 %s（%s）：%s；%d 字节", S.ROYALE, tostring(why), STORY.describe(st), #newStr)
         S.logPos(pos, st)
     end)
-    if not okW then out("!! 庞镇存档：新号没拼成（%s）：%s", tostring(why), tostring(err)) end
+    if not okW then
+        if S.busyErr(err) then out("庞镇存档：存档系统正忙（上一次还在写盘），1 秒后再写新号（%s）", tostring(why))
+        else out("!! 庞镇存档：新号没拼成（%s）：%s", tostring(why), tostring(err)) end
+    end
     out("庞镇存档：拼新号用了 %.2f 秒", os.clock() - t0)
     return okW, sample, spawn
 end

@@ -508,18 +508,22 @@ namespace ForNet
         }
 
         // 12-11 里武林挑战：交一局的战绩（签名、收到 RACK 前每 3 秒重发，最多 10 分钟）
-        public void SubmitChallenge(string sc, string b, string e, string m, string sec, string lv, string k = "1", string mate = "", string mateNick = "")
+        public void SubmitChallenge(string sc, string b, string e, string m, string sec, string lv, string k = "1", string mate = "", string mateNick = "", string rid = "")
         {
             Func<string, string> num = x => { long v; return long.TryParse((x ?? "").Trim(), out v) && v >= 0 ? v.ToString() : "0"; };
             var rb = new byte[6];
             RandomNumberGenerator.Fill(rb);
             var run = Hex(rb);
-            var board = (k ?? "").Trim() == "2" ? "c2" : "c";     // 12-11 双人榜 = c2（旧服务器不看这一项，照旧进单人榜）
+            var kk = (k ?? "").Trim();
+            var board = kk == "2" ? "c2" : kk == "3" ? "c66" : "c";     // 12-11 双人榜 = c2；12-21 六十六天榜 = c66（旧服务器不看这一项，照旧进单人榜）     // 12-11 双人榜 = c2（旧服务器不看这一项，照旧进单人榜）
             // 12-11 用户"双人榜一队一行"：双人榜多带一项队友 = <排位身份>~<昵称>（服务器按两人记一行；新服务器按字段数认，旧客户端照旧 12 项）
             var mp = System.Text.RegularExpressions.Regex.IsMatch(mate ?? "", "^[0-9a-fA-F]{1,16}$") ? mate : "";
             var mn = System.Text.RegularExpressions.Regex.Replace(mateNick ?? "", "[|~\t\r\n]", " ").Trim();
             if (mn.Length > 24) mn = mn.Substring(0, 24);
-            if (board == "c2" && (mp.Length > 0 || mn.Length > 0))
+            var rd = System.Text.RegularExpressions.Regex.IsMatch(rid ?? "", "^[0-9a-fA-F]{1,16}$") ? rid : "";
+            if (board == "c66" && rd.Length > 0)      // 12-21 六十六天一局会交好几次（倒下 / 弃权 / 离开）：带这局的编号，服务器按它数局数
+                Queue("chal", run, "c", "RCHAL", Pid, "", run, board, num(sc), num(b), num(e), num(m), num(sec), num(lv), "r~" + rd);
+            else if (board == "c2" && (mp.Length > 0 || mn.Length > 0))
                 Queue("chal", run, "c", "RCHAL", Pid, "", run, board, num(sc), num(b), num(e), num(m), num(sec), num(lv), mp + "~" + mn);
             else
                 Queue("chal", run, "c", "RCHAL", Pid, "", run, board, num(sc), num(b), num(e), num(m), num(sec), num(lv));
@@ -529,7 +533,7 @@ namespace ForNet
         public void RequestChalTop(int page, int board = 1)
         {
             if (page < 1) page = 1;
-            Raw("PBZS|RCTOP|" + page + "|" + Pid + "|" + (board == 2 ? "2" : "1"));
+            Raw("PBZS|RCTOP|" + page + "|" + Pid + "|" + (board == 2 ? "2" : board == 3 ? "3" : "1"));
         }
 
         // 挑战排行榜走普通回话键（不带 _，基底原样写进 lobby.txt 的 x.ranked.<键>），不经基底的排位 API

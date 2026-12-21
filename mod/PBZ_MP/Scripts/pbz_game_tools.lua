@@ -84,7 +84,7 @@ function LO.pathLen(from, to, gap, gapZ)
         pcall(function() navCDO = StaticFindObject("/Script/NavigationSystem.Default__NavigationSystemV1") end)
         if not valid(navCDO) then navCDO = nil; return nil end
     end
-    local world = UEHelpers and UEHelpers.GetWorld()
+    local world = (E.world and E.world()) or (UEHelpers and UEHelpers.GetWorld())      -- 12-21 见 E.world
     if not valid(world) then return nil end
     local tx, ty, tz = to.x or to.X, to.y or to.Y, to.z or to.Z
     local ok, path = pcall(function() return navCDO:FindPathToLocationSynchronously(world, from, { X = tx, Y = ty, Z = tz }, nil, nil) end)

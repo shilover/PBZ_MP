@@ -1248,21 +1248,24 @@ function MS.reviveMobs(epoch)
     epoch = tonumber(epoch)
     if not BOX__.active or not epoch or epoch <= (MS.reviveEpoch or 0) then return 0 end
     MS.reviveEpoch = epoch
-    local base, n, e = epoch * MS.REVIVE_GEN, 0, 0
+    local base, n, e, changed = epoch * MS.REVIVE_GEN, 0, 0, 0
     for _, d in pairs(BOX__.defs) do
         if not d.boss and not d.placeholder and d.dead and d.gen < base then
             d.dead, d.killer, d.rewarded, d.lastHitBy = false, nil, nil, nil
+            if d.boss or d.comp then MS.bossVer = (MS.bossVer or 0) + 1 end
             d.frac, d.owner, d.gen, d.st, d.heardAt = MS.FRAC, 0, base, nil, nil
             d.x, d.y, d.z = d.hx or d.x, d.hy or d.y, d.hz or d.z
             d.revive = epoch
+            if MS.recForEpoch(d, epoch) then changed = changed + 1 end      -- 12-21 用户"复活换怪"：种子 + 第几次复活 + 编号重新抽（全怪物池）
             n = n + 1
             if d.elite then e = e + 1 end
         end
     end
-    log("庞镇生存（小怪复活）：第 %d 次，%d 只刷怪点复活（其中精英 %d），有人走近再生成", epoch, n, e)
+    log("庞镇生存（小怪复活）：第 %d 次，%d 只刷怪点复活（其中精英 %d，重新抽种类 %d），有人走近再生成", epoch, n, e, changed)
     return n
 end
 function MS.reset(epoch, mid)
+    MS.bossVer = (MS.bossVer or 0) + 1
     MS.stop()
     BOX__.pathCache = {}
     MS.reviveEpoch = 0

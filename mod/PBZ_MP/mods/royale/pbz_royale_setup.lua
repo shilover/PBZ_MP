@@ -37,6 +37,9 @@ if not okTD or type(TIERS_DATA) ~= "table" then
     out("!! 庞镇生存（难度）：pbz_royale_tiers.lua 读不到（%s），四档难度只有名字，名单 / 掉落照旧", tostring(TIERS_DATA))
     TIERS_DATA = nil
 end
+-- 12-17 用户"英文版 Boss 名字还是中文"：游戏 Game.locres 里同一文本键的英文名（pbz_royale_names_en.lua）
+local okNE, NAMES_EN = pcall(require, "pbz_royale_names_en")
+if not okNE or type(NAMES_EN) ~= "table" then NAMES_EN = {} end
 local okTR, mkTier = pcall(require, "pbz_royale_tier")
 local TIER = okTR and type(mkTier) == "function" and mkTier(TIERS_DATA) or nil
 if not TIER then out("!! 庞镇生存（难度）：pbz_royale_tier.lua 读不到（%s）", tostring(mkTier)) end
@@ -76,6 +79,11 @@ local RUN_SEC, CHALLENGE_SEC, FINAL_SEC = 1200, 180, 900
 -- 12-01 用户四档难度单子（docs/ROYALE_TIERS.md §2，四档都改）：3 / 6 / 9 / 12 分钟各一个本档的非守关 Boss，15 分钟湮灭 Boss，18 分钟那个去掉
 ROY.WAVE_SEC = CHALLENGE_SEC
 ROY.CHALLENGES = 10      -- 12-01 用户：普通 Boss 固定每 3 分钟一个、最多 10 个（= 点位 11 个留一个给湮灭 Boss），之后的时间留给玩家 PvP
+-- 怪物 / Boss 显示名：英文界面用游戏自己的英文名，查不到照旧中文
+function ROY.dispName(zh)
+    if zh == nil then return nil end
+    return T(zh, NAMES_EN[zh] or zh)
+end
 function ROY.waveTimes(t0)
     local t = {}
     if ROY.infinite and ROY.infinite() then return t end      -- 12-03 无限时长：不排固定时间表，按 3 分钟一跳现排（ROY.infStep）
@@ -194,11 +202,12 @@ ROY.STREAM = STREAM
 ROY.STREAM_READ_SEC, ROY.STREAM_SETTLE, ROY.STREAM_FALLBACK = 1.0, 0.5, 30.0
 function ROY.levelCount()
     if ROY.levelCountFn then return ROY.levelCountFn() end
-    if G.levelCount then return G.levelCount() end      -- 12-08 §521 2c 适配层同一份
+    local p1 = ROY.here and ROY.here() or nil      -- 12-21：给自己角色，适配层从它取世界（不走 UEHelpers 的全局搜索）
+    if G.levelCount then return G.levelCount(p1) end      -- 12-08 §521 2c 适配层同一份
     local okU, UEH = pcall(require, "UEHelpers")
     if not okU or type(UEH) ~= "table" or type(UEH.GetWorld) ~= "function" then return nil end
     local n
-    pcall(function() local w = UEH.GetWorld(); if valid(w) then n = w.Levels:GetArrayNum() end end)
+    pcall(function() local w = (p1 and p1:GetWorld()) or UEH.GetWorld(); if valid(w) then n = w.Levels:GetArrayNum() end end)
     return tonumber(n)
 end
 function ROY.streamStep(tn)
@@ -252,7 +261,21 @@ local function idOk(s) return type(s) == "string" and s:match("^[%w_]+$") ~= nil
 -- 开局只有木剑 + 3 次药；掉落 / 强化 / PvP 缴获都只进局内背包（临时配装），不碰真背包和存档。
 local ACC_NAME, ACC_IDS = {}, {}
 for _, a in ipairs(DATA.ACCS or {}) do ACC_NAME[a.id] = a.name; ACC_IDS[#ACC_IDS + 1] = a.id end
+-- 显示名（kind = weapon / shachi / accessory / medicine；12-21 遗物拾取提示也用）
+function ROY.itemName(kind, id)
+    if kind == "accessory" then return ROY.dispName(ACC_NAME[id]) or id end      -- 12-17：英文界面显示英文名
+    if kind == "medicine" then return ROY.dispName(ROY.MED_NAME and ROY.MED_NAME[id]) or id end   -- 12-17：药以前没有名字表，显示的是内部编号
+    return ROY.dispName((DATA.NAMES or {})[id]) or id
+end
 local ACC_POOL = ACC_IDS
+-- 12-17：药的中文名（catalog.json，17 种全）；英文界面由 ROY.dispName 按中文名查 pbz_royale_names_en
+ROY.MED_NAME = {
+    Hulu = "药葫芦", GuiShen = "归神汤", RongQi = "容器维护液体", NingFengDan = "凝锋丹",
+    Medicine_Duration = "慈花甘露", Medicine_Recover = "不尽水", Medicine_ResistanceElement = "青蛇药剂",
+    Medicine_Interrupt = "幽冥鬼药", Medicine_ShachiAttack = "杀气溶血催化剂", Medicine_AdditionalRecover = "济生神药",
+    KuYe = "苦叶露", FeiJiu = "沸酒酿", Medicine_Ghost = "幻体灵药", Medicine_Element = "法事药酒",
+    Medicine_UltimateCharge = "长生饮", JinJiHeJi = "禁忌合剂", Medicine_Attack = "悲鸣药",
+}
 local okK, mkKit = pcall(require, "pbz_royale_kit")
 local KIT_G = setmetatable({
     -- 11-29：背包子系统 HasWeapon(ID, 是主武器)；新号开局看看有没有木剑
@@ -281,20 +304,19 @@ local KIT = okK and type(mkKit) == "function" and mkKit({
         if not ok then return nil end
         return r      -- 12-10：别写 ok and r or nil，r = false（没有）会被变成 nil（读不到）
     end,
-    itemName = function(kind, id)
-        if kind == "accessory" then return ACC_NAME[id] or id end
-        return (DATA.NAMES or {})[id] or id
-    end,
+    itemName = function(kind, id) return ROY.itemName(kind, id) end,
+    dispName = function(zh) return ROY.dispName(zh) end,
     grant = function(kind, id, n) return ROY.grantLocal and ROY.grantLocal(kind, id, n or 1) end,      -- 新号模式：掉落直接进游戏背包
     -- 11-30 新号模式掉落（docs/ROYALE_KIT.md §6）：材料 / 黑石 / 记忆之花的数量、药有没有、尘埃、暗源、天赋
     count = function(id) return ROY.propCount and ROY.propCount(id) end,
     medOwned = function(id) return ROY.medOwned and ROY.medOwned(id) end,
+    tierRemove = function() return TIER and TIER.POOL_REMOVE or {} end,      -- 12-22 隐藏 Boss 从全部兵器里挑时，各自 Boss 专属的不给
     dust = function(n) return ROY.addDust and ROY.addDust(n) end,
     spirit = function() return ROY.spiritAdd and ROY.spiritAdd(ROY.ELITE_SPIRIT, "掉落") end,
     talentHave = function() return ROY.talentHave and ROY.talentHave() end,
     talentApply = function(n) return ROY.talentSet and ROY.talentSet(n, true) end,
     -- 宝箱开出来 = 杀一只精英（11-30 用户）：精英那份暗源也给
-    eliteSpirit = function(why, title) return ROY.eliteSpirit and ROY.eliteSpirit(why, title) end,
+    eliteSpirit = function(why, title, extra, sec) return ROY.eliteSpirit and ROY.eliteSpirit(why, title, extra, sec) end,
     talentRemove = function(n) return ROY.talentSet and ROY.talentSet(n, false) end,
     tierRule = function() return ROY.tierRule and ROY.tierRule() end,      -- 12-01 四档难度：一到三档的掉落规则
     attrKeep = function(why, onlyMissing) return ROY.attrRefresh and ROY.attrRefresh(why, onlyMissing) end,
@@ -611,7 +633,7 @@ local function directPlace(sp, why, p1)
     if not ok or placed == false then return false end
     ROY.placed = true
     out("庞镇生存（出生点）：%s → 直接摆到出生点 %d「%s」（%.0f, %.0f, %.0f）", why or "归位", sp.idx, sp.name or "?", sp.X, sp.Y, sp.Z)
-    if ctx.notice then ctx.notice(T("里武林（随机PvPvE） · 出发", "HIDDEN WULIN - GO"), string.format(T("出生点：%s", "SPAWN: %s"), sp.name or "?"), 3.0) end
+    if ctx.notice then ctx.notice(T("里武林 · 出发", "HIDDEN WULIN - GO"), string.format(T("出生点：%s", "SPAWN: %s"), ROY.dispName(sp.name) or "?"), 3.0) end
     return true
 end
 local function vetoOn()
@@ -648,7 +670,7 @@ local function placeMe(why)
             ROY.placed = true
             out("庞镇生存（出生点）：读档就在出生点 %d「%s」（离传送点 %.1f 米），不用再传", sp.idx, sp.name or "?", d0 / 100.0)
             if ROY.sweepWorld then ROY.sweepWorld("到出生点") end
-            if ctx.notice then ctx.notice(T("里武林（随机PvPvE） · 出发", "HIDDEN WULIN - GO"), string.format(T("出生点：%s", "SPAWN: %s"), sp.name or "?"), 3.0) end
+            if ctx.notice then ctx.notice(T("里武林 · 出发", "HIDDEN WULIN - GO"), string.format(T("出生点：%s", "SPAWN: %s"), ROY.dispName(sp.name) or "?"), 3.0) end
             return true
         end
     end
@@ -672,7 +694,7 @@ local function placeMe(why)
             sp.key or "?", level, sp.X, sp.Y, sp.Z, sp.yaw or 0.0,
             accepted and "游戏接下了，等加载" or ("!! " .. tostring(okT and err or res) .. "，改成直接摆人"))
         if not accepted then return directPlace(sp, why, p1) end
-        if ctx.notice then ctx.notice(T("里武林（随机PvPvE） · 传送中", "HIDDEN WULIN - TRAVELLING"), string.format(T("出生点：%s", "SPAWN: %s"), sp.name or "?"), 3.0) end
+        if ctx.notice then ctx.notice(T("里武林 · 传送中", "HIDDEN WULIN - TRAVELLING"), string.format(T("出生点：%s", "SPAWN: %s"), ROY.dispName(sp.name) or "?"), 3.0) end
         return false
     end
     if not tp.ok then return directPlace(sp, why, p1) end
@@ -685,7 +707,7 @@ local function placeMe(why)
         out("庞镇生存（出生点）：游戏传送到了出生点 %d「%s」（离传送点 %.1f 米，用时 %.1f 秒，换图回调 %d 次）", sp.idx, sp.name or "?",
             d / 100.0, tn - tp.at, tp.loads or 0)
         if ROY.sweepWorld then ROY.sweepWorld("到出生点") end
-        if ctx.notice then ctx.notice(T("里武林（随机PvPvE） · 出发", "HIDDEN WULIN - GO"), string.format(T("出生点：%s", "SPAWN: %s"), sp.name or "?"), 3.0) end
+        if ctx.notice then ctx.notice(T("里武林 · 出发", "HIDDEN WULIN - GO"), string.format(T("出生点：%s", "SPAWN: %s"), ROY.dispName(sp.name) or "?"), 3.0) end
         return true
     end
     if tn - tp.at < ROY.TP_WAIT then return false end
@@ -702,8 +724,43 @@ end
 
 -- 掉落进背包时弹不弹游戏自己的"获得物品"展示（12-03 用户：怪多时被展示卡住容易死 → 默认不弹，只用模组提示）
 ROY.GAME_POPUP = false
+-- 12-17 用户"新药发下来是 0 个、用完的状态"：PushMedicineToInventory 加的条目次数 0 → 补满到上限
+function ROY.medFill(id)
+    local bp = backpack()
+    if not (bp and idOk(id)) then return false end
+    local ok, r = pcall(function()
+        local ent = bp.MedicineInfos:Find(FName(id)):get()
+        local mx = math.max(1, tonumber(ent.MaxTime) or 1)
+        ent:SetCurrentTime(mx)
+        pcall(function() ent:SetDisplayTime(mx) end)
+        return tonumber(ent.CurrentTime) == mx and mx or nil
+    end)
+    out("庞镇生存（掉落）：新药 %s 次数补满 → %s", id, ok and tostring(r) or ("失败：" .. tostring(r)))
+    if KIT and KIT.potionUi then KIT.potionUi() end
+    if KIT and KIT.potionIconRestore then KIT.potionIconRestore(id) end
+    return ok and r ~= nil
+end
+-- 12-17 用户"新饰品和新药同时获得时，饰品装备界面只有介绍没有装备按钮，游戏卡住"→"获得新饰品不弹界面"：
+-- PushAccessoryToInventory 没有"弹不弹"参数，游戏一定弹拾取界面 W_pickupgear_C（新饰品 / 新药 / 兵器共用）。
+-- 给完饰品 3 秒内看到它激活着就调它自己的 DeactivateWidget 关掉（游戏内实测：关掉后 HUD 回来、人能走）
+ROY.PICKUP_CLOSE_SEC = 3
+function ROY.pickupCloseStep()
+    local untilT = ROY.pickupCloseUntil
+    if not untilT then return end
+    if os.clock() > untilT then ROY.pickupCloseUntil = nil; return end
+    if type(FindAllOf) ~= "function" then return end
+    for _, w in ipairs(FindAllOf("W_pickupgear_C") or {}) do
+        local act = false
+        pcall(function() act = w:IsActivated() == true end)
+        if act then
+            local ok, err = pcall(function() w:DeactivateWidget() end)
+            out("庞镇生存（掉落）：关掉游戏的拾取界面（新饰品不弹）→ %s", ok and "关了" or ("失败：" .. tostring(err)))
+        end
+    end
+end
 local function grantLocal(kind, id, count)
     if not idOk(id) then return false end
+    if kind ~= "prop" and ROY.CORPSE and ROY.CORPSE.invalidate then ROY.CORPSE.invalidate("掉落 " .. tostring(id)) end      -- 12-21 背包变了：墓"能不能拿"重算
     local bp = backpack()
     if not bp then return false end
     count = math.max(1, math.floor(tonumber(count) or 1))
@@ -713,8 +770,17 @@ local function grantLocal(kind, id, count)
         ok = safe(function() return bp:AddWeaponItem(FName(id), kind == "weapon", ROY.GAME_POPUP == true, false, false) end)
     elseif kind == "accessory" then
         ok = safe(function() return bp:PushAccessoryToInventory(FName(id), false) end)
+        ROY.pickupCloseUntil = os.clock() + ROY.PICKUP_CLOSE_SEC
+        pcall(ROY.pickupCloseStep)
     elseif kind == "medicine" then
-        ok = safe(function() return bp:PushMedicineToInventory(FName(id), false) end)
+        -- 12-17 实测（游戏 build 26936481）：这个函数现在要 3 个参数（多了一个布尔），传 2 个直接报错 → 新药一次都没发出去过。
+        -- 先按 3 个传，旧版游戏报参数个数不对再按 2 个
+        ok = safe(function()
+            local okN, r = pcall(function() return bp:PushMedicineToInventory(FName(id), false, false) end)
+            if okN then return r end
+            return bp:PushMedicineToInventory(FName(id), false)
+        end)
+        if ROY.medOwned(id) == true then ROY.medFill(id) end
     else
         -- 11-30：道具加完读回数量核对；拿掉过、条目还在、数量 0 的加不上（书页实测过）→ 直接把数量写上去
         -- 11-30 用户"能弹出游戏内的提示么，就像获得武器一样"：AddPropsByMap(表, true) 会弹游戏自己的获得物品界面（商店买东西走的就是它；

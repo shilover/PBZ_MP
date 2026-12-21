@@ -10,7 +10,7 @@ local MPS = M.use("multi")
 if not (MPS and MPS.addMode) then error("多人 mod 没有提供 multi.addMode（版本对不上？）") end
 
 -- 本目录的模块只经 M.require 载入（不进 package.path）；庞镇模块之间互相 require 用的名字在这里登记
-for _, name in ipairs({ "pbz_royale_data", "pbz_royale_journal", "pbz_royale_engine", "pbz_royale_transfer", "pbz_royale_boss", "pbz_royale_kit", "pbz_royale_chest", "pbz_royale_points", "pbz_royale_mobsync", "pbz_royale_teams", "pbz_royale_story", "pbz_royale_save", "pbz_royale_tier", "pbz_royale_tiers", "pbz_royale" }) do
+for _, name in ipairs({ "pbz_royale_data", "pbz_royale_journal", "pbz_royale_engine", "pbz_royale_transfer", "pbz_royale_boss", "pbz_royale_kit", "pbz_royale_chest", "pbz_royale_points", "pbz_royale_mobsync", "pbz_royale_teams", "pbz_royale_story", "pbz_royale_save", "pbz_royale_tier", "pbz_royale_tiers", "pbz_royale_names_en", "pbz_royale_corpse", "pbz_royale" }) do
     local moduleName = name
     package.preload[moduleName] = function() return M.require(moduleName) end
 end
@@ -21,12 +21,12 @@ if type(mk) ~= "function" then error("pbz_royale.lua 没有返回构造函数") 
 -- 12-01：v2 写的是"临时换木剑、不写进存档"，现在是单独的庞镇存档，按实际改写（ver 3，会重新问一次）
 local ROYALE_TEXT = {
     royale = { ver = 3,
-        zh = { "装了里武林（随机PvPvE）玩法时，多人房里开这个玩法：会先存好你的真实进度，切换到单独的庞镇存档（新角色）来打，结束后切回；庞镇存档里拿到的材料 / 装备只留在庞镇存档，不进你的真实进度。你被其他玩家击败时，你身上装着的兵器编号会发给击败你的玩家（他得到一份，你不损失）；分数、Boss 的位置、血量和出招也会在房里同步。",
+        zh = { "装了里武林玩法时，多人房里开这个玩法：会先存好你的真实进度，切换到单独的庞镇存档（新角色）来打，结束后切回；庞镇存档里拿到的材料 / 装备只留在庞镇存档，不进你的真实进度。你被其他玩家击败时，你身上装着的兵器编号会发给击败你的玩家（他得到一份，你不损失）；分数、Boss 的位置、血量和出招也会在房里同步。",
                "为了能在断线 / 崩溃后对账，转移记录写在本机联机目录的日志文件里（mp.txt.royale-journal.0 / .1）；联机程序会按存档目录名（不读存档内容）算一串本机存档身份，只写进本机的 session.txt，不发给任何人。" },
-        en = { "With Hidden Wulin (Random PvPvE) installed, in a multiplayer room running this mode: your real progress is saved first and you play on a separate Royale save (a new character), switching back afterwards; items found there stay in the Royale save and never enter your real progress. When another player defeats you, the ids of your equipped weapons are sent to them (they get a copy, you keep yours); scores, Boss positions, health and moves are also synced in the room.",
+        en = { "With Hidden Wulin installed, in a multiplayer room running this mode: your real progress is saved first and you play on a separate Royale save (a new character), switching back afterwards; items found there stay in the Royale save and never enter your real progress. When another player defeats you, the ids of your equipped weapons are sent to them (they get a copy, you keep yours); scores, Boss positions, health and moves are also synced in the room.",
                "To reconcile after a disconnect / crash, transfer records are kept in a journal in your local net folder (mp.txt.royale-journal.0 / .1); the lobby program derives a local save identity from the save folder name (save contents are not read), writes it only to your local session.txt and never sends it to anyone." } },
 }
-local ROYALE_PRIVACY_TITLE = { royale = { "里武林（随机PvPvE）", "Hidden Wulin (Random PvPvE)" } }
+local ROYALE_PRIVACY_TITLE = { royale = { "里武林", "Hidden Wulin" } }
 local UIS = M.use("ui")
 if UIS and UIS.addConsent then UIS.addConsent({ key = "royale", title = ROYALE_PRIVACY_TITLE.royale, text = ROYALE_TEXT.royale, withMp = true }, M.name) end
 if UIS and UIS.addRoomTag then UIS.addRoomTag("royale", "[生存]", "[ROYALE]") end
@@ -38,13 +38,13 @@ ROY.rankedSvc = function() local ok, r = pcall(M.use, "ranked"); return ok and t
 -- 12-02 庞镇生存页（人人可用：规则说明 / 脱困 / 庞镇存档）：房间面板里"庞镇生存…"进来（ROY.tools），返回首页
 local toolsPage
 if UIS and UIS.addPage and UIS.go and ROY.toolsItems then
-    toolsPage = UIS.addPage({ id = "tools", title = "里武林（随机PvPvE）", titleEn = "HIDDEN WULIN (RANDOM PvPvE)", room = true, back = "main",
+    toolsPage = UIS.addPage({ id = "tools", title = "里武林", titleEn = "HIDDEN WULIN", room = true, back = "main",
                               build = function(items, T) ROY.toolsItems(items, T) end }, M.name)
     if toolsPage then ROY.openTools = function() UIS.go(toolsPage) end; ROY.toolsPageId = toolsPage end
 end
 -- 12-01 规则说明页（像武林盟主的规则说明）：庞镇生存页第一行进来，返回回到庞镇生存页
 if UIS and UIS.addPage and UIS.go and ROY.rulesItems then
-    local rulesPage = UIS.addPage({ id = "rules", title = "里武林（随机PvPvE）规则", titleEn = "HIDDEN WULIN (RANDOM PvPvE) RULES", room = true,
+    local rulesPage = UIS.addPage({ id = "rules", title = "里武林规则", titleEn = "HIDDEN WULIN RULES", room = true,
                                     back = toolsPage or "main",
                                     build = function(items, T) ROY.rulesItems(items, T) end }, M.name)
     if rulesPage then ROY.openRules = function() UIS.go(rulesPage) end end
@@ -76,6 +76,14 @@ end
 -- 12-01 用户：卡地形时传送到最近的铃铛（不是开发工具，一直绑着）
 if M.keys and M.keys.bind and Key and Key.NUM_NINE and ROY.unstuck then
     M.keys.bind(Key.NUM_NINE, function() ROY.unstuck("小键盘 9") end, "庞镇：脱困（恢复操作 + 传送到最近的铃铛）")
+end
+-- 12-17 测试掉落键：只在启动时有 royale_testdrop_on.txt 才绑（F3 精英 / F4 宝箱 / F5 Boss / F6 湮灭 Boss），开发工具开着时让给开发键
+if not ROY.DEV_TOOLS and ROY.testDropOn and ROY.testDropOn() and M.keys and M.keys.bind and Key then
+    M.keys.bind(Key.F3, function() ROY.testDrop("elite", "F3") end, "庞镇：测试掉落 精英")
+    M.keys.bind(Key.F4, function() ROY.testDrop("chest", "F4") end, "庞镇：测试掉落 宝箱")
+    M.keys.bind(Key.F5, function() ROY.testDrop("boss", "F5") end, "庞镇：测试掉落 Boss")
+    M.keys.bind(Key.F6, function() ROY.testDrop("final", "F6") end, "庞镇：测试掉落 湮灭 Boss")
+    M.log("测试掉落键已绑：F3 精英 / F4 宝箱 / F5 Boss / F6 湮灭 Boss")
 end
 -- ROY.DEV_TOOLS（pbz_royale.lua，默认关）：开了才绑下面这些开发键、开开发循环（刷怪点光柱靠它跑）
 if ROY.DEV_TOOLS and M.keys and M.keys.bind and Key and ROY.markPoint then

@@ -6,6 +6,7 @@
 --   2f 观战 / 倒计时挂的游戏无敌效果路径（四份一样的字符串）→ LO.INV_GE
 return function(P__)
 local out, LO, valid, try = P__.out, P__.LO, P__.valid, P__.try
+local E = P__.E      -- 12-21 E.world（老接线没传 = nil，照旧走 UEHelpers）
 
 -- 剧情演出用的游戏无敌（CharacterState.Stand.Invulnerable.Debug）：倒计时（§173）、旧版观战（§223.2）、多人观战（§461）、里武林复活都挂它
 LO.INV_GE = "/Game/PBZContent/Blueprint/FlowGraph/GameplayEffect/GE_FlowInvulnerable.GE_FlowInvulnerable_C"
@@ -62,11 +63,21 @@ function LO.findAll(cls)
 end
 -- 世界里已经加载的地图块数（UWorld.Levels，读一个数很便宜）：门 / 宝箱 / 钟 / 自带怪随走动流式加载，块数变了才值得全图重扫。
 -- 读不到（没有 UEHelpers / 读失败）= nil，调用方照原来的定时扫
--- 【适配】UEHelpers.GetWorld().Levels:GetArrayNum()
-function LO.levelCount()
+-- 【适配】actor:GetWorld().Levels:GetArrayNum()；没给 actor 才退回 UEHelpers.GetWorld()
+-- 12-21 实测：UEHelpers.GetWorld() 每次都 FindAllOf("PlayerController")，一次约 3 ms（里武林每秒读一次 = 2.9 ms/秒）；
+-- 调用方传自己角色（同一帧已经读过）就只读一个指针
+function LO.levelCount(actor)
+    local n
+    if actor ~= nil then
+        pcall(function() local w = actor:GetWorld(); if valid(w) then n = w.Levels:GetArrayNum() end end)
+        if n ~= nil then return tonumber(n) end
+    end
+    if E and E.world then
+        pcall(function() local w = E.world(); if valid(w) then n = w.Levels:GetArrayNum() end end)
+        return tonumber(n)
+    end
     local okU, UEH = pcall(require, "UEHelpers")
     if not okU or type(UEH) ~= "table" or type(UEH.GetWorld) ~= "function" then return nil end
-    local n
     pcall(function() local w = UEH.GetWorld(); if valid(w) then n = w.Levels:GetArrayNum() end end)
     return tonumber(n)
 end

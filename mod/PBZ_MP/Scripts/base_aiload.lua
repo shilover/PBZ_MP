@@ -738,6 +738,9 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
         for _, m in ipairs(mp.hostModes(T)) do
             items[#items + 1] = { label = m.title .. (m.key == cur and T("（上次）", " (LAST)") or ""),
                                   act = function()
+                                      if m.subs and mp.hostSub then      -- 12-21 有二级菜单（里武林：挑战 / 六十六天 / 收集）先选它
+                                          NETUI.hostSubMode = m.key; NETUI.page = "hostsub"; return
+                                      end
                                       mp.setMode(m.key)
                                       NETUI.page = "main"
                                       out("联机面板：开房选玩法 %s", m.key)
@@ -745,6 +748,30 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
                                   end }
         end
         items[#items + 1] = { label = T("返回", "BACK"), act = page("main") }
+        return items
+    end
+    -- 12-21 开房二级菜单：玩法自己给的几项（里武林 = 挑战 / 六十六天 / 收集），点了按它预设再开房；返回回选玩法
+    if NETUI.page == "hostsub" then
+        local mp = BASEHOOK.mp
+        local mode = NETUI.hostSubMode
+        local entry
+        if (lb.role or "none") == "none" and mp and mp.hostModes and mp.hostSub then
+            for _, m in ipairs(mp.hostModes(T)) do if m.key == mode then entry = m end end
+        end
+        if not (entry and entry.subs) then NETUI.page = "hostmode"; return UI.netuiItems(lb, tn) end
+        items[#items + 1] = { label = entry.title .. T("：选择难度（进房后房主还能改）", ": CHOOSE (THE HOST CAN CHANGE IT LATER)"), col = COL_LABEL }
+        for _, e in ipairs(entry.subs) do
+            items[#items + 1] = { label = tostring(e.title) .. (e.sub and ("（" .. tostring(e.sub) .. "）") or "")
+                                          .. (e.last and T("（上次）", " (LAST)") or ""),
+                                  act = function()
+                                      local n = mp.hostSub(mode, e)
+                                      if not n then return end
+                                      NETUI.page = "main"
+                                      out("联机面板：开房选玩法 %s / %s", tostring(mode), tostring(e.key))
+                                      netuiCmd("mphost", "n=" .. tostring(n) .. "\n")
+                                  end }
+        end
+        items[#items + 1] = { label = T("返回", "BACK"), act = page("hostmode") }
         return items
     end
     -- 房间设置页（用户 2026-11-06"单独出个页面放房间设置"）：主机 / 没联机时点了换值，客机只看主机定的；都是下一局生效。
@@ -965,7 +992,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
                                   act = function()
                                       local nw = not w
                                       NETUI.roomWatch = nw
-                                      netuiCmd("specq", "on=" .. (nw and "1" or "0") .. "\n")
+                                      netuiCmd("specq", "on=" .. (nw and "0" or "1") .. "\n")     -- 12-21：联机程序 on=1 = 排队上场、on=0 = 只观战（以前写反了）
                                       netuiFlash(nw and T("进入方式：只观战", "ENTER AS: SPECTATE") or T("进入方式：上场", "ENTER AS: PLAY"))
                                   end }
         end
@@ -1006,7 +1033,9 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
         items[#items + 1] = { label = #allRooms == 0 and (T("房间列表", "ROOM LIST") .. " " .. NETUI.noRooms(lb, mode, tn) .. "…")
                                      or string.format(T("房间列表（%d 个，可加入 %d）…", "ROOM LIST (%d, %d OPEN)..."), #allRooms, open),
                               act = function()      -- 11-18：按当前"进入方式"显示（2 态按钮在列表页里切换）
-                                  NETUI.roomWatch = (lb.specnoq == "1")
+                                  -- 12-21 用户"进入方式默认是观战？改成加入"：每次打开列表都从"上场"开始
+                                  NETUI.roomWatch = false
+                                  if lb.specnoq == "1" then netuiCmd("specq", "on=1\n") end
                                   NETUI.openRooms()
                               end }
         local steam = mode == "bridge"     -- F4c-2：桥接方式（输入对方在外部服务里的 ID）

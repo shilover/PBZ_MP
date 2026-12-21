@@ -471,7 +471,7 @@ enter = function(st, tn, why)
             out("%s：中途进房，先观战，等房主接纳（我发 mwo=0）", MP.modeTitle(RULE.mode))
         end
         -- 12-11 用户："里武林开始的时候总能看到 开打！每人 1 条命"：扩展玩法（里武林等）的命数 / 复活按自己的规则，
-        -- RULE.lives 只是占位的 1，开始提示由扩展自己发（里武林："里武林（随机PvPvE） · 开始"），这里不再弹
+        -- RULE.lives 只是占位的 1，开始提示由扩展自己发（里武林："里武林 · 开始"），这里不再弹
         if ctx.notice and not benchedMe and not xf then
             if RULE.mode == "score" then
                 ctx.notice(T("开打！", "FIGHT!"), T("积分赛（击倒后附近复活）", "SCORE ATTACK (RESPAWN NEARBY)"), 1.5)
@@ -869,7 +869,7 @@ function MP.f1(forceParts)
             return
         end
         if MP.travelF1(tn) then return end
-        if ctx.notice then ctx.notice(T("多人对局由房主开始（不用准备）", "THE HOST STARTS THE MATCH (NO READY CHECK)"), inMatch() and ("现在：" .. (ST_NAME[RULE.st] or RULE.st)) or "", 2.0) end
+        if ctx.notice then ctx.notice(T("多人对局由房主开始（不用准备）", "THE HOST STARTS THE MATCH (NO READY CHECK)"), inMatch() and T("现在：" .. (ST_NAME[RULE.st] or RULE.st), "NOW: " .. ((MP.ST_NAME_EN or {})[RULE.st] or RULE.st)) or "", 2.0) end
         return
     end
     if inMatch() and RULE.st ~= "end" then

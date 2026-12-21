@@ -20,11 +20,11 @@ end
 -- 随 ry|cfg 第 4 项下发（客机 ROY.hostMin；旧房主不发 = 20）。湮灭 Boss 在 3/4 处（20 分钟 = 15 分钟），4 个普通 Boss 均匀排在它前面
 ROY.RUN_MIN_DEFAULT, ROY.RUN_MIN_STEP, ROY.RUN_MIN_MAX = 30, 10, 60      -- 12-03 用户：默认 20 → 30 分钟
 -- 12-03 用户"60 分钟以上增加一个无限时间模式"：分钟数 0 = 无限（面板 60 之后一档，ry|cfg 第 4 项发 0；旧版客机认不出按 30 分钟显示，
--- 收场由房主定，不影响）。无限时：不按时间结算，Boss 固定 3 分钟一跳、第 11 / 22 / … 个是湮灭 Boss（ROY.INF_FINAL_EVERY），
+-- 收场由房主定，不影响）。无限时：不按时间结算，Boss 固定 3 分钟一跳、第 10 / 20 / … 个是湮灭 Boss（ROY.INF_FINAL_EVERY，12-17 起），
 -- 没空位这一跳就不刷；每 30 分钟小怪刷怪点复活（ROY.REVIVE_SEC）
 ROY.RUN_MIN_INF = 0
 ROY.INF_RUN_SEC = 7 * 24 * 3600      -- 无限局 runSec() 给的"很大的数"（剩余时间 / 时间到这些算术照旧能用，实际不会到）
-ROY.INF_FINAL_EVERY = 11
+ROY.INF_FINAL_EVERY = 10      -- 12-17 用户：湮灭 Boss 改成第 10 个（原 11）
 ROY.REVIVE_SEC = 1800
 function ROY.validMin(m)
     m = tonumber(m)
@@ -67,8 +67,19 @@ function ROY.isChallenge(n)
     if not (TIER and TIER.isChallenge) then return false end
     return TIER.isChallenge(n or ROY.tierShown())
 end
+-- 12-21 六十六天照挑战的规则（TIER.chalRules）：时长 / 密度 / 刷怪点 / 掉落方式固定；模式固定对抗（挑战合作）
+function ROY.chalRules(n)
+    if not (TIER and TIER.chalRules) then return ROY.isChallenge(n) end
+    return TIER.chalRules(n or ROY.tierShown())
+end
+-- 这一档固定的模式：true 合作（挑战）/ false 对抗（六十六天）/ nil 房主选
+function ROY.fixedCoop(n)
+    if ROY.isChallenge(n) then return true end
+    if ROY.chalRules(n) then return false end
+    return nil
+end
 function ROY.runMin()
-    if ROY.isChallenge() then return ROY.RUN_MIN_INF end
+    if ROY.chalRules() then return ROY.RUN_MIN_INF end
     if isHost() then
         -- 12-02 用户"设置里的时间切换无效"：对局结束后 rule().mid 还是上一局的号，以前对局外也一直返回上一局锁的时长，
         -- 面板点了 cfg 在变、显示始终是旧值。锁定值只在对局进行中用，对局外按房主选的
@@ -98,7 +109,7 @@ function ROY.validChance(v)
 end
 -- 12-11 用户"挑战模式人数 / 模式 / 密度 / 刷怪点都不可改"：挑战一律默认密度 / 100%（各台按房主下发的难度算，种子一致）
 function ROY.chanceP()
-    if ROY.isChallenge() then return ROY.CHANCE_DEFAULT end
+    if ROY.chalRules() then return ROY.CHANCE_DEFAULT end
     if isHost() then
         local idle = (rule().st or "idle") == "idle" and not ROY.active()
         if not idle and ROY.roundChance and ROY.roundChanceMid == rule().mid then return ROY.roundChance end
@@ -112,7 +123,7 @@ function ROY.validSpot(v)
     return false
 end
 function ROY.spotM()
-    if ROY.isChallenge() then return ROY.SPOT_DEFAULT end
+    if ROY.chalRules() then return ROY.SPOT_DEFAULT end
     if isHost() then
         local idle = (rule().st or "idle") == "idle" and not ROY.active()
         if not idle and ROY.roundSpot and ROY.roundSpotMid == rule().mid then return ROY.roundSpot end
@@ -161,7 +172,11 @@ function ROY.mobList()
     return n and TIER.mobs(n) or {}
 end
 function ROY.bossList()
-    if not haveTiers() then return DATA.BOSSES or {} end
+    if not haveTiers() then
+        local o = {}
+        for _, b in ipairs(DATA.BOSSES or {}) do if not (TIER and TIER.BOSS_REMOVE and TIER.BOSS_REMOVE[b.id]) then o[#o + 1] = b end end
+        return o
+    end
     local n = ROY.tier()
     return n and TIER.bosses(n) or {}
 end
@@ -193,13 +208,62 @@ function ROY.bossStageLevel(stage)
     end
     return sec and ROY.mobLevel(sec) or nil
 end
--- 掉落规则（局内背包 KIT 的 tierRule）：一到三档 { n, pool, mats, bossDrop }；六十六天 / 没数据 nil = 照旧
+-- 12-15 用户"固定掉落和全随机掉落可以切换，默认都为固定掉落，快捷入口进的也是固定掉落"：
+--   固定掉落 = 一到三档原来那套（Boss 只掉自己的兵器、精英 / 宝箱抽本档随机库、材料只掉本档）；
+--   全随机 = 六十六天 / 挑战以前用的旧随机掉落表（tierRule 返回 nil）。
+--   房主定，进局锁定（ROY.roundLoot），随 ry|lt|<0/1> 每 2 秒下发（旧版不认这条、照旧按难度）；挑战模式（排行榜）固定成固定掉落
+ROY.LOOT_RANDOM_DEFAULT = false
+function ROY.lootRandom()
+    if ROY.chalRules() then return false end      -- 12-21 六十六天也只有固定掉落
+    if isHost() then
+        local idle = (rule().st or "idle") == "idle" and not ROY.active()
+        if not idle and ROY.roundLoot ~= nil and ROY.roundLootMid == rule().mid then return ROY.roundLoot end
+        if ROY.cfg.lootRandom == nil then return ROY.LOOT_RANDOM_DEFAULT end
+        return ROY.cfg.lootRandom == true
+    end
+    if ROY.hostLoot == nil then return ROY.LOOT_RANDOM_DEFAULT end
+    return ROY.hostLoot == true
+end
+function ROY.lootText(rnd, en)
+    if rnd == nil then rnd = ROY.lootRandom() end
+    if rnd then return en and "FULLY RANDOM" or "全随机掉落" end
+    return en and "FIXED" or "固定掉落"
+end
+-- 掉落规则（局内背包 KIT 的 tierRule）：固定掉落 { n, pool, mats, bossDrop }；全随机 / 没数据 nil = 旧随机表
+--   六十六天 / 挑战选固定掉落时精英 / 宝箱用三档合起来的库、材料也三档都掉（12-17）；Boss 掉自己的兵器不分档
 function ROY.tierRule()
     if not haveTiers() then return nil end
+    if ROY.lootRandom() then return nil end
     local n = ROY.tier()
-    if not (n and TIER.native(n)) then return nil end
-    return { n = n, pool = TIER.pool(n) or {}, mats = TIER.mats(n) or {}, bossDrop = function(id) return TIER.bossDrop(n, id) end,
+    if not n then return nil end
+    local pool, matsByTier
+    local chal = ROY.chalRules(n) or nil      -- 12-21：挑战 / 六十六天（榕树之心几率不同）
+    if not TIER.native(n) then
+        local k = TIER.listTier and TIER.listTier(n)
+        if not (k and TIER.native(k)) then return nil end
+        n = k
+        pool = ROY.allTierPool()      -- 12-17 用户：六十六天 / 挑战的固定掉落用三档合起来的库，确保都拿得到
+        matsByTier = { TIER.mats(1) or {}, TIER.mats(2) or {}, TIER.mats(3) or {} }      -- 12-17 用户：材料也三档都掉（数量按各自那档）
+    end
+    return { n = n, pool = pool or TIER.pool(n) or {}, mats = TIER.mats(n) or {}, matsByTier = matsByTier, chal = chal,
+             bossDrop = function(id) return TIER.bossDrop(n, id) end,
              eliteDrop = function(id) return TIER.eliteDrop(n, id) end }
+end
+-- 三档随机库合起来（去重，按档顺序）
+function ROY.allTierPool()
+    if ROY._allPool then return ROY._allPool end
+    local all, seen = {}, {}
+    for t = 1, 3 do
+        for kind, ids in pairs(TIER.pool(t) or {}) do
+            all[kind] = all[kind] or {}
+            seen[kind] = seen[kind] or {}
+            for _, id in ipairs(ids) do
+                if not seen[kind][id] then seen[kind][id] = true; all[kind][#all[kind] + 1] = id end
+            end
+        end
+    end
+    ROY._allPool = all
+    return all
 end
 -- 房主：这一局锁定难度（新一局 / 换了房主还没锁）
 function ROY.lockTier(why)
@@ -207,7 +271,7 @@ function ROY.lockTier(why)
     if not (ROY.roundMin and ROY.roundMinMid == rule().mid) then      -- 12-01 对局时长：换了房主接着用这局收到的
         local m = (ROY.hostMin and ROY.hostMinMid == rule().mid and ROY.validMin(ROY.hostMin)) and ROY.hostMin
                   or (ROY.validMin(ROY.cfg.minutes) and ROY.cfg.minutes) or ROY.RUN_MIN_DEFAULT
-        if ROY.isChallenge(ROY.tier() or ROY.cfg.tier) then m = ROY.RUN_MIN_INF end      -- 12-11 挑战模式：固定无限
+        if ROY.chalRules(ROY.tier() or ROY.cfg.tier) then m = ROY.RUN_MIN_INF end      -- 12-11 挑战 / 12-21 六十六天：固定无限
         ROY.roundMin, ROY.roundMinMid = m, rule().mid
         ROY.tl = m == ROY.RUN_MIN_INF and ROY.INF_RUN_SEC or m * 60
         out("庞镇生存（时长）：这一局 %s（%s）", ROY.lengthText(m), tostring(why))
@@ -223,6 +287,14 @@ function ROY.lockTier(why)
                   or (ROY.validChance(ROY.cfg.chance) and ROY.cfg.chance) or ROY.CHANCE_DEFAULT
         ROY.roundChance, ROY.roundChanceMid = v, rule().mid
         out("庞镇生存（刷怪几成）：这一局每个刷新点 %d%% 有怪（%s）", v, tostring(why))
+    end
+    if not (ROY.roundLoot ~= nil and ROY.roundLootMid == rule().mid) then      -- 12-15 掉落方式
+        local v
+        if ROY.hostLoot ~= nil and ROY.hostLootMid == rule().mid then v = ROY.hostLoot
+        elseif ROY.cfg.lootRandom ~= nil then v = ROY.cfg.lootRandom == true
+        else v = ROY.LOOT_RANDOM_DEFAULT end
+        ROY.roundLoot, ROY.roundLootMid = v, rule().mid
+        out("庞镇生存（掉落方式）：这一局 %s（%s）", ROY.lootText(v), tostring(why))
     end
     if ROY.tier() then return end
     ROY.roundTier, ROY.roundTierMid = ROY.cfg.tier or (TIER and TIER.DEFAULT) or 1, rule().mid
@@ -337,7 +409,7 @@ function ROY.unstuck(why)
     ROY.unstuckAt = tn
     out("庞镇生存（脱困）：%s，从 (%.0f, %.0f, %.0f) 传到最近的铃铛「%s」（%.0f 米）", tostring(why), l.X, l.Y, l.Z, best.name or "?", math.sqrt(bd) / 100)
     say(T("脱困", "UNSTUCK"), string.format(fixed and T("传到最近的铃铛：%s · 已恢复操作", "TO NEAREST BELL: %s · CONTROLS RESTORED")
-        or T("传到最近的铃铛：%s", "TO NEAREST BELL: %s"), best.name or "?"))
+        or T("传到最近的铃铛：%s", "TO NEAREST BELL: %s"), ROY.dispName(best.name) or "?"))
     return true
 end
 local function livingParticipant(pid)
@@ -1267,8 +1339,117 @@ function ROY.extraBossLoot(_, rec, stage)
     return { items = items, dust = 0 }
 end
 
+-- ---------------------------------------------------------------- 12-22 隐藏 Boss：结局左殇（挑战 / 六十六天通用）
+-- 用户定：每打死 3 只湮灭 Boss（12-22 后加：同时还要 20 只普通 Boss，见 ROY.hiddenDue）出一次（谁打死都算，A 杀前两只、B 杀第三只也出）；刷在固定的戏梦山庄门口 Boss 点位
+-- （ROY.HIDDEN_AT）；一阶段打死，原地出二阶段；二阶段打死 = 200 分 + 大奖励；场上已有别的 Boss 也照刷、可以共存。
+-- 湮灭 Boss 打死了几只按各台都有的共享 Boss 名单数（死讯 M_DEAD 人人都收），打死第 3k 只的那台去排。
+-- 阶段号：第 k 次的一阶段 challenge(1701 + 4k)、二阶段 challenge(1703 + 4k)——都是奇数，不会被当成湮灭 Boss（10 的倍数），无限局正常排不到
+ROY.HIDDEN_EVERY = 3
+ROY.HIDDEN_IDS = { "BP_Monster_ZuoShang_Ending", "BP_Monster_ZuoShang_P2" }
+ROY.HIDDEN_SCORE = 200
+ROY.HIDDEN_AT = { x = -190963.8, y = 111024.8, z = -655.6, yaw = 71.1 }      -- 12-22 用户站在戏梦山庄门口读的位置（抬高 50 厘米）
+function ROY.hiddenOn() return ROY.chalRules and ROY.chalRules() and true or false end
+function ROY.hiddenStage(phase, k) return "challenge" .. math.floor(1701 + 4 * k + (phase == 2 and 2 or 0)) end
+-- 返回 阶段（1 / 2）、第几次；不是隐藏 Boss = nil
+function ROY.hiddenPhase(stage)
+    local n = tonumber(tostring(stage or ""):match("^challenge(%d+)"))
+    if not n or n < 1705 or n > 1999 then return nil end
+    local r = (n - 1701) % 4
+    if r == 0 then return 1, (n - 1701) // 4 elseif r == 2 then return 2, (n - 1703) // 4 end
+    return nil
+end
+-- 地图 / 头顶标记要加的行（MARK.step）：已经排过的隐藏 Boss 阶段
+function ROY.hiddenMarkRows()
+    local rows = {}
+    if not ROY.hiddenOn() then return rows end
+    local ms = BOX__.services and BOX__.services.mobs
+    if not (ms and ms.bossDef) then return rows end
+    for k = 1, 74 do
+        local d1, d2 = ms.bossDef(ROY.hiddenStage(1, k)), ms.bossDef(ROY.hiddenStage(2, k))
+        if not d1 and not d2 then break end
+        if d1 then rows[#rows + 1] = { ROY.hiddenStage(1, k), "隐藏 Boss", "HIDDEN BOSS" } end
+        if d2 then rows[#rows + 1] = { ROY.hiddenStage(2, k), "隐藏 Boss", "HIDDEN BOSS" } end
+    end
+    return rows
+end
+-- 场上还有没打死的隐藏 Boss：返回它的阶段号，没有 nil
+function ROY.hiddenAlive()
+    local ms = BOX__.services and BOX__.services.mobs
+    for _, d in pairs(ms and ms.defs or {}) do
+        if d.boss and not d.comp and not d.placeholder and not d.dead and ROY.hiddenPhase(d.stage) then return d.stage end
+    end
+    return nil
+end
+-- 普通 Boss（不是湮灭、不是隐藏、不是"附近"那种）打死了几只，按共享名单数
+function ROY.normalsKilled()
+    local ms = BOX__.services and BOX__.services.mobs
+    local n = 0
+    for _, d in pairs(ms and ms.defs or {}) do
+        if d.boss and not d.comp and not d.placeholder and d.dead and d.stage ~= "near" and not ROY.isFinalStage(d.stage) and not ROY.hiddenPhase(d.stage) then n = n + 1 end
+    end
+    return n
+end
+function ROY.finalsKilled()
+    local ms = BOX__.services and BOX__.services.mobs
+    local n = 0
+    for _, d in pairs(ms and ms.defs or {}) do
+        if d.boss and not d.comp and not d.placeholder and d.dead and ROY.isFinalStage(d.stage) and not ROY.hiddenPhase(d.stage) then n = n + 1 end
+    end
+    return n
+end
+function ROY.hiddenRec(i)
+    for _, b in ipairs(ROY.bossList()) do if b.id == ROY.HIDDEN_IDS[i] then return b end end
+    return nil
+end
+-- 排第 k 次隐藏 Boss 的第 i 阶段（固定在 ROY.HIDDEN_AT）；同一阶段号只排一次
+function ROY.hiddenSpawn(i, k, why)
+    local rec = ROY.hiddenRec(i)
+    if not rec then out("!! 庞镇生存（隐藏 Boss）：名单里没有 %s，排不了", tostring(ROY.HIDDEN_IDS[i])); return false end
+    local stage = ROY.hiddenStage(i, k)
+    local at = { x = ROY.HIDDEN_AT.x, y = ROY.HIDDEN_AT.y, z = ROY.HIDDEN_AT.z, yaw = ROY.HIDDEN_AT.yaw }
+    local ok, r = pcall(function() return BOX__.services.boss.request(stage, myPid(), rec, at) end)
+    out("庞镇生存（隐藏 Boss）：%s → 排第 %d 次 %s（%s）@ (%.0f, %.0f, %.0f)：%s", tostring(why), k, rec.name, stage, at.x, at.y, at.z,
+        ok and (r and "排上了" or "没排上") or ("!! " .. tostring(r)))
+    -- 出现的播报和标记走普通 Boss 那套（MARK.step 按 ROY.hiddenMarkRows 加行，人人都有）
+    return ok and r and true or false
+end
+-- 12-22 用户"再加一条：同时满足杀死 20 只普通 Boss 和 3 只湮灭 Boss"：第 k 次要 湮灭 ≥ 3k 且 普通 ≥ 20k，哪样后到就在那一只被打死时出。
+-- 第 k 次是不是"这一只打死的时候到的"按打死前后比（共享名单数，谁打死都一样）；到了的时候场上还有隐藏左殇 = 这一轮作废，之后也不补
+ROY.HIDDEN_NORMALS = 20
+function ROY.hiddenDue(finals, normals)
+    return math.min(finals // ROY.HIDDEN_EVERY, normals // ROY.HIDDEN_NORMALS)
+end
+-- 打死 Boss 的那个人调（onBossLoot 里）：stage 是原始阶段名
+function ROY.hiddenAfterKill(stage, rec)
+    if not ROY.hiddenOn() then return end
+    local ph, k = ROY.hiddenPhase(stage)
+    if ph == 1 then ROY.hiddenSpawn(2, k, "一阶段被打死，原地出二阶段"); return end
+    if ph then return end
+    local fin = ROY.isFinalStage(stage)
+    local f, nn = ROY.finalsKilled(), ROY.normalsKilled()
+    local after = ROY.hiddenDue(f, nn)
+    local before = ROY.hiddenDue(f - (fin and 1 or 0), nn - (fin and 0 or 1))
+    out("庞镇生存（隐藏 Boss）：已打死 湮灭 Boss %d 只 / 普通 Boss %d 只（每 %d 只湮灭 + %d 只普通出一次，已到 %d 次）", f, nn,
+        ROY.HIDDEN_EVERY, ROY.HIDDEN_NORMALS, after)
+    if after <= before or after < 1 then return end
+    local alive = ROY.hiddenAlive()
+    if alive then      -- 12-22 用户"这一轮作废"：场上还有没打死的隐藏左殇（一 / 二阶段都算）就不刷，这一轮不再补
+        out("庞镇生存（隐藏 Boss）：第 %d 次条件到了，但场上还有隐藏 Boss（%s）没打死，这一轮作废", after, alive)
+        return
+    end
+    ROY.hiddenSpawn(1, after, string.format("湮灭 Boss %d 只 + 普通 Boss %d 只", f, nn))
+end
+
 function ROY.onBossLoot(eid, recipient, rec, stage)
     if recipient ~= myPid() then return true end
+    local okH, eH = pcall(ROY.hiddenAfterKill, stage, rec)
+    if not okH then out("!! 庞镇生存（隐藏 Boss）：%s", tostring(eH)) end
+    local hph = ROY.hiddenPhase(stage)
+    if hph == 1 then      -- 一阶段：不算分、不掉落，二阶段打完一起给
+        ROY.kills = ROY.kills + 1
+        if ctx.notice then ctx.notice(T("击败隐藏 Boss 一阶段", "HIDDEN BOSS PHASE 1 DOWN"), T("第二阶段来了", "PHASE 2 INCOMING"), 3.0) end
+        return true
+    end
     if ROY.isFinalStage(stage) then stage = "final" end      -- 12-03 无限：第 11 / 22 / … 个按湮灭 Boss 算分 / 掉落
     ROY.kills = ROY.kills + 1
     ROY.myKills = ROY.myKills or { b = 0, e = 0, m = 0 }; ROY.myKills.b = ROY.myKills.b + 1      -- 12-11 挑战排行榜
@@ -1276,7 +1457,8 @@ function ROY.onBossLoot(eid, recipient, rec, stage)
     if ROY.bossScore then local okS, n = pcall(ROY.bossScore, stage, eid); pts = okS and tonumber(n) or 0 end      -- 普通 Boss ROY.SCORE_BOSS、湮灭 Boss ROY.SCORE_FINAL
     local lootSummary
     if ROY.KIT_LOOT and KIT then
-        local _, _, summary = KIT.bossDrop(stage, rec)
+        local _, _, summary
+        if hph == 2 and KIT.hiddenDrop then _, _, summary = KIT.hiddenDrop() else _, _, summary = KIT.bossDrop(stage, rec) end
         lootSummary = summary
     end      -- 12-01：带上 Boss 记录（一到三档按它查自己的兵器）
     -- 11-30 用户：Boss 只掉三种天赋材料（黑石 / 杀气琥珀碎片 / 记忆之花）——在庞镇存档里打死 Boss 点亮一条链的下一个节点
@@ -1286,7 +1468,7 @@ function ROY.onBossLoot(eid, recipient, rec, stage)
         local sub = rec.name or "?"
         if pts > 0 then sub = sub .. string.format(T(" · +%d 分", " · +%d PTS"), pts) end
         if drop then sub = sub .. " · " .. tostring(drop.name) .. " +1" end
-        local title = stage == "final" and T("击败湮灭 Boss", "FINAL BOSS DEFEATED") or T("击败 Boss", "BOSS DEFEATED")
+        local title = hph == 2 and T("击败隐藏 Boss", "HIDDEN BOSS DEFEATED") or stage == "final" and T("击败湮灭 Boss", "FINAL BOSS DEFEATED") or T("击败 Boss", "BOSS DEFEATED")
         if lootSummary then
             ctx.notice(title .. " · " .. sub, lootSummary, 3.0)
         else
@@ -1330,7 +1512,12 @@ local function isBossActor(actor)
     return nil
 end
 
+-- 12-21 用户"按耗时改"：实测 3 ms/秒、多半花在反复读 100 多个友好 NPC（村民）的位置上。游戏自带的敌对怪一出现就被
+-- HIDE.step 删掉（不算击杀），模组的怪 / Boss / 召唤物这里本来就跳过 → 新号模式下它给不出任何掉落，默认关；
+-- 要恢复（比如以后有不删自带怪的模式）改 ROY.POLL_NATIVE = true
+ROY.POLL_NATIVE = false
 local function pollEnemies(tn)
+    if not ROY.POLL_NATIVE then return end
     if tn - ROY.lastPoll < POLL_SEC then return end
     local npcs = npcList(tn)
     if not npcs then return end      -- 这一帧已经有别的全图扫描：下一帧再来

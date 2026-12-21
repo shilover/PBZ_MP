@@ -110,5 +110,11 @@ PART("pbz_royale_dev", {
     portalFx = portalFx, PORTAL = PORTAL, portalDropFx = portalDropFx, FX_BOUND = FX_BOUND,
     BOUND = BOUND, FOGW = FOGW,
 })
+-- ↓ 12-21 倒下留遗物（挑战 / 六十六天）pbz_royale_corpse.lua
+PART("pbz_royale_corpse", {
+    ctx = ctx, mp = mp, out = out, T = T, now = now, G = G, ROY = ROY, valid = valid,
+    myPid = myPid, rule = rule, rel = rel, isHost = isHost, hostPid = hostPid,
+    participant = participant, pidName = pidName, KIT = KIT, COL_ORANGE = COL_ORANGE,
+})
 return ROY
 end

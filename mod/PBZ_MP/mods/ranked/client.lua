@@ -17,12 +17,12 @@ if FMATCH and FMATCH.RFP and FMATCH.RFP.NAME then FMATCH.RFP.NAME.rk = { "武林
 
 -- ---- 同意文案（0.34 二次确认；tools/gen_privacy.py 也从这张表生成隐私说明的这一节——格式别改）
 local RANKED_TEXT = {
-    ranked = { ver = 3,
+    ranked = { ver = 4,
         zh = { "武林盟主（排位）除服务器大厅那些外，还会上传胜负 / 积分 / 常用武器统计和排位身份（本地密钥的哈希，不是任何平台账号）；",
-               "里武林挑战模式每局结束时上传这局的分数 / 击杀 Boss、精英、小怪数 / 用时 / 世界等级，进挑战排行榜；", "排行榜公开显示昵称（可匿名、可改、可删，见隐私说明）；",
+               "里武林挑战模式每局结束、六十六天每次倒下 / 弃权 / 离开房间时，上传这局的分数（六十六天是这局最高分）/ 击杀 Boss、精英、小怪数 / 用时 / 世界等级，进排行榜；", "排行榜公开显示昵称（可匿名、可改、可删，见隐私说明）；",
                "排位规则由服务器定，模组会自动从这台服务器获得最新的数值平衡配置（数值表，只有数字）用于排位对局。" },
         en = { "Ranked mode also uploads wins / losses / rating / favourite weapons and your ranked id (a hash of a local key, not a platform account);",
-               "after each Hidden Wulin challenge run it uploads that run's score / boss, elite and mob kills / time / world level for the challenge board;", "the public leaderboards show your nickname (anonymise / rename / delete: see the privacy notice);",
+               "after each Hidden Wulin challenge run, and on each death / forfeit / leaving the room in 66 Days, it uploads that run's score (66 Days: the run's best) / boss, elite and mob kills / time / world level for the boards;", "the public leaderboards show your nickname (anonymise / rename / delete: see the privacy notice);",
                "ranked rules are set by the server, and the mod automatically fetches its latest balance table (numbers only) for ranked matches." } },
 }
 local RANKED_PRIVACY_TITLE = { ranked = { "武林盟主（排位）", "Ranked" } }
@@ -557,14 +557,22 @@ local function xr(lb, k) return lb["x.ranked." .. k] or "" end
 function RK.chalReady(lb)
     lb = lb or RK.lobby() or {}
     local ext = "," .. tostring(lb.extp or "") .. ","
-    return ext:find(",ranked,", 1, true) ~= nil
+    if ext:find(",ranked,", 1, true) == nil then return false end
+    -- 12-22：排位同意绑的是另一台服务器、现在连的是这台 → 插件发包全被基底拒（net_conn.log "send 被拒：consent:@ranked"），
+    -- 页面以前看不出来、一直"正在获取"。同意绑的不是当前服务器也算没准备好
+    if UI and UI.consentHas and not UI.consentHas("ranked") then return false, "consent" end
+    return true
 end
 -- t = { sc, b, e, m, sec, lv }；返回 发出去没有
 function RK.chalSubmit(t)
     t = t or {}
     local function n(v) v = math.floor(tonumber(v) or 0); return v > 0 and v or 0 end
-    local k = tonumber(t.k) == 2 and 2 or 1      -- 12-11 上哪个榜：1 单人 / 2 双人
+    local k = tonumber(t.k) == 2 and 2 or tonumber(t.k) == 3 and 3 or 1      -- 12-11 上哪个榜：1 单人 / 2 双人；12-21 3 = 六十六天
     local body = string.format("plugin=ranked\nreq=chal\nsc=%d\nb=%d\ne=%d\nm=%d\nsec=%d\nlv=%d\nk=%d\n", n(t.sc), n(t.b), n(t.e), n(t.m), n(t.sec), n(t.lv), k)
+    if k == 3 then      -- 12-21 六十六天一局交好几次：带这局的编号（服务器按它数局数）
+        local rid = tostring(t.rid or ""):match("^%x+$") or ""
+        if rid ~= "" then body = body .. "rid=" .. rid:sub(1, 16) .. "\n" end
+    end
     if k == 2 then      -- 12-11 一队一行：队友的排位身份和昵称
         local mate = tostring(t.mate or ""):match("^%x+$") or ""
         local mn = tostring(t.mateNick or ""):gsub("[|~\t\r\n=]", " "):sub(1, 48)
@@ -572,7 +580,7 @@ function RK.chalSubmit(t)
     end
     if not RK.chalReady() then out("里武林挑战排行：排位插件没载入（武林盟主没启用？），战绩没交"); return false end
     netuiCmd("ext", body)
-    out("里武林挑战排行：交战绩（%s榜）分 %d / Boss %d / 精英 %d / 小怪 %d / %d 秒 / 等级 %d", k == 2 and "双人" or "单人", n(t.sc), n(t.b), n(t.e), n(t.m), n(t.sec), n(t.lv))
+    out("里武林挑战排行：交战绩（%s榜）分 %d / Boss %d / 精英 %d / 小怪 %d / %d 秒 / 等级 %d", k == 3 and "六十六天" or k == 2 and "双人" or "单人", n(t.sc), n(t.b), n(t.e), n(t.m), n(t.sec), n(t.lv))
     return true
 end
 function NETUI.chalTop(lb)
@@ -603,7 +611,7 @@ end
 -- 12-11 用户"排行榜也分为单人和双人两个"：board 1 = 单人榜、2 = 双人榜（记住上次看的）
 function NETUI.openChal(pg, board)
     pg = math.max(1, pg or 1)
-    board = tonumber(board) == 2 and 2 or (board == nil and (NETUI.chalBoard or 1)) or 1
+    board = (tonumber(board) == 2 or tonumber(board) == 3) and tonumber(board) or (board == nil and (NETUI.chalBoard or 1)) or 1
     NETUI.chalBoard = board
     NETUI.page, NETUI.chalWant = "rankchal", { pg = pg, at = now(), board = board }
     if RK.chalReady() then netuiCmd("ext", "plugin=ranked\nreq=ctop\npage=" .. pg .. "\nboard=" .. board .. "\n") end
@@ -617,12 +625,20 @@ function NETUI.chalItems(lb, tn, items, toPage)
     local seq = xr(lb, "cseq")
     if seq ~= "" and seq ~= NETUI.chalSeq then NETUI.chalSeq = seq; NETUI.openChal(want.pg, want.board); want = NETUI.chalWant end
     local board = want.board or 1
-    items[#items + 1] = { label = board == 2 and T("榜单：< 双人（两人分数击杀合计）>", "BOARD: < DUO (TEAM TOTALS) >") or T("榜单：< 单人 >", "BOARD: < SOLO >"),
-                          act = function() NETUI.sel = 1; NETUI.openChal(1, board == 2 and 1 or 2) end }
-    if not RK.chalReady(lb) then
+    -- 12-21 第 3 个榜：六十六天（分数 = 这局最高分）。点着换：单人 → 双人 → 六十六天
+    items[#items + 1] = { label = board == 2 and T("榜单：< 挑战·双人（两人分数击杀合计）>", "BOARD: < CHALLENGE DUO (TEAM TOTALS) >")
+                              or board == 3 and T("榜单：< 六十六天（这局最高分）>", "BOARD: < 66 DAYS (BEST SCORE IN A RUN) >")
+                              or T("榜单：< 挑战·单人 >", "BOARD: < CHALLENGE SOLO >"),
+                          act = function() NETUI.sel = 1; NETUI.openChal(1, board % 3 + 1) end }
+    local ready, why = RK.chalReady(lb)
+    if why == "consent" then
+        items[#items + 1] = { label = T("还没对这台服务器同意排位条款（点这里看条款并同意）", "RANKED TERMS NOT ACCEPTED FOR THIS SERVER (CLICK TO REVIEW)"), col = COL_ORANGE,
+                              act = function() UI.consentAsk("ranked", function() NETUI.openChal(want.pg, board) end) end }
+    elseif not ready then
         items[#items + 1] = { label = T("要启用「武林盟主（排位）」并同意它的条款，才能交战绩 / 看排行", "ENABLE THE RANKED MOD AND ACCEPT ITS TERMS TO USE THIS BOARD"), col = COL_ORANGE }
     end
     local top = NETUI.chalTop(lb)
+    if top and top.board ~= board then top = nil end      -- 别的榜的旧回话不当这个榜显示
     if top and top.myRank > 0 then
         items[#items + 1] = { label = string.format(T("我：第 %d 名  %d 分  Boss %d  精英 %d  小怪 %d", "ME: #%d  %d PTS  BOSS %d  ELITE %d  MOB %d"),
                                                     top.myRank, top.me.sc or 0, top.me.b or 0, top.me.e or 0, top.me.m or 0), col = COL_GREEN }
@@ -630,8 +646,13 @@ function NETUI.chalItems(lb, tn, items, toPage)
         items[#items + 1] = { label = T("我：还没有挑战战绩（打一局挑战模式就有）", "ME: NO CHALLENGE RUN YET") }
     end
     local rows = top and NETUI.chalRows(lb) or {}
-    if not top or ((top.pg ~= want.pg or top.board ~= board) and tn - want.at < NETUI.RANK_WAIT) then
+    if not ready then
+        -- 没准备好就不会有回话，不显示"正在获取"
+    elseif (not top or top.pg ~= want.pg) and tn - want.at < NETUI.RANK_WAIT then
         items[#items + 1] = { label = T("（正在获取挑战排行榜…）", "(LOADING THE CHALLENGE BOARD...)") }
+    elseif not top then
+        items[#items + 1] = { label = T("（服务器没回应排行榜，点这里重试）", "(NO REPLY FROM THE SERVER - CLICK TO RETRY)"), col = COL_ORANGE,
+                              act = function() NETUI.openChal(want.pg, board) end }
     elseif #rows == 0 then
         items[#items + 1] = { label = T("（还没有人上榜）", "(NOBODY ON THE BOARD YET)") }
     else
@@ -644,7 +665,7 @@ function NETUI.chalItems(lb, tn, items, toPage)
     if pg > 1 then items[#items + 1] = { label = T("上一页", "PREVIOUS PAGE"), nav = "prev", act = function() NETUI.openChal(pg - 1, board); NETUI.sel = 1 end } end
     items[#items + 1] = { label = T("返回", "BACK"), nav = "back", act = toPage(NETUI.chalBack or "main") }
 end
-RK.HINT.chal = { "单人 / 双人各一个榜，每人留最好的一局：分数 → Boss → 精英 → 小怪   Esc / Home 关闭", "SOLO / DUO BOARDS, BEST RUN PER PLAYER: SCORE, BOSSES, ELITES, MOBS   ESC / HOME CLOSES" }
+RK.HINT.chal = { "单人 / 双人 / 六十六天各一个榜，每人留最好的一局：分数 → Boss → 精英 → 小怪   Esc / Home 关闭", "SOLO / DUO / 66 DAYS BOARDS, BEST RUN PER PLAYER: SCORE, BOSSES, ELITES, MOBS   ESC / HOME CLOSES" }
 UI.page("rankchal", function(lb, tn, items, page, mode) NETUI.chalItems(lb, tn, items, page) end, nil,
         rankHead("chalShown", "里武林挑战排行榜", "HIDDEN WULIN CHALLENGE BOARD", "挑战排行  第 %d/%d 页   [Home] 关闭", "CHALLENGE BOARD  PAGE %d/%d   [HOME] CLOSE", "chal"))
 

@@ -142,6 +142,7 @@ MS.defs, MS.locals = BOX__.defs, BOX__.locals
 -- 每 WARM_GAP 秒一种，先读离我最近的还没刷的怪那一种；换了世界（复活）留类的随旧世界没了，稳了以后自动重来
 -- 12-03 关掉（用户"小怪预加载先去掉"）：藏着的那只"停 AI"停不住（日志 5 分钟重新停 1991 次），
 -- 四十多只怪整局在地底下跑 AI / 动画，比偶尔现读一种小怪（实测 110–500 ms 一次）更伤。Boss 实例池不受影响。
+MS.bossVer = 0      -- 12-21 Boss 名单 / 生死每变一次 +1（addDef / 换 Boss / confirmDead / reset），里武林按它重算状态行，不再每帧算
 MS.WARM = false
 MS.WARM_GAP = 0.4
 MS.WARM_LIFT = 3000.0      -- 在我头顶这么高生成，马上藏起来
@@ -357,6 +358,7 @@ local function addDef(d)
     if old and old.placeholder then      -- 死讯先到（消息乱序）：补上名单内容，但不复活
         for k, v in pairs(d) do if k ~= "frac" and k ~= "owner" and k ~= "gen" then old[k] = v end end
         old.placeholder = nil
+        if old.boss or old.comp then MS.bossVer = MS.bossVer + 1 end      -- 12-21 Boss 名单 / 生死变了的计数（里武林状态行按它重算）
         if old.dead and old.comp and MS.groupSettle then MS.groupSettle(old) end      -- 主 Boss 的在补完同伴后（addCompanions）结算
         return old
     end
@@ -364,6 +366,7 @@ local function addDef(d)
     d.frac, d.owner, d.gen = MS.FRAC, 0, 0
     d.hx, d.hy, d.hz = d.x, d.y, d.z      -- 出生点（脱战没人接手时回这里）
     BOX__.defs[d.id] = d
+    if d.boss or d.comp then MS.bossVer = MS.bossVer + 1 end
     if d.boss and d.id > BOX__.bossNext then BOX__.bossNext = d.id end
     return d
 end
@@ -408,20 +411,29 @@ local function rng(tag)
         return r
     end
 end
+MS.rng = rng
 local function shuffled(n, tag)
     local R, o = rng(tag), {}
     for i = 1, n do o[i] = i end
     for i = n, 2, -1 do local j = R(i); o[i], o[j] = o[j], o[i] end
     return o
 end
-local function recPool(elite)
-    local out = {}
+-- 12-21 用户"第一批怪用前两个难度的怪物池，第二批（复活）起用全怪物池"：名单带 src（来自哪一档，只有挑战的三档合表有）时，
+-- 第一批只挑 src <= FIRST_SRC_MAX 的；挑出来是空的就退回全表
+MS.FIRST_SRC_MAX = 2
+local function recPool(elite, first)
+    local out, all = {}, {}
     for i, r in ipairs(listOf("mobs")) do
         local tier = r.tier or 1
-        if (elite and tier >= 3) or (not elite and tier <= 2) then out[#out + 1] = i end
+        if (elite and tier >= 3) or (not elite and tier <= 2) then
+            all[#all + 1] = i
+            if not (first and r.src and r.src > MS.FIRST_SRC_MAX) then out[#out + 1] = i end
+        end
     end
+    if #out == 0 then return all end
     return out
 end
+MS.recPool = recPool
 local function slotId(elite, k) return (elite and MS.NORMAL_SLOTS or 0) + k end
 MS.slotId = slotId
 -- 算出这局的刷新点（每个点一只）。各台按同一个种子，结果一样；只算一次
@@ -452,7 +464,7 @@ local function build()
     for _, kind in ipairs({ "elite", "normal" }) do      -- 精英先占点：普通点和 Boss 点重合时留精英
         local elite = kind == "elite"
         local pool = (elite and pts.elite or pts.normal) or {}
-        local recs = recPool(elite)
+        local recs = recPool(elite, true)
         local dens = math.max(0, math.min(1, ((MS.DENSITY or {})[kind] or 1) * chance))
         if #pool > 0 and #recs > 0 and dens > 0 then
             local order = shuffled(#pool, "order:" .. kind)
@@ -551,12 +563,14 @@ function MS.addCompanions(main)
             if old and not old.placeholder and not old.dead and old.gen == 0 then      -- 排的人换了（同时排）：还没人认领就跟着换
                 old.boss, old.x, old.y, old.z, old.yaw, old.by = main.boss, x, y, z, main.yaw, main.by
                 old.hx, old.hy, old.hz = x, y, z
+                MS.bossVer = MS.bossVer + 1
             elseif not old or old.placeholder then
                 addDef({ id = cid, boss = main.boss, comp = k, parent = main.id, stage = main.stage, rec = 0, elite = false,
                          x = x, y = y, z = z, yaw = main.yaw, wave = 1, by = main.by })
             end
         elseif old and not old.placeholder and old.gen == 0 and not old.dead then
             BOX__.defs[cid] = nil      -- 换成的那个 Boss 没这么多同伴
+            MS.bossVer = MS.bossVer + 1
         end
     end
     if main.dead then MS.groupSettle(main) end      -- 死讯比名单先到的主 Boss：同伴补齐了再看是不是全倒
@@ -618,6 +632,7 @@ end
 -- ---------------------------------------------------------------- 主人：扣血 / 判死
 local function confirmDead(d, killer)
     d.dead, d.killer, d.frac = true, killer, 0
+    if d.boss or d.comp then MS.bossVer = MS.bossVer + 1 end
     d.deadAt = d.deadAt or t()      -- 12-10 用户：Boss 死后同一点位 15 分钟内不再刷（ROY.BOSS_SPOT_CD），各台按自己收到死讯的时刻算
     if BOX__.locals[d.id] then dropLocal(d.id, true) end
     if d.boss then MS.groupSettle(d); return end      -- 共享 Boss（含同伴）：全倒了才结算一次
@@ -749,6 +764,24 @@ local function sendNames()
     table.sort(list, function(a, b) return a[1] < b[1] end)
     for _, it in ipairs(list) do send("M_NAME", it[1] .. "," .. it[2]) end
 end
+-- 12-21 用户"复活换怪"：第 ep 次复活后这只的种类 = 种子 + ep + 编号在全怪物池里抽（各台一样）。
+-- 中途进来的人没经历那次复活：收到认领的代数（第 ep 次复活后 ≥ ep × REVIVE_GEN）时按它补抽，本机已生成的旧种类收掉重生成
+MS.REVIVE_REROLL = true
+local function recForEpoch(d, ep, why)
+    if not MS.REVIVE_REROLL or d.boss or not ep or ep < 1 or ep == (d.recEp or 0) then return false end
+    local recs = recPool(d.elite, false)
+    if #recs == 0 then return false end
+    local nr = recs[rng("revive:" .. ep .. ":" .. tostring(d.id))(#recs)]
+    d.recEp = ep
+    if nr == d.rec then return false end
+    d.rec = nr
+    if why and BOX__.locals[d.id] then
+        dropLocal(d.id, true)
+        log("庞镇生存（小怪复活）：#%d 按第 %d 次复活换成 %s（%s），本机旧的收掉重生成", d.id, ep, tostring(nameOf and nameOf(d) or nr), why)
+    end
+    return true
+end
+MS.recForEpoch = recForEpoch
 -- 主人认领 / 交还：各台按同一规则定，不靠仲裁。返回 true = 记下了
 local function onOwn(from, id, owner, gen, x, y, z, frac)
     local d = BOX__.defs[id]
@@ -768,6 +801,7 @@ local function onOwn(from, id, owner, gen, x, y, z, frac)
         log("庞镇生存（怪物）：#%d 主人让给 %d 号（第 %d 代）", id, from, gen)
     end
     d.owner, d.gen, d.heardAt, d.st = owner, gen, t(), nil
+    recForEpoch(d, math.floor(gen / MS.REVIVE_GEN), "收到认领")
     d.x, d.y, d.z = x, y, z
     if frac < d.frac then d.frac = frac end
     return true
