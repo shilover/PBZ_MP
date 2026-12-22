@@ -101,9 +101,8 @@ function CHAT.sendPhrase(id)
     -- §309（11-14 实测）：多人房（全互连）的联机程序只转发 chat 事件（房主广播成 chatn "谁|内容"），chatq 编号到房主那里就丢了
     -- → 多人房里快捷语谁都收不到。多人房发短语原文：收的那边 CHAT.recvn 只认和短语表完全一样的，自由文本照样不显示
     local sm = BASEHOOK.mp
-    if sm and sm.inMp and sm.inMp() then REL.send("chat", text) else REL.send("chatq", tostring(id)) end
+    if sm and sm.inMp and sm.inMp() then REL.send("chat", text); CHAT.echo = { text = text, at = now() } else REL.send("chatq", tostring(id)) end
     CHAT.add(T("我", "ME"), text, "me", id)
-    if CHAT.autoClose then CHAT.autoClose = nil; CHAT.close("快捷语已发") end     -- 按 Delete 开的面板：发完就关
     return true
 end
 
@@ -111,12 +110,12 @@ end
 function CHAT.phraseItems(lb, items, page)
     if not CHAT.can(lb) then NETUI.page = "main"; return false end
     for i = 1, #CHAT.PHRASES do
-        items[#items + 1] = { label = i .. ". " .. CHAT.phrase(i), act = function() CHAT.sendPhrase(i) end }
+        items[#items + 1] = { id = "ph", label = i .. ". " .. CHAT.phrase(i), act = function() CHAT.sendPhrase(i); CHAT.close("点了一句") end }
     end
-    items[#items + 1] = { label = T("不看对手的快捷语：", "HIDE OPPONENT'S PHRASES: ") .. (CHAT.muted() and T("开", "ON") or T("关", "OFF")),
+    items[#items + 1] = { id = "mute", label = T("不看对手的快捷语：", "HIDE OPPONENT'S PHRASES: ") .. (CHAT.muted() and T("开", "ON") or T("关", "OFF")),
                           act = function() CHAT.setMute(not CHAT.muted()) end }
     items[#items + 1] = { label = T("（只能发这些固定短语，不能打字）", "(FIXED PHRASES ONLY, NO TYPING)") }
-    items[#items + 1] = { label = T("返回", "BACK"), act = page("main") }
+    items[#items + 1] = { id = "back", label = T("返回", "BACK"), act = page("main") }
     return true
 end
 
@@ -142,7 +141,7 @@ function CHAT.recvText(rest)
     CHAT.add(nil, T("对方模组太旧，文字聊天不显示", "PEER RUNS AN OLD VERSION; TYPED CHAT IS NO LONGER SHOWN"), "sys")
 end
 
--- Delete 键 / 面板按钮：打开面板翻到快捷语页。面板关着时先打开，发完一句后再关上（CHAT.autoClose）
+-- Delete 键 / 面板按钮：打开快捷语窗口（CHAT.open）；点一句就关
 -- mesh 多人房 / 解说房的聊天（REL.on.chatn）：谁|内容。0.34 规矩：不显示自由文本——内容必须和某条快捷语原文一致才显示，否则按旧版文本处理
 function CHAT.recvn(rest)
     if not rest or rest == "" then return end
@@ -150,6 +149,15 @@ function CHAT.recvn(rest)
     if not who then who, text = "", rest end
     local s = CHAT.clean(text)
     if s == "" then return end
+    -- 12-22 双开：房主自己发的会被联机程序广播回来，左下角多一遍、还占掉 2 秒限流，对方紧接着发的那句就丢了
+    local e = CHAT.echo
+    if e and e.text == s and now() - e.at < 5 and who == ((netuiRead(now()) or {}).name or "") then CHAT.echo = nil; return end
+    -- 联机程序还不知道昵称时写"玩家2"：换成状态包里带来的昵称
+    local gid = tonumber(who:match("^玩家(%d+)$"))
+    local mp = BASEHOOK.mp
+    if gid and mp and mp.members then
+        for _, m in ipairs(mp.members()) do if m.pid == gid and m.name and m.name ~= "" and not m.isMe then who = m.name end end
+    end
     local id
     for i = 1, 64 do local ph = CHAT.phrase(i); if not ph then break end; if ph == s then id = i; break end end
     if not id then return CHAT.recvText(rest) end
@@ -163,30 +171,32 @@ function CHAT.recvn(rest)
             if nick and nick ~= "" and (nick == who or nick == base) then return end
         end
     end
-    local ok, keep = CHAT.allow(CHAT.recvAt, now())
-    CHAT.recvAt = keep
+    CHAT.recvBy = CHAT.recvBy or {}      -- 每个人各算各的限流：房里两个人前后脚发，后一句不该丢
+    local ok, keep = CHAT.allow(CHAT.recvBy[who] or {}, now())
+    CHAT.recvBy[who] = keep
     if not ok then return end
     CHAT.add(clipText(who ~= "" and who or T("对方", "PEER"), 16), s, "peer", id)
 end
 
--- 输入框在下一轮 CHAT.step 才开：刚打开的鼠标面板这一轮才建好，建的时候会关掉已经开着的输入框（guiRoot）
 function CHAT.open(fromPanel)
     if NETUI.edit then return end            -- 在输入框里按 Delete 是删字
+    -- 12-22 用户"有时候点了会关闭界面，有时候不会关闭"：不管从哪里开、发没发出去，点一句就关掉回到游戏（没发出去的原因写在左下角）；
+    -- 短语窗口开着时再按 Delete = 关
+    if NETUI.open and not fromPanel and (NETUI.page == "phrases" or (ONLINE and NETUI.page == ONLINE.PAGE_SAY)) then CHAT.close("Delete"); return end
     local okP, paused = pcall(function() return G.menuOpen() end)     -- 11-26 游戏菜单真开着（UUU 相机 mod 的暂停不算）
     if okP and paused == true then return end
     if not CHAT.can(netuiRead(now())) then
         -- 12-21 没连上对方但开着「附近」：翻到大厅快捷短语
         if ONLINE and ONLINE.canSay and ONLINE.canSay() then
-            if not NETUI.open then netuiSetOpen(true, "附近短语"); CHAT.autoClose = true elseif not fromPanel then CHAT.autoClose = nil end
-            CHAT.pendingSay = true
+            if not NETUI.open then netuiSetOpen(true, "附近短语") end
+            ONLINE.openSay()
             return
         end
         CHAT.add(nil, T("没连上对方，不能发快捷语", "NOT CONNECTED, NO QUICK PHRASES"), "sys")
         return
     end
-    if not NETUI.open then netuiSetOpen(true, "快捷语"); CHAT.autoClose = true
-    elseif not fromPanel then CHAT.autoClose = nil end
-    CHAT.pending = true
+    if not NETUI.open then netuiSetOpen(true, "快捷语") end
+    NETUI.page, NETUI.sel = "phrases", 1      -- 当场翻页，不先闪一下首页
 end
 
 function CHAT.close(why)
@@ -214,14 +224,6 @@ function CHAT.step(tn)
             if CHAT.peer and #CHAT.log > 0 then out("聊天：%s，清掉上一场的 %d 条", key and "换了对手" or "连接断了", #CHAT.log); CHAT.log = {} end
             CHAT.peer = key
         end
-    end
-    if CHAT.pending then
-        CHAT.pending = nil
-        if NETUI.open and not NETUI.edit then NETUI.page, NETUI.sel = "phrases", 1 end     -- §250.4 翻到快捷语页，点一句就发
-    end
-    if CHAT.pendingSay then
-        CHAT.pendingSay = nil
-        if NETUI.open and not NETUI.edit and ONLINE and ONLINE.openSay then ONLINE.openSay() end
     end
     if HUD.failed then return end
     local all = NETUI.open
@@ -325,6 +327,7 @@ local function guiTick(v)
     end
     if vis == 1 then return end
     if not v.edit then GUI.mouseTick() end
+    if GUI.skin then UI.skin.tick(v); NETUI.items = v.items or NETUI.items; return end     -- 0.36 图形界面（base_gui.lua）
     -- 12-06 用户"在子玩法的房间菜单上也要标一下现在是什么子玩法"：在多人房里时标题后面带上这间房的玩法
     local ttl = v.title or ""
     local mp = BASEHOOK.mp
@@ -564,6 +567,13 @@ local function guiShow()
     if GUI.failed or HUD.failed or not NETUI.view then return false end
     if not guiRoot() then return false end
     local ok, err = pcall(guiTick, NETUI.view)
+    if not ok and GUI.skin then      -- 0.36 图形界面出错：这次运行改用老面板，下一拍重建
+        UI.skin.bad = true
+        out("!! 图形界面出错：%s，改用老面板", tostring(err))
+        if NETUI.edit then editEnd("图形界面出错") end
+        GUI.rebuild = true
+        return true
+    end
     if not ok then
         GUI.failed, GUI.on = true, false
         out("!! 鼠标面板出错：%s，改用文字面板", tostring(err))
@@ -602,7 +612,10 @@ local function netuiKey(what)
     NETUI.roomsFresh = nil        -- 自己动过光标：不再自动跳到第一个房间
     NETUI.selTarget = nil         -- 自己动了光标：下一帧按新位置重新记（不然刷新时会被拉回原来那个房间）
     local it = NETUI.items[NETUI.sel]
-    if (what == "up" or what == "down") and NETUI.page == "rooms" and it and it.room then
+    local skin = GUI.skin and UI.skin or nil
+    if skin then
+        if skin.key(what) then return end           -- 房间列表这类自己管选中的页
+    elseif (what == "up" or what == "down") and NETUI.page == "rooms" and it and it.room then
         -- 房间列表页：在本页第一个房间再往上 = 上一页（顶部无筛选行时），最后一个房间再往下 = 下一页（选中第一个房间）
         local firstRoom, lastRoom = 0, 0
         for i, x in ipairs(NETUI.items) do
@@ -622,11 +635,12 @@ local function netuiKey(what)
         local d, n = what == "up" and -1 or 1, #NETUI.items
         for _ = 1, n do                     -- 跳过说明行
             NETUI.sel = (NETUI.sel - 1 + d) % math.max(n, 1) + 1
-            if NETUI.items[NETUI.sel] and NETUI.items[NETUI.sel].act then break end
+            local x = NETUI.items[NETUI.sel]
+            if x and x.act and (not skin or skin.visible(x)) then break end
         end
     elseif (what == "left" or what == "right") and it and it.mode then
         NETUI.step(what == "left" and -1 or 1)
-    elseif what == "ok" and it and it.act then
+    elseif what == "ok" and it and it.act and (not skin or skin.visible(it)) then
         out("联机面板：确定「%s」", it.label)
         it.act()
     end
@@ -667,6 +681,7 @@ local function idleRows(tn)
     -- v0.15.0：场地以主机为准，所以 F5 提示只给主机看
     local hint = (sessionRole() == "host" or NET.actHost()) and T("按 F1 准备      按 F2 把这里设为场地", "F1: READY      F2: SET ARENA HERE")
                                           or T("按 F1 准备", "PRESS F1 TO READY")
+    if MATCH.ready then hint = T("再按 F1 取消准备", "PRESS F1 AGAIN TO UNREADY") end      -- 12-22 已经准备了还写"按 F1 准备"
     -- §310 准备状态是常驻信息：放右侧
     local rows = { { l = T("我方：", "YOU:"), v = s1, col = c1, side = true }, { l = T("对方：", "OPPONENT:"), v = s2, col = c2, side = true },
                    { c = hint, col = COL_LABEL, size = 0.75, side = true } }
@@ -705,6 +720,7 @@ local function aiSwapStep(p1, tn)
 end
 
 local function matchStep(p1, tn)
+    if not NETUI.open and UI.skin then UI.skin.big = nil end      -- 0.36：面板关着就忘掉"这次开出来的是大界面"（base_gui.lua SK.tick）
     langPoll(tn)
     NETUI.watchPipe(tn)
     PP.poll()

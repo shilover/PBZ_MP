@@ -238,7 +238,7 @@ function NETUI.aiPickItems(lb, items, toPage)
     local from = (NETUI.aiPickPage - 1) * AIL.PER_PAGE
     for i = from + 1, math.min(from + AIL.PER_PAGE, #opts) do
         local o = opts[i]
-        items[#items + 1] = { label = (o[1] == cur and "● " or "   ") .. o[2],
+        items[#items + 1] = { icon = AIL.iconOf and AIL.iconOf(kind, o[1]) or nil, pick = true, on = o[1] == cur, name = o[2], label = (o[1] == cur and "● " or "   ") .. o[2],
                               act = function() AIL.choose(kind, lb, o[1]); NETUI.page = "aiload"; NETUI.sel = 1 end }
     end
     if pages > 1 then
@@ -389,7 +389,7 @@ function NETUI.accBanItems(lb, items, toPage)
     for i = from + 1, math.min(from + NETUI.ACCBAN_PER, #ids) do
         local id = ids[i]
         local nm = ACC.NAME[id] or { id, id }
-        items[#items + 1] = { label = (cur[id] and "[x] " or "[  ] ") .. T(nm[1], nm[2]),
+        items[#items + 1] = { icon = { "accessory", id }, on = cur[id] and true or false, name = T(nm[1], nm[2]), label = (cur[id] and "[x] " or "[  ] ") .. T(nm[1], nm[2]),
                               act = function()
                                   if ranked then netuiFlash(T(lk.fixedMsg[1], lk.fixedMsg[2]), COL_ORANGE); return end
                                   if client then netuiFlash(T("禁用饰品由主机设置", "THE HOST DECIDES THIS RULE")); return end
@@ -430,7 +430,7 @@ function NETUI.wbanItems(kind, lb, items, toPage)
     for i = (pg - 1) * NETUI.ACCBAN_PER + 1, math.min(pg * NETUI.ACCBAN_PER, #ids) do
         local id = ids[i]
         local nm = WBAN.NAME[kind .. ":" .. id] or { id, id }
-        items[#items + 1] = { label = (cur[id] and "[x] " or "[  ] ") .. T(nm[1], nm[2]),
+        items[#items + 1] = { icon = { kind == "wpnban" and "weapon" or "phantom", id }, on = cur[id] and true or false, name = T(nm[1], nm[2]), label = (cur[id] and "[x] " or "[  ] ") .. T(nm[1], nm[2]),
                               act = function()
                                   if ranked then netuiFlash(T(lk.fixedMsg[1], lk.fixedMsg[2]), COL_ORANGE); return end
                                   if client then netuiFlash(T("禁用" .. kn[1] .. "由主机设置", "THE HOST DECIDES THIS RULE")); return end
@@ -662,7 +662,7 @@ function NETUI.quickPick(entry, allRooms)
     end
     return players, best
 end
-function NETUI.quickItems(lb, mode, allRooms, items)
+function NETUI.quickItems(lb, mode, allRooms, items, force)     -- force：图形界面自己有位置放，不看"显示 / 隐藏"开关
     local mpq = BASEHOOK.mp and BASEHOOK.mp.quickEntries
     if not mpq or (lb.role or "none") ~= "none" then return end
     if not (mode == "lan" or mode == "server" or mode == "bridge") then return end
@@ -674,7 +674,7 @@ function NETUI.quickItems(lb, mode, allRooms, items)
                               NETUI.setQuickOn(not on)
                               out("联机面板：快捷入口 %s", on and "隐藏" or "显示")
                           end }
-    if not on then return end
+    if not on and not force then return end
     local okL, list = pcall(mpq, T)
     if not okL or type(list) ~= "table" then
         if not okL then out("!! 快捷入口：取清单出错 %s", tostring(list)) end
@@ -686,7 +686,7 @@ function NETUI.quickItems(lb, mode, allRooms, items)
         local label = string.format(T("快捷 · %s%s · 在玩 %d 人  %s", "QUICK · %s%s · %d PLAYING  %s"),
             tostring(e.title), sub, players,
             best and T("[加入]", "[JOIN]") or T("[开房]", "[HOST]"))
-        items[#items + 1] = { label = label, col = COL_GREEN, quick = e.key,
+        items[#items + 1] = { label = label, col = COL_GREEN, quick = e.key, qmode = e.mode, title = e.title, sub = e.sub, players = players, canJoin = best ~= nil,
             act = function()
                 local _, pick = NETUI.quickPick(e, (select(2, netuiTargets(NETUI.lobby or lb))))      -- 点的那一刻按最新列表再挑一次
                 if pick then
@@ -714,7 +714,7 @@ NETUI.ready = NETUI.ready or function(_, _, fn) return fn() end     -- 主页三
 local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
     -- 11-18 用户"旧版的 2 个选项并入一个子项":旧版 1v1 的开房 / 加入收进这一页
     if NETUI.page == "classic" then
-        items[#items + 1] = { label = T("创建旧版房间（1v1）", "HOST A CLASSIC 1V1 ROOM"), act = function() netuiCmd("host") end }
+        items[#items + 1] = { id = "chost", label = T("创建旧版房间（1v1）", "HOST A CLASSIC 1V1 ROOM"), act = function() netuiCmd("host") end }
         local prompt, hint
         if NETUI.viaServer(mode) then
             prompt, hint = T("房间号，或 IP:端口 / [IPv6]:端口", "ROOM CODE, OR IP:PORT / [IPV6]:PORT"), "ABC234"
@@ -788,14 +788,14 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
     if NETUI.page == "settings" then
         items[#items + 1] = { label = T("昵称：", "NAME: ") .. clipText(lb.name or "?", 20),
                               act = function() editStart("name", T("输入新昵称（空着回车 = 不改）", "NEW NAME (EMPTY = KEEP)"), "", lb.name or "") end }
-        items[#items + 1] = { label = T("网络与连接…", "NETWORK..."), act = page("settings:net"), changed = NETUI.netChanged(lb) or nil }
-        items[#items + 1] = { label = T("界面与语言…", "DISPLAY & LANGUAGE..."), act = page("settings:ui"), changed = UIM.mode ~= 3 or nil }
+        items[#items + 1] = { id = "s_net", label = T("网络与连接…", "NETWORK..."), act = page("settings:net"), changed = NETUI.netChanged(lb) or nil }
+        items[#items + 1] = { id = "s_ui", label = T("界面与语言…", "DISPLAY & LANGUAGE..."), act = page("settings:ui"), changed = UIM.mode ~= 3 or nil }
         if ST.ext then ST.ext.rows("settings", items, lb) end                               -- X1 扩展包加在系统设置的行
         BASEUI.rowsOf("settings", items, lb)                                                -- L3 玩法 mod 加在系统设置的行
-        items[#items + 1] = { label = T("已加载的扩展…", "EXTENSIONS..."), act = page("ext") }   -- X1 docs/EXTENSIONS.md §7.3
-        if BASEUI.hasMods() then items[#items + 1] = { label = T("已装的玩法…", "GAME MODES..."), act = page("mods") } end   -- L3 docs/FORNET_LAYERS.md 第 3 节
-        items[#items + 1] = { label = T("联机协议…", "ONLINE AGREEMENT..."), act = function() CONSENT.openView() end }     -- 12-22 原"隐私说明"并进统一协议（base_consent.lua）
-        items[#items + 1] = { label = T("感谢名单…", "THANKS..."), act = page("thanks") }
+        items[#items + 1] = { id = "s_ext", label = T("已加载的扩展…", "EXTENSIONS..."), act = page("ext") }   -- X1 docs/EXTENSIONS.md §7.3
+        if BASEUI.hasMods() then items[#items + 1] = { id = "s_mods", label = T("已装的玩法…", "GAME MODES..."), act = page("mods") } end   -- L3 docs/FORNET_LAYERS.md 第 3 节
+        items[#items + 1] = { id = "s_agree", label = T("联机协议…", "ONLINE AGREEMENT..."), act = function() CONSENT.openView() end }     -- 12-22 原"隐私说明"并进统一协议（base_consent.lua）
+        items[#items + 1] = { id = "s_thanks", label = T("感谢名单…", "THANKS..."), act = page("thanks") }
         OPP.entry(lb, items, page)      -- §174 拉黑：只放在系统设置、感谢名单下面（用户 11-11"不要放在首页"）
         NETUI.resetAllItem(lb, items)   -- §463 将全部设置恢复到默认值（点两下）
         items[#items + 1] = { label = T("返回", "BACK"), act = page("main") }
@@ -894,10 +894,10 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
     end
     -- §75 本地 AI 对战：联机程序在本机跑一个 AI 对手当客机（lobby/LocalAi.cs），面板只有开始 / 结束和难度（0 简单 / 1 普通 / 2 困难）
     local aiLv = tonumber(lb.ailevel) or 1
-    local dstatBtn = { label = T("招式伤害统计…", "DAMAGE PER MOVE..."), act = page("dstat") }      -- §342
+    local dstatBtn = { id = "dstat", label = T("招式伤害统计…", "DAMAGE PER MOVE..."), act = page("dstat") }      -- §342
     -- 11-26 AI 木桩 V2：AI 难度（改叫"AI 行为状态"）/ §354 跟随 / §114 装备 / 特殊资源 都挪进"AI 训练设置"（原"木桩训练设置"，base_training_ui.lua），
     -- 首页只留一个入口，括号里写当前的行为状态
-    local trainBtn = { label = T("AI训练设置…（", "AI TRAINING SETTINGS... (")
+    local trainBtn = { id = "train", label = T("AI训练设置…（", "AI TRAINING SETTINGS... (")
                            .. TRAINUI.levelLabel(aiLv)
                            .. T("）", ")"), act = page("training") }
     -- §85 AI 对战时同时开房等真人（开关）+ 开房方式（开关开着才显示；按一下换下一种，跳过 ai）；
@@ -930,7 +930,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
     if mode == "ai" and (lb.role or "none") == "none" then
         items[#items + 1] = { label = T("连接方式：", "VIA: ") .. "< " .. netModeName(mode) .. " >", mode = true,
                               act = function() NETUI.step(1) end }
-        items[#items + 1] = { label = T("开始 AI 对战", "START AI BATTLE"), act = function() netuiCmd("host") end }
+        items[#items + 1] = { id = "aistart", label = T("开始 AI 对战", "START AI BATTLE"), act = function() netuiCmd("host") end }
         items[#items + 1] = trainBtn
         items[#items + 1] = dstatBtn
         aiRoomItems()
@@ -949,7 +949,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
         return items
     end
     if lb.mode == "ai" and (lb.role or "none") ~= "none" then
-        items[#items + 1] = { label = T("结束 AI 对战", "END AI BATTLE"), act = function() netuiCmd("stop") end }
+        items[#items + 1] = { id = "aistop", label = T("结束 AI 对战", "END AI BATTLE"), act = function() netuiCmd("stop") end }
         items[#items + 1] = trainBtn
         items[#items + 1] = dstatBtn
         aiRoomItems()
@@ -960,7 +960,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
         settingsBtns()
         return items
     end
-    local copy = { label = NETUI.viaServer(mode) and T("复制房间号（发给朋友）", "COPY MY ROOM CODE") or T("复制我的地址（发给朋友）", "COPY MY ADDRESS"),
+    local copy = { id = "copy", label = NETUI.viaServer(mode) and T("复制房间号（发给朋友）", "COPY MY ROOM CODE") or T("复制我的地址（发给朋友）", "COPY MY ADDRESS"),
                    act = function() netuiCmd("copy"); netuiFlash(T("已复制到剪贴板", "COPIED TO THE CLIPBOARD")) end }
     local quick, allRooms = netuiTargets(lb)
     local rooms = (NETUI.filterRooms and NETUI.filterRooms(allRooms)) or allRooms
@@ -1032,7 +1032,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
         -- 没有房间时也能进（列表页里显示"没有房间"，房间来了自动出现）
         local open = 0
         for _, r in ipairs(allRooms) do if roomOpen(r) then open = open + 1 end end
-        items[#items + 1] = { label = #allRooms == 0 and (T("房间列表", "ROOM LIST") .. " " .. NETUI.noRooms(lb, mode, tn) .. "…")
+        items[#items + 1] = { id = "rooms", label = #allRooms == 0 and (T("房间列表", "ROOM LIST") .. " " .. NETUI.noRooms(lb, mode, tn) .. "…")
                                      or string.format(T("房间列表（%d 个，可加入 %d）…", "ROOM LIST (%d, %d OPEN)..."), #allRooms, open),
                               act = function()      -- 11-18：按当前"进入方式"显示（2 态按钮在列表页里切换）
                                   -- 12-21 用户"进入方式默认是观战？改成加入"：每次打开列表都从"上场"开始
@@ -1059,9 +1059,9 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
                 if isSrv then cp, ch = T("房间号，或 IP:端口 / [IPv6]:端口", "ROOM CODE, OR IP:PORT / [IPV6]:PORT"), "ABC234"
                 elseif steam then cp, ch = T("输入主机的" .. NETUI.bridgeSvc() .. " ID", "ENTER THE HOST'S " .. NETUI.bridgeSvc():upper() .. " ID"), ""
                 else cp, ch = T("房主地址（IPv6 写 [地址]:端口）", "HOST ADDRESS (IPV6: [ADDR]:PORT)"), "192.168.1.8" end
-                items[#items + 1] = { label = T("创建房间（旧版 1v1）", "HOST A ROOM (CLASSIC 1V1)"),
+                items[#items + 1] = { id = "host", label = T("创建房间（旧版 1v1）", "HOST A ROOM (CLASSIC 1V1)"),
                                       act = function() netuiCmd("host") end }
-                items[#items + 1] = { label = T("加入房间…（旧版 1v1）", "JOIN A ROOM... (CLASSIC 1V1)"),
+                items[#items + 1] = { id = "join", label = T("加入房间…（旧版 1v1）", "JOIN A ROOM... (CLASSIC 1V1)"),
                                       act = function() NETUI.ready("join", "", function() editStart("join", cp, "", ch) end) end }
                 items[#items + 1] = { label = T("（没装多人模块：只能开 / 加入旧版 1v1 房间）",
                                                 "(NO MULTIPLAYER MODULE: CLASSIC 1V1 ROOMS ONLY)"), col = COL_ORANGE }
@@ -1075,7 +1075,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
                 local hostMpLabel = steam and T("创建房间（桥接）", "HOST A ROOM (BRIDGE)") or T("创建房间", "HOST A ROOM")
                 -- 12-02 用户：点创建房间先选玩法，选完才开房；多人模块旧没有 hostModes 时照旧直接开
                 local pick = BASEHOOK.mp and BASEHOOK.mp.hostModes and BASEHOOK.mp.setMode
-                items[#items + 1] = { label = pick and (hostMpLabel .. "…") or hostMpLabel,
+                items[#items + 1] = { id = "host", label = pick and (hostMpLabel .. "…") or hostMpLabel,
                                       -- 12-22 用户：先填服务器、再同意协议，都过了才显示选玩法
                                       act = pick and function()
                                           NETUI.ready("mphost", "n=" .. mpn .. "\n", page("hostmode"))
@@ -1084,7 +1084,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
                 local mpPrompt = isSrv and T("房间号，或 IP:端口 / [IPv6]:端口", "ROOM CODE, OR IP:PORT / [IPV6]:PORT")
                               or steam and T("输入主机的" .. NETUI.bridgeSvc() .. " ID", "ENTER THE HOST'S " .. NETUI.bridgeSvc():upper() .. " ID")
                               or T("房主地址（IPv6 写 [地址]:端口）", "HOST ADDRESS (IPV6: [ADDR]:PORT)")
-                items[#items + 1] = { label = T("加入房间…", "JOIN A ROOM..."),
+                items[#items + 1] = { id = "join", label = T("加入房间…", "JOIN A ROOM..."),
                                       act = function()
                                           NETUI.ready("mpjoin", "", function() editStart("mpjoin", mpPrompt, "", isSrv and "ABC234" or steam and "" or "192.168.1.8") end)
                                       end }
@@ -1095,16 +1095,16 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
         -- 旧版创建 / 加入收进"旧版 1v1（即将下线）…"一页；排位（hl）保持自己的开房按钮 + 加入（房号）
         local hl = UI.MODE_HOST_LABEL[mode]     -- 注册进来的方式（排位）自己的开房按钮文字
         if hl then
-            items[#items + 1] = { label = T(hl[1], hl[2]), act = function() netuiCmd("host") end }
-            items[#items + 1] = { label = T("加入房间…（房号）", "JOIN A ROOM... (CODE)"),
+            items[#items + 1] = { id = "host", label = T(hl[1], hl[2]), act = function() netuiCmd("host") end }
+            items[#items + 1] = { id = "join", label = T("加入房间…（房号）", "JOIN A ROOM... (CODE)"),
                                   act = function()
                                       NETUI.ready("join", "", function() editStart("join", T("输入房间号（6 位）", "ENTER THE ROOM CODE"), "", "ABC234") end)
                                   end }
         elseif showClassic and mpOn then      -- 没多人模块时上面已经给了旧版开 / 加入，不再重复一个子页入口
-            items[#items + 1] = { label = T("旧版 1v1（即将下线）…", "CLASSIC 1V1 (RETIRING)..."), act = page("classic") }
+            items[#items + 1] = { id = "classic", label = T("旧版 1v1（即将下线）…", "CLASSIC 1V1 (RETIRING)..."), act = page("classic") }
         end
         for i = 1, math.min(#quick, NETUI_QUICK) do items[#items + 1] = joinItem(quick[i]) end
-        items[#items + 1] = { label = T("最近一起玩过的人…", "RECENTLY PLAYED WITH..."), act = page("recent") }     -- 0.34 §3.1（§281 起只有联机记录）
+        items[#items + 1] = { id = "recent", label = T("最近一起玩过的人…", "RECENTLY PLAYED WITH..."), act = page("recent") }     -- 0.34 §3.1（§281 起只有联机记录）
         -- 11-18 用户："房间号和 IP 加入也不会因此少功能，去掉"：服务器大厅不再单列两个快捷入口，旧版加入里都能填
         -- v0.20.1：没建房时一律不显示"复制地址 / 房间号"（用户："我没创建房间，复制功能应该是不能用的"）。
         -- v0.19.1 只对服务器大厅这样做，其他方式当时觉得建房前就有地址可复制
@@ -1122,7 +1122,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
             grp[#grp + 1] = { label = T("传送到主机身边", "TELEPORT TO THE HOST"), act = function() MAPGO.toHost(getP1(), true) end }
         end
         if CHAT.can(lb) then       -- §112 / §250.4：只有快捷语，没有自由文本
-            grp[#grp + 1] = { label = T("快捷语…（Delete）", "QUICK PHRASES... (DELETE)"), act = function() CHAT.open(true) end }
+            grp[#grp + 1] = { id = "chat", label = T("快捷语…（Delete）", "QUICK PHRASES... (DELETE)"), act = function() CHAT.open(true) end }
         end
         BASEHOOK.emit("base.roomRows", grp, T, lb, netuiCmd, netuiFlash)      -- L3：往上加的 mod 在房间里加行（观战：换下一位 / 我下去观战 / 排第几）
         BASEHOOK.emit("base.mpRows", grp, T)              -- L5：多人 mod 订阅（命数 / 时限 / 开始）
@@ -1132,14 +1132,14 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
         local cp = {}
         if lb.role == "host" then cp[#cp + 1] = copy end      -- 客机复制自己的地址没用
         if lb.role == "host" and (lb.myv6 or "") ~= "" then     -- §280 本机有公网 IPv6：不在同一个网络的朋友可以"输入 IP 直连"填它
-            cp[#cp + 1] = { label = T("复制 IPv6 地址（直连用）", "COPY IPV6 (DIRECT JOIN)"),
+            cp[#cp + 1] = { id = "copy6", label = T("复制 IPv6 地址（直连用）", "COPY IPV6 (DIRECT JOIN)"),
                             act = function() netuiCmd("copy", "v6=1\n"); netuiFlash(T("已复制到剪贴板", "COPIED TO THE CLIPBOARD")) end }
         end
         -- 11-15 复制我的 IPv4 地址（服务器大厅房主；"输入 IPv4 / IPv6 加入"用）。公网 IPv4 只有 UPnP 成功时才知道（联机程序 lobby.txt myv4=）。
         -- 11-18 用户："UPnP 失败提示不要常驻，点复制 IPv4 失败时再弹"：面板不再列 UPnP 状态行，只在这里按需提示。
         if lb.role == "host" and lb.mode == "server" then
             local v4 = lb.myv4 or ""
-            cp[#cp + 1] = { label = v4 ~= "" and T("复制 IPv4 地址（直连用）", "COPY IPV4 (DIRECT JOIN)")
+            cp[#cp + 1] = { id = "copy4", label = v4 ~= "" and T("复制 IPv4 地址（直连用）", "COPY IPV4 (DIRECT JOIN)")
                                               or T("复制 IPv4 地址（需 UPnP）", "COPY IPV4 (NEEDS UPNP)"),
                             act = function()
                                 if v4 == "" then
@@ -1162,7 +1162,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
             if #grp > 0 then items[#items + 1] = { label = SEP, col = COL_GREEN, sep = true } end
             for _, it in ipairs(cp) do items[#items + 1] = it end
         end
-        items[#items + 1] = { label = T("断开", "DISCONNECT"), act = function() netuiCmd("stop") end }
+        items[#items + 1] = { id = "stop", label = T("断开", "DISCONNECT"), act = function() netuiCmd("stop") end }
         UI.modeRowsInRoom(lb, items, page)     -- 房间里也能看注册方式自己的行（排位：排行榜 / 统计 / 规则说明；靠 rk=1 认出排位房间）
     end
     if ST.ext then ST.ext.rows("main", items, lb) end                                      -- X1 扩展包加在首页的行

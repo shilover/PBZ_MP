@@ -900,7 +900,7 @@ function DUEL.panel(items, pT, part, entry)
 
     local watchName = DUEL.myWatch and T_("开", "ON") or T_("关", "OFF")
     items[#items + 1] = {
-        label = string.format(T_("只观战：< %s >", "WATCH ONLY: < %s >"), watchName),
+        id = "watch", label = string.format(T_("只观战：< %s >", "WATCH ONLY: < %s >"), watchName),
         act = function() DUEL.setWatchOnly(not DUEL.myWatch) end
     }
     -- 11-18：轮换规则写出来（以前客机只能看到自己 [只看]，不知道是房主设的"只有前两位上场"）
@@ -924,7 +924,7 @@ function DUEL.panel(items, pT, part, entry)
     -- 11-17 用户"多了一层开启对决轮换的操作，感觉没必要"：去掉"开始 / 停止对决轮换"按钮，够 2 人自动叫号
     if DUEL.state == "ready" and (me == DUEL.fa or me == DUEL.fb) then
         items[#items + 1] = {
-            label = DUEL.readySet[me] and T_("取消准备（F1）", "CANCEL READY (F1)")      -- §476
+            id = "ready", label = DUEL.readySet[me] and T_("取消准备（F1）", "CANCEL READY (F1)")      -- §476
                 or T_("准备上场（F1）", "READY TO FIGHT (F1)"),
             act = function() DUEL.f1() end
         }

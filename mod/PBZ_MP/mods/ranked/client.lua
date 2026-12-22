@@ -621,7 +621,10 @@ function NETUI.openChal(pg, board)
     if RK.chalReady() then netuiCmd("ext", "plugin=ranked\nreq=ctop\npage=" .. pg .. "\nboard=" .. board .. "\n") end
 end
 RK.openChal = NETUI.openChal
-function RK.openChalFrom(back, board) NETUI.chalBack, NETUI.sel = back or "main", 1; NETUI.openChal(1, board) end      -- 别的 mod（里武林）从自己的页进来，返回回去
+function RK.openChalFrom(back, board)
+    if back == "here" then back = NETUI.page == "rooms" and "rooms" or "main" end      -- 12-22 用户：从哪页点开的就回哪页（这个按钮「对战」页和「找房间」页都有）
+    NETUI.chalBack, NETUI.sel = back or "main", 1; NETUI.openChal(1, board)
+end      -- 别的 mod（里武林）从自己的页进来，返回回去
 function NETUI.chalItems(lb, tn, items, toPage)
     local want = NETUI.chalWant or { pg = 1, at = -100 }
     if tn < want.at then want.at = tn end
@@ -680,7 +683,6 @@ UI.page("rankchal", function(lb, tn, items, page, mode) NETUI.chalItems(lb, tn, 
 function RK.mainRows(lb, items, page, inRoom)
     items[#items + 1] = { label = T("排行榜…", "LEADERBOARD..."), act = function() needSrv("排行榜", "LEADERBOARD", function() NETUI.sel = 1; NETUI.openRank(1) end) end }
     items[#items + 1] = { label = T("武器与招式统计…", "WEAPON & MOVE STATS..."), act = function() needSrv("武器与招式统计", "STATS", function() NETUI.sel = 1; NETUI.openStat(nil, 1) end) end }
-    items[#items + 1] = { label = T("里武林挑战排行榜…", "HIDDEN WULIN CHALLENGE BOARD..."), act = function() NETUI.sel, NETUI.chalBack = 1, "main"; NETUI.openChal(1) end }      -- 12-11
     items[#items + 1] = { label = T("规则说明（怎么加减分）…", "RULES (HOW RATING WORKS)..."),       -- §175
                           act = function() NETUI.sel, NETUI.rulesPg = 1, 1; page("rankrules")() end }
     NETUI.rankInfo(lb, items)

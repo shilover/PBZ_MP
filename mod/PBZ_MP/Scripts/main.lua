@@ -21,7 +21,7 @@
 
 local UEHelpers = require("UEHelpers")
 
-local VERSION = "0.35.19"
+local VERSION = "0.36.0"
 local TAG = "[PBZ_MP] "
 -- v0.14.0：所有文件都放在模组自己的目录（…/Mods/PBZ_MP/），不再写死本机的游戏路径，别人的电脑上也能用。
 -- 从本脚本的路径推出模组目录（脚本在 PBZ_MP/Scripts/main.lua）；拿不到时退回 UE4SS 的工作目录（游戏 exe 所在的 platform/steam）下的相对路径
@@ -253,6 +253,11 @@ function BASEPARTS.load(name, ctx)
 end
 -- 拆分大文件（docs/SPLIT_FILES.md）：整段原样搬出去的文件 base_<名>.lua 形如 return function(P__) … return 段外要用的名字 end。
 -- 原位置写 local a, b = BASEPARTS.part("base_<名>", { 用到的外面的局部变量 })；返回值原样（多个）交回来。载不进来直接报错。
+function BASEPARTS.file(file)
+    local ok, r = pcall(require, file)
+    if ok then return r end
+    return dofile(((FORNET_BASE and FORNET_BASE.dir) or (ROOT .. "/Scripts")) .. "/" .. file .. ".lua")
+end
 function BASEPARTS.part(file, P)
     local ok, mk = pcall(require, file)
     if not ok then
@@ -474,6 +479,27 @@ BASEPARTS.part("base_consent", { out = function(...) return out(...) end, T = T,
 BASEPARTS.part("base_online", { out = function(...) return out(...) end, G = G, valid = valid, now = function(...) return now(...) end,
     getP1 = function(...) return getP1(...) end, T = T, UI = UI, NETUI = NETUI, netuiCmd = netuiCmd, netuiFlash = netuiFlash, MATCH = MATCH, MAPGO = MAPGO,
     COL = { orange = COL_ORANGE, label = COL_LABEL, green = COL_GREEN, gray = COL_GRAY, white = COL_WHITE } })
+-- 0.36 图形界面（全局 GUISKIN，base_gui.lua；画布工具 fornet_ui_kit.lua）。载不进来只记日志，照旧用原来的鼠标面板
+do
+    local okK, mkK = pcall(BASEPARTS.file, "fornet_ui_kit")
+    local okS, errS = false, mkK
+    if okK then okS, errS = pcall(function()
+        local out_ = function(...) return out(...) end
+        UI.skin = BASEPARTS.part("base_gui", { out = out_, T = T, LANG = LANG, UI = UI, NETUI = NETUI, GUI = GUI, HUD = HUD, G = G, now = function() return now() end, valid = valid,
+            VERSION = VERSION, NET = NET, WBAN = WBAN, ACC = ACC, AIL = AIL, PREF = FN.PREF, MATCH = MATCH, netuiCmd = netuiCmd, netuiFlash = netuiFlash,
+            kit = mkK({ out = out_, now = function() return os.clock() end, valid = valid }), icons = BASEPARTS.file("base_guiicons"),
+            places = function() return MAPGO.PLACES end,
+            f1 = function() matchStart() end,      -- 武林盟主 / 旧版 1v1 房间页的「准备」= 按 F1
+            inFight = function()
+                local mp = BASEHOOK.mp
+                if mp and mp.inMp and mp.inMp() then return mp.panelSmall and mp.panelSmall() or false end
+                -- 旧版 1v1 / 武林盟主 / 本地 AI：按过 F1、在对局里、或正在看别人打
+                if MATCH.role ~= nil or (ST.spec and ST.spec.on) then return true end
+                return MATCH.ready and "ready" or false
+            end })
+    end) end
+    if not okS then UI.skin = nil; out("!! 图形界面载不进来：%s，用原来的鼠标面板", tostring(errS)) end
+end
 -- ↓ 界面探针 / 自动出招 / 读动画 / 替身生成收起钩子 搬到 base_uiprobe.lua（拆分大文件，docs/SPLIT_FILES.md）
 local npcExperiment, zhanmaTest, zhanmaCheck, AUTOHIT, autoHitStep = BASEPARTS.part("base_uiprobe", {
     ROOT = ROOT, NET_DIR = NET_DIR, ST = ST, NET = NET,
@@ -714,6 +740,7 @@ function M4.mapgo.frozenSame(tr, tc)
     local p1 = getP1()
     local loc = valid(p1) and try("same tp loc", function() return p1:K2_GetActorLocation() end) or nil
     local near = loc and tr.pos and math.sqrt((loc.X - tr.pos.X) ^ 2 + (loc.Y - tr.pos.Y) ^ 2) <= M4.mapgo.SAME_NEAR
+        and math.abs(loc.Z - (tr.pos.Z or loc.Z)) <= M4.mapgo.SAME_NEAR     -- 12-22 联机大厅在悲泣溪谷正上方 2 万米：只看水平会没传就算到了
     local st = near and G.airOf(p1) or nil
     tr.ok = (near and st and not st.falling) and tr.ok + 1 or 0
     if tr.ok < M4.mapgo.OK_TICKS / 15 then return true end

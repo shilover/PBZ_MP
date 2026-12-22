@@ -76,7 +76,7 @@ function MP.roomHead(items, pT)
     local idle = (not inMatch()) and not (BOX__.DUEL and BOX__.DUEL.inMatch())
     local stTxt = ""
     if isD and BOX__.DUEL.state ~= "idle" then
-        stTxt = "  · " .. BOX__.DUEL.state
+        stTxt = "  · " .. T(({ ready = "即将对决", cd = "倒计时", fight = "交手中", rend = "回合结算", ["end"] = "打完了" })[BOX__.DUEL.state] or BOX__.DUEL.state, BOX__.DUEL.state:upper())
     elseif inMatch() then
         stTxt = "  · " .. T(ST_NAME[RULE.st] or RULE.st, (MP.ST_NAME_EN or {})[RULE.st] or RULE.st)
     end
@@ -97,6 +97,7 @@ end
 
 -- 12-02 这间房现在的玩法：对局中按 RULE.mode；对局外房主按自己的设置、客机按房主发来的 mpmo=（旧房主不发 = 只有对局中知道）
 function MP.roomMode()
+    if BOX__.DUEL and BOX__.DUEL.isDuel() then return "duel" end      -- 客机：对决房不发 mpmo=，以前还留着上一个玩法（对决房里写着"两队 / 选队"）
     if inMatch() and RULE.mode then return RULE.mode end
     if isHost() then return MP.cfg.mode end
     return MP.hostIdleMode or RULE.mode
@@ -137,7 +138,7 @@ function MP.panel(items, pT)
         else
             label = string.format(T_("传送到房主身边（%.0f 米，会存档）", "TELEPORT TO HOST (%.0f M, AUTO-SAVES)"), tt.dist)
         end
-        items[#items + 1] = { label = label, act = function() MP.travelGo("面板") end }
+        items[#items + 1] = { id = "tp", label = label, act = function() MP.travelGo("面板") end }
     end
 
     if not isHost() then
@@ -145,16 +146,21 @@ function MP.panel(items, pT)
         if not isD and idle then
             items[#items + 1] = { label = (MP.RDY and MP.RDY.active()) and T_("每人按 F1 准备，全员准备后开局", "EVERYONE PRESSES F1 TO READY; STARTS WHEN ALL ARE")
                                           or T_("房主按 F1 直接开，房里的人都参加", "HOST PRESSES F1; EVERYONE IN THE ROOM PLAYS") }
-            items[#items + 1] = { label = string.format(T_("只观战：< %s >", "WATCH ONLY: < %s >"), MP.myWatch and T_("开", "ON") or T_("关", "OFF")),
+            items[#items + 1] = { id = "watch", label = string.format(T_("只观战：< %s >", "WATCH ONLY: < %s >"), MP.myWatch and T_("开", "ON") or T_("关", "OFF")),
                                   act = function()      -- §318
                                       MP.myWatch = not MP.myWatch
                                       out("多人：只看不上场 %s", MP.myWatch and "开" or "关")
                                   end }
+            -- 12-22 双开：全员准备的房间（里武林）客机面板上没有准备按钮，只能按 F1
+            if MP.RDY and MP.RDY.active() and not MP.myWatch and not MODEX.busy() then
+                items[#items + 1] = { id = "ready", label = MP.RDY.isMine() and T_("取消准备（F1）", "UNREADY (F1)") or T_("准备（F1，全员准备后开局）", "READY (F1, STARTS WHEN ALL ARE READY)"),
+                                      act = function() MP.f1() end }
+            end
         end
         -- 12-02 用户"中途可以直接参战"：可中途加入的玩法（庞镇）对局中、我在观战（从观战进房 / 开着只观战）还没上场 → 给个关掉只观战的入口，
         -- 关掉后状态包 mwo=0，房主照中途加入接纳、本机退观战进场（以前这个开关只在对局外有，对局中进来的观众只能看完这一局）
         if not isD and not idle and inMatch() and RULE.st ~= "end" and MODEX.flag("midJoin") and watchingMe() and not part(myPid()) then
-            items[#items + 1] = { label = T_("只观战：< 开 >（点击关掉，中途加入这一局）", "WATCH ONLY: < ON > (CLICK TO JOIN THIS MATCH)"),
+            items[#items + 1] = { id = "watch", label = T_("只观战：< 开 >（点击关掉，中途加入这一局）", "WATCH ONLY: < ON > (CLICK TO JOIN THIS MATCH)"),
                                   act = function()
                                       MP.myWatch = false
                                       out("多人：只看不上场 关（对局中，申请中途加入）")
@@ -180,7 +186,7 @@ function MP.panel(items, pT)
         if RDY.live() then
             lbl = nil
             if part(myPid()) and RULE.st == "fight" and RULE.my ~= 2 then
-                items[#items + 1] = { label = T_("弃权：这局出局、观战（F1 按两次）", "GIVE UP: OUT FOR THIS MATCH (F1 TWICE)"), act = function() MP.f1() end }
+                items[#items + 1] = { id = "forfeit", label = T_("弃权：这局出局、观战（F1 按两次）", "GIVE UP: OUT FOR THIS MATCH (F1 TWICE)"), act = function() MP.f1() end }
             end
             -- 12-01 用户："房主应该也是弃权，而不是取消对局"：readyCheck 的房间对局中房主没有取消整局的入口，时间到由房主按分结算
         else
@@ -189,10 +195,11 @@ function MP.panel(items, pT)
             if busy then items[#items + 1] = { label = busy, act = function() end }; lbl = nil end
         end
     end
-    if lbl then items[#items + 1] = { label = lbl, act = function() MP.f1() end } end
+    if lbl then items[#items + 1] = { id = "ready", label = lbl, act = function() MP.f1() end } end
 end
 
 MP._hostState, MP._peerDead, MP._movesCount, MP._rename = hostState, peerDead, movesCount, renameBars
+MP._enter = function(...) return enter(...) end
 MP.specStopX = specStop
 MP.factionFor = factionFor
 MP.hostTakeBuff = hostTakeBuff

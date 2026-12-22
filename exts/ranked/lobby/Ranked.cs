@@ -287,11 +287,15 @@ namespace ForNet
             using (var h = new HMACSHA256(Kv.Utf8.GetBytes(sec))) return "PBZS|" + body + "|" + Hex(h.ComputeHash(Kv.Utf8.GetBytes(body)));
         }
 
-        void Raw(string text)
+        int Raw(string text)
         {
-            if (server == null) return;
-            Host.Send(server, Kv.Utf8.GetBytes(text));      // 基底查同意（@ranked）/ 仅本地模式；被拒就当没发
+            if (server == null) return -1;
+            return Host.Send(server, Kv.Utf8.GetBytes(text));      // 基底查同意（@ranked）/ 仅本地模式；被拒就当没发（返回 -2）
         }
+        // 12-22 双开：协议是对另一台服务器同意的（换了服务器还没确认）时，询问全被基底拦下，8 秒后却算成"这台服务器没开排位"，
+        // 面板连盟主方式都切不过去，也就走不到确认协议那一步。没获准问 = 还不知道（-1），每 BlockedEvery 秒再试，同意后马上能问到
+        bool blocked;
+        const double BlockedEvery = 3;
 
         // ---- 基底每轮推一次（poll=1）。active = 现在选的是武林盟主方式（或者正连着排位房间）；s = 当前联机的快照（Has = false 表示没联机）
         public void Poll(string addr, string myNick, bool active, RankSnap s)
@@ -325,11 +329,12 @@ namespace ForNet
             }
             Receive(now);
             // 问一下服务器开没开排位（顺带拿排行榜第 1 页）：问了 8 秒没回 R 开头的包 = 没开；之后每 30 秒再问，开了标签会出来
-            if (probeAt != DateTime.MinValue && Support != 1 && lastFromServer < probeAt && (now - probeAt).TotalSeconds > ProbeWait) Support = 0;
-            if ((now - probeAt).TotalSeconds > ProbeEvery && !(active && Support == 1))
+            if (!blocked && probeAt != DateTime.MinValue && Support != 1 && lastFromServer < probeAt && (now - probeAt).TotalSeconds > ProbeWait) Support = 0;
+            if ((now - probeAt).TotalSeconds > (blocked ? BlockedEvery : ProbeEvery) && !(active && Support == 1))
             {
                 probeAt = askedAt = now;
-                Raw("PBZS|RTOP|1");
+                blocked = Raw("PBZS|RTOP|1") == -2;
+                if (blocked) Support = -1;
             }
             double every = Me.Length == 0 ? HelloFast : now < fastUntil ? 5 : HelloEvery;
             if (active && (now - lastHello).TotalSeconds > every)
@@ -337,7 +342,7 @@ namespace ForNet
                 lastHello = askedAt = now;
                 Raw(Signed("RHELLO", Pid, Ts(), nick) + "|" + Proto.App);      // §188 版本放在签名后面（不签），旧服务端照样认
             }
-            if (active && askedAt > lastFromServer && (now - askedAt).TotalSeconds > 6)
+            if (active && !blocked && askedAt > lastFromServer && (now - askedAt).TotalSeconds > 6)
                 Error = NoAnswer();
             Track(s, now);
             foreach (var p in pend.ToArray())

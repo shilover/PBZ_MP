@@ -1697,7 +1697,7 @@ ROY.hooks = {
         local rk = ROY.rankedSvc and ROY.rankedSvc()
         if not (rk and rk.openChalFrom) then return nil end
         T_ = T_ or T
-        return { label = T_("里武林排行榜", "WULIN BOARD"), act = function() rk.openChalFrom("rooms") end }
+        return { label = T_("里武林排行榜", "WULIN BOARD"), act = function() rk.openChalFrom("here") end }
     end,
     rulesBegin = function(phase, why) kitBegin(why or phase) end,
     rulesEnd = function(why)

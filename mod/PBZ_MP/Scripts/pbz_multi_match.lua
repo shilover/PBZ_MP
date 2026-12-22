@@ -767,6 +767,7 @@ function MP.members()
             end
         end
         local isAi = MP.isAiPid(pid)
+        if pid == myPid() and nm == "玩家" .. pid then nm = nil end      -- 联机程序不知道我的昵称时填的占位
         if not (nm and nm ~= "") then nm = pid == myPid() and "你" or (pid .. "号") end
         if RS and RS.ai then nm = RS.ai(nm, isAi)
         elseif isAi and nm:sub(1, 4) ~= "[AI]" then nm = "[AI] " .. nm end
@@ -979,7 +980,7 @@ hudRowsBase = function(tn)
         if MP.teamCount(RULE.teams) == 3 then     -- §317
             line = string.format(T("1 队 %d · 2 队 %d · 3 队 %d", "TEAM 1 %d · TEAM 2 %d · TEAM 3 %d"), t[1] or 0, t[2] or 0, t[3] or 0)
         else
-            line = string.format(T("1 队 %d : %d 2 队", "TEAM 1 %d : %d TEAM 2"), t[1] or 0, t[2] or 0)
+            line = string.format(T("1 队 %d · 2 队 %d", "TEAM 1 %d · TEAM 2 %d"), t[1] or 0, t[2] or 0)
         end
         rows[#rows + 1] = { c = line, col = colInfo, size = 0.85 }
     end
@@ -1067,25 +1068,139 @@ function MP.resourceEntry(items, T_)
         end }
     end
 end
+-- 成员页的分队 / 只观战按这间房的玩法判断。以前按自己存的玩法：自己存的是对决、进了别人的淘汰房，就看不到选队（12-22 双开）
+local function roomModeOf() return MP.roomMode() or MP.cfg.mode end
+-- 0.36 图形界面的席位：每人一格，字段分开给（文字列表照旧是 MP.memberRows）。只读，不改任何状态
+-- ============================================================ 对局外的分队（12-22 用户："我自己切换队伍了，房主那边没同步变化，这里最终是以谁为准的"）
+-- 以房主这份为准，谁最后改的听谁的：玩家自己换队 → 撤掉房主对他的指定；房主点成员行 → 盖过他选的。
+-- 房主把分好的结果随状态包发给所有人：mpv=<编号>:<队>:<来源 f 房主指定 / w 自己选 / a 自动>:<收到他第几次换队>,…；
+-- 玩家：mtp=<选的队>（老字段）+ mtn=<第几次点>（选回同一队也认得出是新点的；旧版没有，只看 mtp 变没变）
+MP.myTeamN = 0
+local function teamCountIdle()
+    if inMatch() or (BOX__.DUEL and (BOX__.DUEL.isDuel() or BOX__.DUEL.inMatch())) then return 0 end
+    if roomModeOf() == "duel" or MODEX.flag("noTeams", roomModeOf()) then return 0 end
+    return MP.teamCount(MP.viewTeams())
+end
+function MP.onTeamPick(pid, mtp, mtn)      -- 房主：收到 pid 报的选队
+    RULE.teamWant, RULE.teamForce, RULE.teamN = RULE.teamWant or {}, RULE.teamForce or {}, RULE.teamN or {}
+    local was, wasN = RULE.teamWant[pid], RULE.teamN[pid]
+    RULE.teamWant[pid], RULE.teamN[pid] = mtp, mtn
+    local again
+    if mtn ~= nil and wasN ~= nil then again = mtn ~= wasN else again = was ~= nil and was ~= mtp end
+    if again and isHost() and not inMatch() then
+        out("多人对局：%s 自己换队 → %s%s", nameOf(pid), mtp == 0 and "自动" or (mtp .. " 队"), RULE.teamForce[pid] and "（撤掉房主的指定）" or "")
+        RULE.teamForce[pid] = nil
+    end
+end
+-- 现在的分队：{ k = 队数, team = { [pid] = 队 }, src = { [pid] = "f" / "w" / "a" } }；不分队 / 在打 = nil。房主自己算，客机用房主发来的
+function MP.teamView()
+    local vk, me = teamCountIdle(), myPid() or 0
+    if vk <= 0 then return nil end
+    local r = { k = vk, team = {}, src = {} }
+    local pick = tonumber(MP.myTeamPick) or 0
+    if pick > vk then pick = 0; MP.myTeamPick = 0 end      -- 三队时选的 3 队，换回两队按自动
+    if isHost() then
+        RULE.teamWant, RULE.teamForce, RULE.teamN = RULE.teamWant or {}, RULE.teamForce or {}, RULE.teamN or {}
+        RULE.teamWant[me] = pick
+        local pids = {}
+        for _, m in ipairs(MP.members()) do
+            local ws = NETP.side[m.pid]
+            if not (m.isMe and MP.myWatch) and not (not m.isMe and ws and ws.watch) then pids[#pids + 1] = m.pid end
+        end
+        r.team = MP.assignTeams(pids, RULE.teamForce, RULE.teamWant, vk)
+        for pid in pairs(r.team) do
+            local f, w = tonumber(RULE.teamForce[pid]) or 0, tonumber(RULE.teamWant[pid]) or 0
+            r.src[pid] = (f >= 1 and f <= vk) and "f" or (w >= 1 and w <= vk) and "w" or "a"
+        end
+        return r
+    end
+    local hv = MP.hostPv
+    if hv and hv.host == hostPid() and now() - hv.at < 5.0 and now() >= hv.at then
+        for pid, e in pairs(hv.list) do r.team[pid], r.src[pid] = e.team, e.src end
+        local mine = hv.list[me]
+        if mine and mine.n ~= MP.myTeamN then      -- 刚点的房主还没回：先按自己点的显示
+            r.team[me], r.src[me] = pick > 0 and pick or nil, pick > 0 and "w" or "a"
+        end
+    else      -- 旧版房主不发：只知道自己选的
+        r.team[me], r.src[me] = pick > 0 and pick or nil, pick > 0 and "w" or "a"
+    end
+    if MP.myWatch then r.team[me], r.src[me] = nil, nil end
+    return r
+end
+function MP.teamWire()      -- 房主对局外：分队结果
+    local v = MP.teamView()
+    if not v then return "mpv=-\n" end
+    local ids, s = {}, {}
+    for pid in pairs(v.team) do ids[#ids + 1] = pid end
+    table.sort(ids)
+    for _, pid in ipairs(ids) do s[#s + 1] = string.format("%d:%d:%s:%d", pid, v.team[pid], v.src[pid], tonumber(RULE.teamN and RULE.teamN[pid]) or 0) end
+    return "mpv=" .. (#s > 0 and table.concat(s, ",") or "-") .. "\n"
+end
+function MP.onHostTeams(pid, str)
+    local list = {}
+    for p, tm, src, n in tostring(str):gmatch("(%d+):(%d):(%a):(%d+)") do list[tonumber(p)] = { team = tonumber(tm), src = src, n = tonumber(n) } end
+    MP.hostPv = { host = pid, at = now(), list = list }
+end
+function MP.pickTeam()      -- 我点「我的队伍」：自动 → 1 队 → 2 队（→ 3 队）→ 自动；被房主指定着就直接换到下一队
+    local v = MP.teamView()
+    if not v then return end
+    local me = myPid() or 0
+    local nxt
+    if v.src[me] == "f" and v.team[me] then nxt = v.team[me] % v.k + 1 else nxt = ((tonumber(MP.myTeamPick) or 0) + 1) % (v.k + 1) end
+    MP.myTeamPick, MP.myTeamN = nxt, (MP.myTeamN + 1) % 100000
+    if isHost() then RULE.teamForce[me], RULE.teamWant[me] = nil, nxt end
+    out("多人对局：我选队 → %s", nxt == 0 and "自动" or (nxt .. " 队"))
+end
+local function teamText(T_, tm, src)      -- "1 队（房主指定）"
+    if not tm then return T_("自动", "AUTO") end
+    local why = src == "f" and T_("（房主指定）", " (SET BY HOST)") or src == "a" and T_("（自动）", " (AUTO)") or ""
+    return string.format(T_("%d 队", "TEAM %d"), tm) .. why
+end
+function MP.guiMembers()
+    if not MP.inMp() then return nil end
+    local D = BOX__.DUEL
+    local isD = D and D.isDuel()
+    local need, want
+    if MP.RDY.active() and not MP.RDY.live() then
+        need, want = {}, MP.RDY.want()
+        for _, pid in ipairs(MP.RDY.need()) do need[pid] = true end
+    end
+    local tv = MP.teamView()
+    local pre = tv and tv.team or nil
+    local list = {}
+    for _, m in ipairs(MP.members()) do
+        local side = NETP.side[m.pid]
+        local av = (not m.isMe) and NETP.pav and NETP.pav[m.pid]
+        local r = { pid = m.pid, name = m.name, host = m.isHost, me = m.isMe, ai = m.isAi, here = m.state == "here",
+                    wpn = (not m.isMe) and side and side.wpn or nil, ver = av and ctx.version and av ~= ctx.version and av or nil }
+        if isD then
+            local st = D.stats and D.stats[m.pid]
+            if st then r.w, r.l = st.w, st.l end
+            r.fighter = m.pid == D.fa or m.pid == D.fb
+            r.watch = D.isWatch and D.isWatch(m.pid) or false
+            if r.fighter and D.state == "ready" then r.ready = D.readySet and D.readySet[m.pid] and true or false end
+        else
+            if m.isMe then r.watch = MP.myWatch and true or false else r.watch = side and side.watch and true or false end
+            if need and need[m.pid] then r.ready = MP.RDY.tokenOf(m.pid) == want end
+            if inMatch() and RULE.teamOf and MP.teamsOn(RULE.teams) then r.team = RULE.teamOf[m.pid] end
+            if pre and not r.watch then r.team = pre[m.pid] end
+        end
+        list[#list + 1] = r
+    end
+    return list
+end
 function MP.memberRows(items, T_)
     T_ = T_ or T
     MP.resourceEntry(items, T_)
     if BOX__.DUEL and BOX__.DUEL.isDuel() and BOX__.DUEL.queueRows then BOX__.DUEL.queueRows(items, T_); return end     -- 11-15 对决：排队次序 / 战绩（以前列在房间面板里）
     local idle = (not inMatch()) and not (BOX__.DUEL and BOX__.DUEL.inMatch())
-    -- §306 T6：两队开着、对局外时先算一次预分（房主指定 > 本人选择 > 自动补齐），面板预览和点行改队都用它
-    local preview = nil
-    local vk = MP.teamCount(MP.viewTeams())     -- §317 客机按房主的设置（mpo=）
+    local tv = MP.teamView()      -- 对局外的分队，面板预览和点行改队都用它
+    local preview, vk = tv and tv.team or nil, tv and tv.k or 0
     local function watching(m)       -- §318
         if m.isMe or m.pid == myPid() then return MP.myWatch end
         local ws = NETP.side[m.pid]
         return ws and ws.watch and true or false
     end
-    if vk > 0 and idle and MP.cfg.mode ~= "duel" and not MODEX.flag("noTeams", MP.cfg.mode) then
-        local pids = {}
-        for _, m in ipairs(MP.members()) do if not watching(m) then pids[#pids + 1] = m.pid end end
-        preview = MP.assignTeams(pids, RULE.teamForce, RULE.teamWant, vk)
-    end
-
     -- §306 T9：成员名单所有人可见；名单只认 mpl + 房主 + 我，NETP.side 只补昵称 / 同图状态
     for _, m in ipairs(MP.members()) do
         local bits = { string.format("%d号", m.pid), m.name }
@@ -1115,12 +1230,10 @@ function MP.memberRows(items, T_)
                 elseif pst == 1 then line = line .. T_("  倒地", "  DOWN")
                 else line = line .. string.format(T_("  剩 %d 命", "  %d LIVES"), math.max(0, left)) end
             end
-        elseif idle and MP.cfg.mode ~= "duel" and watching(m) then
+        elseif idle and roomModeOf() ~= "duel" and watching(m) then
             line = line .. "  " .. T_("只看不上场", "WATCH ONLY")
         elseif preview then
-            local tm = preview[m.pid]
-            local tname = tm and string.format(T_("%d 队", "TEAM %d"), tm) or T_("自动", "AUTO")
-            line = line .. "  " .. string.format(T_("预分：%s", "PRE: %s"), tname)
+            if preview[m.pid] or m.isMe then line = line .. "  " .. string.format(T_("预分：%s", "PRE: %s"), teamText(T_, preview[m.pid], tv.src[m.pid])) end
         end
         local it = { label = "  " .. line }
         -- 房主点成员行 = 改他的队（自动 → 1 队 → 2 队，房主指定优先于本人选择）
@@ -1130,7 +1243,7 @@ function MP.memberRows(items, T_)
                 if cur > vk then cur = 0 end
                 local nxt = (cur + 1) % (vk + 1)
                 if nxt == 0 then RULE.teamForce[m.pid] = nil else RULE.teamForce[m.pid] = nxt end      -- 原来 (nxt == 0) and nil or nxt 永远得 0
-                out("多人对局：房主把 %s 分成 %s", m.name, nxt == 0 and "自动" or (nxt .. " 队"))
+                out("多人对局：房主把 %s 分成 %s", m.name, nxt == 0 and "不指定（按他自己选的 / 自动）" or (nxt .. " 队"))
             end
         end
         -- 房主这边的规则指纹标记（客机看不到房主的指纹，不标）
@@ -1143,19 +1256,17 @@ function MP.memberRows(items, T_)
     end
     -- §306 T6：两队对局外，每个玩家都能选自己的队
     -- §318 只看不上场（对局外能改；对决有自己的那份）
-    if MP.cfg.mode ~= "duel" and not (BOX__.DUEL and BOX__.DUEL.isDuel()) then
+    if roomModeOf() ~= "duel" and not (BOX__.DUEL and BOX__.DUEL.isDuel()) then
         items[#items + 1] = { label = string.format(T_("只观战：< %s >", "WATCH ONLY: < %s >"), MP.myWatch and T_("开", "ON") or T_("关", "OFF")),
                               act = idle and function()
                                   MP.myWatch = not MP.myWatch
                                   out("多人：只看不上场 %s", MP.myWatch and "开" or "关")
                               end or nil }
     end
-    if vk > 0 and idle and MP.cfg.mode ~= "duel" and not MP.myWatch then
-        local pick = tonumber(MP.myTeamPick) or 0
-        if pick > vk then pick = 0; MP.myTeamPick = 0 end     -- 三队时选的 3 队，换回两队按自动
-        local tname = pick > 0 and string.format(T_("%d 队", "TEAM %d"), pick) or T_("自动", "AUTO")
-        items[#items + 1] = { label = string.format(T_("我的队伍：< %s >", "MY TEAM: < %s >"), tname),
-                              act = function() MP.myTeamPick = ((tonumber(MP.myTeamPick) or 0) + 1) % (vk + 1) end }
+    if vk > 0 and idle and not MP.myWatch then
+        local me = myPid() or 0
+        items[#items + 1] = { label = string.format(T_("我的队伍：< %s >", "MY TEAM: < %s >"), teamText(T_, preview[me], tv.src[me])),
+                              act = function() MP.pickTeam() end }
     end
 end
 
@@ -1165,10 +1276,10 @@ function MP.membersEntry(items, T_)
     if MP.membersPage and MP.uiGo then
         local n = #MP.members()
         local pick = ""
-        if MP.cfg.mode ~= "duel" and not inMatch() then     -- §318 成员页里有"只看不上场"
+        if roomModeOf() ~= "duel" and not inMatch() then     -- §318 成员页里有"只看不上场"
             pick = MP.teamsOn(MP.viewTeams()) and T_("、选队 / 观众", ", TEAMS / WATCH") or T_("、观众", ", WATCH")
         end
-        items[#items + 1] = { label = string.format(T_("房间成员（%d 人%s）…", "ROOM MEMBERS (%d%s)..."), n, pick),
+        items[#items + 1] = { id = "members", label = string.format(T_("房间成员（%d 人%s）…", "ROOM MEMBERS (%d%s)..."), n, pick),
                               act = function() MP.uiGo(MP.membersPage) end }
     else
         MP.memberRows(items, T_)
@@ -1181,7 +1292,8 @@ function MP.rulesRows(items, pT)
     local T_ = pT or T
     if not MP.inMp() then items[#items + 1] = { label = T_("（不在房间里）", "(NOT IN A ROOM)") }; return end
     local isD = BOX__.DUEL and BOX__.DUEL.isDuel()
-    local idle = (not inMatch()) and not (BOX__.DUEL and BOX__.DUEL.inMatch())
+    -- 对决房满 2 人就自动叫号，打完又叫下一组：把"即将对决"也算对局中的话，切到对决后再也换不回别的玩法（12-22 用户）。只锁倒计时 / 交手 / 回合间
+    local idle = (not inMatch()) and not (BOX__.DUEL and BOX__.DUEL.liveMatch())
     -- 客机的 MP.cfg 是自己本地的 mp.txt，不是房主的（对局开始才收到房主的 RULE），所以客机不列（和以前一样）
     if not isHost() then items[#items + 1] = { label = T_("（玩法由房主设置）", "(THE HOST SETS THE GAME MODE)") }; return
     elseif not idle then items[#items + 1] = { label = T_("（对局中改不了，打完再改）", "(LOCKED DURING A MATCH)") } end
@@ -1323,7 +1435,7 @@ function MP.rulesEntry(items, pT)
               .. ((MP.teamCount(c.teams) == 3 and (" · " .. T_("三队", "3 TEAMS"))) or (MP.teamCount(c.teams) == 2 and (" · " .. T_("两队", "2 TEAMS"))) or "")
               .. ((hasLocalAi() and (tonumber(c.ai) or 0) > 0) and string.format(" · %d AI", c.ai) or "")
     end
-    items[#items + 1] = { label = string.format(T_("玩法设置…（%s）", "GAME MODE... (%s)"), sum), act = function() MP.uiGo(MP.rulesPage) end }
+    items[#items + 1] = { id = "mode", label = string.format(T_("玩法设置…（%s）", "GAME MODE... (%s)"), sum), act = function() MP.uiGo(MP.rulesPage) end }
 end
 
 -- 面板（main.lua 连着时那一页调）：多人房间的状态、主机的设置和开始按钮

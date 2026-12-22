@@ -163,16 +163,20 @@ function SPREAD.ok(name)
     if not SPREAD.on or SPREAD.force then return true end
     local f, S = SPREAD.fno(), SPREAD
     SPREAD.sendBlocked()
+    S.miss = S.miss or {}
+    local ms = S.miss[name]      -- 12-22：被拒了几帧（不管隔多久问一次）。问得不勤的（0.25 秒一次、或套在别的活儿里面问）排队记录每次都过期，
+                                 -- 以前永远等不到"等太久照做"：12-09 起头顶血条一次都没建成、观战植被列表再没刷新过
     local me = S.wait[name]
     if me and me.req < f - S.STALE then S.wait[name], me = nil, nil end
     local function defer(why)
         if me then me.req = f else S.wait[name] = { since = f, req = f } end
+        if not ms then S.miss[name] = { n = 1, f = f } elseif ms.f ~= f then ms.n, ms.f = ms.n + 1, f end
         S.n.defer = S.n.defer + 1
         if why == "send" then S.n.send = S.n.send + 1 end
         return false, why
     end
-    if me and f - me.since >= S.FORCE then      -- 等太久了：这一帧照做
-        S.wait[name] = nil
+    if me and f - me.since >= S.FORCE or ms and ms.n >= S.FORCE and ms.f ~= f then      -- 等太久了 / 被拒了 8 帧：这一帧照做
+        S.wait[name], S.miss[name] = nil, nil
         S.used = f
         S.n.forced = S.n.forced + 1
         return true, "forced"
@@ -183,7 +187,7 @@ function SPREAD.ok(name)
         if w.req < f - S.STALE then S.wait[n] = nil
         elseif n ~= name and w.since < (me and me.since or f) then return defer("queue") end
     end
-    S.wait[name] = nil
+    S.wait[name], S.miss[name] = nil, nil
     S.used = f
     S.n.ok = S.n.ok + 1
     local c = os.clock()          -- 每分钟一行统计（有活儿才写）

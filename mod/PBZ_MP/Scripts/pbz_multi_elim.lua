@@ -123,6 +123,36 @@ function MP.uiWant()
     end
     return (RULE.st ~= "idle" and part(myPid())) and true or false
 end
+-- 0.36 联机面板用小界面（右侧窄条）还是大界面，所有玩法、所有人（上场 / 观战）同一条规则：
+--   我准备好了（等别人），或房间里这一场正在打（倒计时到最后一回合结束）= 小界面；没准备、取消准备、整场打完 = 大界面。
+--   返回 "ready"（准备好在等）/ true（在打）/ false
+function MP.panelSmall()
+    if not MP.inMp() then return false end
+    local D = BOX__.DUEL
+    if D and D.isDuel and D.isDuel() then
+        local st = D.state
+        if st == "ready" then return (D.readySet or {})[myPid()] == true and "ready" end
+        return st == "cd" or st == "fight" or st == "rend"
+    end
+    if RULE.st ~= "idle" then return RULE.st ~= "end" end
+    local R = MP.RDY
+    return (R and R.active() and R.isMine()) and "ready" or false
+end
+-- 对局中 F1 连按两次对我来说是什么（小界面底部那个按钮，12-22 用户）："surrender" 对决选手认输 / "forfeit" 这局出局 / "cancel" 房主取消这一场 / nil 没得按
+-- 判断和 MP.f1 / DUEL.f1 一样，改那边要一起改
+function MP.quitKind()
+    if not MP.inMp() then return nil end
+    local D, me = BOX__.DUEL, myPid()
+    if D and D.isDuel and D.isDuel() then
+        if not (D.state == "cd" or D.state == "fight" or D.state == "rend") then return nil end
+        if me == D.fa or me == D.fb then return "surrender" end
+        return isHost() and "cancel" or nil
+    end
+    if RULE.st == "idle" or RULE.st == "end" then return nil end
+    local R = MP.RDY
+    if isHost() and not (R and R.active() and R.live()) then return "cancel" end
+    return RULE.st == "fight" and part(me) and RULE.mode ~= "score" and RULE.my ~= 2 and "forfeit" or nil
+end
 local function mpUiSync(why)
     if MATCH and MATCH.uiSync then pcall(MATCH.uiSync, why, MP.uiWant()) end
 end
@@ -360,7 +390,7 @@ function MP.quickEntries(T_)
             if okq and type(es) == "table" then
                 for _, e in ipairs(es) do
                     local mode, preset, size = m, e.preset, tonumber(e.size)
-                    list[#list + 1] = { key = e.key, title = e.title, sub = e.sub, match = e.match,
+                    list[#list + 1] = { mode = m, key = e.key, title = e.title, sub = e.sub, match = e.match,
                         host = function()
                             if not MP.setMode(mode) then return nil end
                             if type(preset) == "function" then
@@ -384,7 +414,7 @@ function MP.quickEntries(T_)
         end
     end
     if MP.modeKnown("duel") then
-        list[#list + 1] = { key = "duel", title = T_("1v1 对决", "1V1 DUEL"), sub = T_("默认房间设置", "DEFAULT ROOM SETTINGS"),
+        list[#list + 1] = { mode = "duel", key = "duel", title = T_("1v1 对决", "1V1 DUEL"), sub = T_("默认房间设置", "DEFAULT ROOM SETTINGS"),
             match = function(tg) return tg ~= nil and tg.m == "duel" end,
             host = function() if not MP.setMode("duel") then return nil end; return MP.cfg.size end }
     end

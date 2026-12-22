@@ -511,15 +511,21 @@ end
 tagDrop = function(s)
     if s.nameTag then G.nameTagRemove(s.nameTag); s.nameTag, s.ohKey = nil, nil end
 end
+-- 新建头顶条一次最多一个。不能再要一帧一个的名额：画血条这一步已经占着这一帧，套着再要永远轮不到（12-09 到 12-22 头顶条因此一个都没建成）
+local function tagGate(tn)
+    if NETP.tagBuiltAt == tn then return false end
+    NETP.tagBuiltAt = tn
+    return true
+end
 local function overheadStep(s, tn, pc)
     if not valid(pc) then return end
     local OH = ctx.ohTag      -- 12-08 §522 3d 基础包带缓存的头顶条（建 / 只在变了时写，同下面）；老基础包没有 = 下面照旧
     if OH and OH.ensure then
-        if not OH.ensure(s, pc, tn, { withBar = true, every = 5.0, gate = function() return spreadOk("多人·头顶条重建") end,
+        if not OH.ensure(s, pc, tn, { withBar = true, every = 5.0, gate = function() return tagGate(tn) end,
             made = function() out("多人 %s：头顶血条界面已建好", s.tag) end }) then return end
     elseif not s.nameTag then
         if tn < (s.tagTryAt or 0) then return end
-        if not spreadOk("多人·头顶条重建") then return end      -- §520 1c
+        if not tagGate(tn) then return end
         s.tagTryAt = tn + 5.0
         s.nameTag = G.nameTagNew(pc, true)
         if s.nameTag then out("多人 %s：头顶血条界面已建好", s.tag) end
@@ -1188,14 +1194,17 @@ function MP.feed(t, tn)
         end
     end
     if t.mtp then
-        -- §306 T6：本人选的队（房主记下来，开局 / 面板预览用；房主的 teamForce 优先于这个）。
+        -- §306 T6：本人选的队（房主记下来，开局 / 面板预览用；谁最后改的听谁的，见 MP.onTeamPick）。
         -- 放在最前面：没替身 / 在别的图的人也能先把选择报过来
         local mtp = tonumber(t.mtp)
         if mtp == 0 or mtp == 1 or mtp == 2 or mtp == 3 then
-            RULE.teamWant = RULE.teamWant or {}
-            RULE.teamWant[pid] = mtp
+            MP.onTeamPick(pid, mtp, tonumber(t.mtn))
         end
     end
+    -- 下面三条是房主对局外的设置：和房主不在同一张图（没有替身、后面会提前返回）时也要收
+    if t.mpo and not isHost() then MP.hostTeams = tonumber(t.mpo) end      -- §317 房主对局外的分队设置
+    if t.mpv and not isHost() and pid == hostPid() then MP.onHostTeams(pid, t.mpv) end      -- 12-22 房主分好的队
+    if t.mpmo and not isHost() and t.mpmo:match("^[%a_]+$") then MP.hostIdleMode = t.mpmo end      -- 12-02 房主对局外选的玩法
     if t.rfp ~= nil then
         RULE.peerRfp = RULE.peerRfp or {}
         local mid, fp = t.rfp:match("^(%d+):(%x+)$")
@@ -1274,6 +1283,13 @@ function MP.feed(t, tn)
         if ctx.recvRules then ctx.recvRules(t) end
         MP._hostState(t, tn)
     end
+    -- 房主回到自由活动后不再发 mpm=，客机没有别的路离开"打完了"：观战不退出、右侧一直写"剩 0:00"（12-22 双开；房主取消对局也一样）。
+    -- mpmo= 只在房主不在对局里时发，当作"房主已经空闲"；刚收过 mpm= 的 1 秒内不算（开局前的旧包晚到）
+    if pid == hostPid() and not isHost() and inMatch() and not t.mpm and t.mpmo and MP._enter
+        and not (BOX__.DUEL and BOX__.DUEL.isDuel()) and tn - (RULE.lastHostStateAt or -1e9) > 1.0 then
+        out("多人对局：房主已经回到自由活动，跟着结束")
+        MP._enter("idle", tn)
+    end
     if t.map and t.map ~= "" and myMap and t.map ~= myMap then
         if s then s.lastAt = tn; netIdle(s, true) end
         if not NETP.warnMap or tn - NETP.warnMap > 10 then NETP.warnMap = tn; out("多人：%d 号在另一张地图 %s（我在 %s），先不摆", pid, t.map, myMap) end
@@ -1299,8 +1315,6 @@ function MP.feed(t, tn)
     end
     if t.mt3 then s.has3 = true end      -- §317 认得三队的版本
     s.watch = (t.mwo == "1") or nil      -- §318 只看不上场
-    if t.mpo and not isHost() then MP.hostTeams = tonumber(t.mpo) end      -- §317 房主对局外的分队设置
-    if t.mpmo and not isHost() and t.mpmo:match("^[%a_]+$") then MP.hostIdleMode = t.mpmo end      -- 12-02 房主对局外选的玩法
     if t.mpk and t.mpk ~= "" then
         s.hasMpk = true
         local mid, d, killer = t.mpk:match("^(%d+):(%d+):(%d+)$")

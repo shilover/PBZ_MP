@@ -1,4 +1,4 @@
-Phantom Blade Zero 1v1 PvP mod (PBZ_MP) {VERSION} - Install guide
+Phantom Blade Zero 1v1 PvP mod (PBZ_MP) v0.36.0 - Install guide
 
 ======================================================================
 Not all features are finished, and play between two real PCs has not
@@ -66,29 +66,27 @@ Updating from an older version:
    (Chinese / English).
    (The online helper fornet_lobby.dll is loaded by the mod and runs
    inside the game; there is no separate program to start or close.)
-3) Pick the connection method at the top of the panel. Both players must
-   pick the same one:
-   - Lobby server: someone has to host a lobby server (see section 9).
-     Both players enter the same server address in the panel's
-     "Settings..." (it is empty by default). The host creates a room;
-     the guest clicks it in the room list, or uses "Join by room code...".
-     The game first tries a direct connection. If that fails, it uses the
-     server's relay only if the server has relay turned on AND both
-     players set "Use server relay if direct fails" to ON in Settings
-     (off by default). Otherwise the host has to forward the UDP port on
-     the router (or turn on UPnP), or both players switch to Tailscale.
-     If the server is down: the host forwards the UDP port (27015 by
-     default, changeable in Settings, or turn on UPnP), and the guest
-     uses "Join by IP..." with the host's public-IP:port.
+3) Pick the connection method at the top right of the panel. Both players
+   must pick the same one:
+   - Lobby server: both players enter the same server address (empty by
+     default; see section 9). If it is empty, a window asks for it when
+     you create or join a room, and can fill in the test server for you.
+     Players connect to each other directly. If that fails, the host
+     forwards the UDP port on the router (27015 by default, or turn on
+     UPnP in Settings -> Network), or both players use Tailscale.
      Campus / office networks and other restricted networks often can't
-     accept incoming connections and may also block the server relay;
-     they can only connect out. So the player on such a network should
-     let the other player create the room and join it.
+     accept incoming connections; they can only connect out. So the
+     player on such a network should let the other player create the
+     room and join it.
    - LAN: same router. Also pick this for virtual LANs such as
      Tailscale / ZeroTier.
-   - Local AI: offline, against a computer-controlled opponent (practice).
-4) After creating a room, the host clicks "Copy my address / room code"
-   and sends it to the friend.
+   - Offline: against a computer-controlled opponent (practice).
+   The first online feature you use shows one page of terms to accept.
+4) On the "Play" page pick a mode, then click "Quick start" (joins a
+   suitable room, or creates one) or "Host a room". The host copies the
+   room code (or IP on LAN) from the right side of the room page and
+   sends it to the friend, who clicks the room on the "Rooms" page, or
+   uses "Enter a code" / "Enter address".
 5) The first time you host, Windows Firewall asks for permission. Click
    "Allow".
 6) Once connected, the opponent appears and the guest is moved next to
@@ -203,7 +201,7 @@ https://github.com/shilover/PBZ_MP/issues):
 9. Hosting your own lobby server (optional; only for "Lobby server")
 --------------------------------------------------------------------
 The server is not part of the mod package; it is a separate optional
-download, PBZ_MP-{VERSION}-server.zip ("Lobby Server" on Nexus). Unzip it:
+download, PBZ_MP-v0.36.0-server.zip ("Lobby Server" on Nexus). Unzip it:
 it is the server\ folder, licensed under AGPL-3.0 (see server\LICENSE); the
 rest of PBZ_MP is GPL-3.0. If you run a modified server for other players,
 you must offer them its source (AGPL section 13).

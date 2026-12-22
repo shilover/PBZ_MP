@@ -1307,7 +1307,9 @@ function WBAN.gateMulti(parts, getSide, getName, skipSelf)
     end
     for pid in pairs(parts or {}) do
         local myId = (BASEHOOK.mp and BASEHOOK.mp.myPid and BASEHOOK.mp.myPid()) or 1
-        if pid ~= myId then
+        -- 多人房的本地 AI 不查（同 1v1 的 WBAN.peerCheck）：它不报装备，会被当成旧版本，房里有 AI 就一直开不了局（12-22 双开）
+        local isAi = BASEHOOK.mp and BASEHOOK.mp.isAiPid and BASEHOOK.mp.isAiPid(pid)
+        if pid ~= myId and not isAi then
             local s = getSide and getSide(pid)
             local peerName = (getName and getName(pid)) or (s and s.nick) or (pid .. " 号")
             local wpnList = s and s.wpn and WBAN.parse(s.wpn)

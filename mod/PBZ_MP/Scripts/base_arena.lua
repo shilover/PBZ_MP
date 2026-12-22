@@ -345,15 +345,23 @@ end
 -- 11-17 用户"进入房间后的跨地图传送还在么"→"都接上"：新版房间（多人 / 对决）的包不走 NET.recvOne，NET.rmap 是空的，
 -- 上面的 MAPGO.go 用不了。这里按房主包里的地图 / 位置 / 朝向直接走游戏传送（同一套冻结、会自动存档；落点房主右侧 1.5 米）。
 -- 面板按钮点一下 = 已确认。返回 true / false, 原因
+-- 正在传送只看 ST.travel（到了 / 超时由冻结那边清）。12-22 以前另外按"同一张图 120 秒内"挡：同图来回（联机大厅 ↔ 悲泣溪谷、
+-- 房间里同图追房主）到了以后 2 分钟里再点都是"已经在前往了"（用户截图）
+MAPGO.DIRTY_EN = {      -- MAPGO.dirty 的原因给玩家看的英文
+    ["对局中"] = "YOU ARE IN A MATCH", ["标准数值的临时配装 / 属性还没还原"] = "TEMPORARY STATS ARE NOT RESTORED YET",
+    ["对局难度还没还原"] = "MATCH DIFFICULTY IS NOT RESTORED YET", ["饰品的临时改动还没还原"] = "TEMPORARY ACCESSORY CHANGES ARE NOT RESTORED YET",
+    ["开局精纯杀气 / 暗源还没还原"] = "MATCH RESOURCES ARE NOT RESTORED YET", ["锁血还挂着"] = "HEALTH IS STILL LOCKED",
+    ["游戏正在强制配装中"] = "THE GAME IS FORCING A LOADOUT",
+}
 function MAPGO.goToPeer(target, hostPos, hostYaw, same)
     local p1 = getP1()
-    if not (valid(p1) and target and target ~= "" and hostPos) then return false, "还没收到房主位置" end
-    if target == mapName(p1) and not same then return false, "已经在同一张地图" end      -- same = 11-17 房间同图离得远也走游戏传送
-    if ST.travel or (MAPGO.peerAt and os.time() - MAPGO.peerAt < MAPGO_TIMEOUT and MAPGO.peerTo == target) then return false, "已经在前往了" end
-    if MATCH.role then return false, "对局中不能切图" end
-    if not G.isStoryMap(target) then return false, "房主所在地图不在游戏地图表里，请手动前往" end
+    if not (valid(p1) and target and target ~= "" and hostPos) then return false, T("还没收到房主位置", "HOST POSITION NOT RECEIVED YET") end
+    if target == mapName(p1) and not same then return false, T("已经在同一张地图", "ALREADY ON THE SAME MAP") end      -- same = 11-17 房间同图离得远也走游戏传送
+    if ST.travel then return false, T("已经在前往了", "ALREADY ON THE WAY") end
+    if MATCH.role then return false, T("对局中不能切图", "NOT DURING A MATCH") end
+    if not G.isStoryMap(target) then return false, T("房主所在地图不在游戏地图表里，请手动前往", "THAT MAP CANNOT BE TRAVELLED TO, GO THERE YOURSELF") end
     local dirty = MAPGO.dirty()
-    if dirty then return false, "游戏会自动存档，" .. dirty end
+    if dirty then return false, T("游戏会自动存档，" .. dirty, "THE GAME WOULD SAVE FIRST, BUT " .. (MAPGO.DIRTY_EN[dirty] or "SOMETHING TEMPORARY IS NOT RESTORED YET")) end
     local r = math.rad((hostYaw or 0) + 90.0)
     local pos = { X = hostPos.X + math.cos(r) * MAPGO.LAND_SIDE, Y = hostPos.Y + math.sin(r) * MAPGO.LAND_SIDE, Z = hostPos.Z }
     if same then MAPGO.freeze(target, target, pos) else MAPGO.freeze(target, mapName(p1)) end
@@ -363,7 +371,6 @@ function MAPGO.goToPeer(target, hostPos, hostYaw, same)
         out("!! 前往房主所在地图 %s 失败：%s（解除冻结）", target, tostring(err))
         return false, tostring(err)
     end
-    MAPGO.peerAt, MAPGO.peerTo = os.time(), target
     out("== 前往房主所在地图 %s（%.0f, %.0f, %.0f）：游戏会先自动存档再加载 ==", MAPGO.logName(target, hostPos), pos.X, pos.Y, pos.Z)
     return true
 end

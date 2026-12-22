@@ -45,6 +45,9 @@ ONLINE = {
     -- 12-21 联机大厅 = 西谷上空三面魔偶那片独立场地（从圣母像裂隙进；空气墙 BP_FogDoor_C_UAID_60CF848099092CEE02 的位置）。
     -- 不在这里时页面多一个"前往联机大厅"，走游戏传送（MAPGO.goToPeer，同"前往房主所在地图"：会先自动存档、对局中不行）
     HUB = { level = "PBZ_Xigu_WP", X = 4253.0, Y = 289773.0, Z = 1999306.0, R = 6000.0, ZR = 5000.0, SPREAD = 300.0 },
+    -- 12-22 那片场地走不出去（用户："在这个地图里出不去了，需要一个传送出去的按钮"）：在大厅里那一行变成"传送出联机大厅"，回到来之前的位置
+    -- （去的时候记在本机偏好 hub_back 里，重开游戏也在）。没记录（存档本来就停在大厅里）就去西谷第一口钟的传送落点（DT_BellData NLES_001）
+    HUB_EXIT = { level = "PBZ_Xigu_WP", X = 4971.7, Y = 280453.5, Z = -32510.2, yaw = 90.8 },
     on = false,             -- 玩家开没开（本机偏好）
     active = false,         -- 这一刻在不在发
     show = false,           -- 这一刻显不显示替身（没在房间里）
@@ -190,16 +193,36 @@ function ONLINE.dropInvite(inv)
 end
 
 -- ---------------------------------------------------------------- 联机大厅
--- 在不在联机大厅（只在面板建行时算一次，不轮询）
+-- 在不在联机大厅（只在面板建行时算一次，不轮询）；读不到位置 = nil（前往 / 离开都不显示）
 function ONLINE.atHub()
     local p1 = getP1()
-    if not valid(p1) then return true end         -- 读不到就不显示按钮
+    if not valid(p1) then return nil end
     local h = ONLINE.HUB
     local okL, l = pcall(function() return p1:K2_GetActorLocation() end)
-    if not (okL and l) then return true end
+    if not (okL and l) then return nil end
     local okW, w = pcall(function() return p1:GetWorld():GetFName():ToString() end)
     if okW and w and w ~= h.level then return false end
     return math.abs(l.Z - h.Z) < h.ZR and ((l.X - h.X) ^ 2 + (l.Y - h.Y) ^ 2) < h.R * h.R
+end
+
+-- 来大厅之前在哪：{ level, X, Y, Z, yaw }；人正悬空就用最近站稳的地方，读不到 / 不是游戏地图 = nil
+function ONLINE.herePoint()
+    local p1 = getP1()
+    if not valid(p1) then return nil end
+    local okW, w = pcall(function() return p1:GetWorld():GetFName():ToString() end)
+    local okL, l = pcall(function() return p1:K2_GetActorLocation() end)
+    if not (okW and w and okL and l) or (G.isStoryMap and not G.isStoryMap(w)) then return nil end
+    local okR, r = pcall(function() return p1:K2_GetActorRotation().Yaw end)
+    local g = GROUND and GROUND.get and GROUND.get(w)
+    if g and math.abs(g.Z - l.Z) > 150.0 then l = g end
+    return { level = w, X = l.X, Y = l.Y, Z = l.Z, yaw = okR and tonumber(r) or 0.0 }
+end
+
+function ONLINE.backPoint()
+    local v = PREF and PREF.get and PREF.get("hub_back")
+    local lv, x, y, z, yaw = tostring(v or ""):match("^([%w_]+),(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+)$")
+    if not lv then return nil end
+    return { level = lv, X = tonumber(x), Y = tonumber(y), Z = tonumber(z), yaw = tonumber(yaw) }
 end
 
 function ONLINE.goHub()
@@ -211,13 +234,37 @@ function ONLINE.goHub()
     -- 落点 = 大厅点 ±SPREAD 随机，再由 goToPeer 往右挪 1.5 米，几个人同时去不叠在一起
     local a, r = math.random() * math.pi * 2, math.random() * h.SPREAD
     local pos = { X = h.X + math.cos(a) * r, Y = h.Y + math.sin(a) * r, Z = h.Z }
+    local from = ONLINE.atHub() == false and ONLINE.herePoint() or nil
     local ok, why = MAPGO.goToPeer(h.level, pos, math.random() * 360.0, same)
+    if ok and PREF and PREF.set then        -- 没读到来时的位置就清掉旧的，离开时走默认出口
+        PREF.set("hub_back", from and string.format("%s,%.1f,%.1f,%.1f,%.1f", from.level, from.X, from.Y, from.Z, from.yaw) or "0")
+    end
     out("在线模式：前往联机大厅 %s%s", ok and "（游戏传送中）" or "失败：", ok and "" or tostring(why))
     if ok then
         if NETUI then NETUI.page, NETUI.sel = "main", 1 end
         return T("正在前往联机大厅（会先自动存档）", "GOING TO THE ONLINE HALL (THE GAME SAVES FIRST)")
     end
     return T("不能前往联机大厅：", "CANNOT GO TO THE ONLINE HALL: ") .. tostring(why)
+end
+
+function ONLINE.leaveHub()
+    if not (MAPGO and MAPGO.goToPeer) then return T("这个版本不能传送", "TRAVEL NOT AVAILABLE") end
+    local b = ONLINE.backPoint()
+    local e = b or ONLINE.HUB_EXIT
+    local p1 = getP1()
+    local okW, w = pcall(function() return p1:GetWorld():GetFName():ToString() end)
+    -- goToPeer 会往右挪 1.5 米（给房主让位），这里先往左挪回来，正好落在原来站的地方
+    local r, side = math.rad(e.yaw + 90.0), MAPGO.LAND_SIDE or 150.0
+    local pos = { X = e.X - math.cos(r) * side, Y = e.Y - math.sin(r) * side, Z = e.Z }
+    local ok, why = MAPGO.goToPeer(e.level, pos, e.yaw, okW and w == e.level)
+    out("在线模式：离开联机大厅，%s（%s %.0f, %.0f, %.0f）%s", b and "回到来之前的位置" or "没有记录，去默认出口", e.level, e.X, e.Y, e.Z,
+        ok and "" or (" 失败：" .. tostring(why)))
+    if ok then
+        if NETUI then NETUI.page, NETUI.sel = "main", 1 end
+        return b and T("正在回到你来之前的地方（会先自动存档）", "GOING BACK TO WHERE YOU WERE (THE GAME SAVES FIRST)")
+            or T("正在前往悲泣溪谷的铃铛（会先自动存档）", "GOING TO A BELL IN WEEPING CREEK VALLEY (THE GAME SAVES FIRST)")
+    end
+    return T("不能离开联机大厅：", "CANNOT LEAVE THE ONLINE HALL: ") .. tostring(why)
 end
 
 -- ---------------------------------------------------------------- 大厅快捷短语
@@ -235,14 +282,14 @@ function ONLINE.say(id)
     local text = ONLINE.phrase(id)
     if not text then return false end
     local ok, why = ONLINE.canSay()
-    if not ok then flash(T("发不了：", "CANNOT SEND: ") .. tostring(why)); return false end
+    local function sys(t) if CHAT and CHAT.add then CHAT.add(nil, t, "sys") else flash(t) end end      -- 点完窗口就关了，原因写左下角
+    if not ok then sys(T("发不了：", "CANNOT SEND: ") .. tostring(why)); return false end
     local fine, keep = true, nil
     if CHAT and CHAT.allow then fine, keep = CHAT.allow(ONLINE.sayAt, now()); ONLINE.sayAt = keep end
-    if not fine then flash(T("发得太快了，歇一下", "TOO FAST, SLOW DOWN")); return false end
+    if not fine then sys(T("发得太快了，歇一下", "TOO FAST, SLOW DOWN")); return false end
     local lb = lobby()
     cmd("olsay", string.format("ph=%d\nname=%s\n", id, clean(lb.name)))     -- ph=：id= 是命令自己的编号
     if CHAT and CHAT.add then CHAT.add(T("我（附近）", "ME (NEARBY)"), text, "me", id) end
-    if CHAT and CHAT.autoClose then CHAT.autoClose = nil; if CHAT.close then CHAT.close("附近短语已发") end end
     return true
 end
 
@@ -288,16 +335,16 @@ function ONLINE.ensurePage()
         local ok, why = ONLINE.canSay()
         if not ok then items[#items + 1] = { label = T("现在发不了：", "CANNOT SEND NOW: ") .. tostring(why), col = COL.gray } end
         for i = 1, #ONLINE.PHRASES do
-            items[#items + 1] = { label = i .. ". " .. ONLINE.phrase(i), col = ok and nil or COL.gray, act = function() ONLINE.say(i) end }
+            items[#items + 1] = { id = "ph", label = i .. ". " .. ONLINE.phrase(i), col = ok and nil or COL.gray, act = function() ONLINE.say(i); if CHAT and CHAT.close then CHAT.close("点了一句") end end }
         end
         items[#items + 1] = { label = T("（发给附近也开着「附近」的人；只能发这些固定短语）", "(SENT TO NEARBY PLAYERS; FIXED PHRASES ONLY)"), col = COL.gray }
-        items[#items + 1] = { label = T("返回", "BACK"), act = page(ONLINE.PAGE) }
+        items[#items + 1] = { label = T("返回", "BACK"), act = page(ONLINE.PAGE), id = "back" }
     end, { "联机 · 附近短语", "ONLINE · NEARBY PHRASES" })
 end
 
 function ONLINE.buildPage(lb, tn, items, page)
     local on = ONLINE.on
-    items[#items + 1] = { label = on and T("显示附近的人：开（点击关掉）", "SHOW NEARBY PLAYERS: ON (CLICK TO TURN OFF)") or T("显示附近的人：关（点击打开）", "SHOW NEARBY PLAYERS: OFF (CLICK TO TURN ON)"),
+    items[#items + 1] = { label = on and T("显示游戏地图里附近的人：开（点击关掉）", "SHOW PLAYERS NEAR YOU IN GAME: ON (CLICK TO TURN OFF)") or T("显示游戏地图里附近的人：关（点击打开）", "SHOW PLAYERS NEAR YOU IN GAME: OFF (CLICK TO TURN ON)"),
         col = on and COL.green or nil,
         act = function() local m = ONLINE.toggle(); if m then flash(m) end end }
     if on and ONLINE.pause ~= "" then
@@ -312,8 +359,12 @@ function ONLINE.buildPage(lb, tn, items, page)
     if on and ONLINE.pause == "" and st ~= "" and not plain then
         items[#items + 1] = { label = T("（", "(") .. st .. T("）", ")"), col = COL.gray }
     end
-    -- 不在联机大厅：前往（会自动存档）
-    if not ONLINE.atHub() then
+    -- 不在联机大厅：前往；在里面：离开（都会自动存档）
+    local hub = ONLINE.atHub()
+    if hub then
+        items[#items + 1] = { label = T("传送出联机大厅（会先自动存档）", "TELEPORT OUT OF THE ONLINE HALL (THE GAME SAVES FIRST)"), col = COL.green,
+            act = function() local m = ONLINE.leaveHub(); if m then flash(m) end end }
+    elseif hub == false then
         items[#items + 1] = { label = T("前往联机大厅（会先自动存档）", "GO TO THE ONLINE HALL (THE GAME SAVES FIRST)"), col = COL.green,
             act = function() local m = ONLINE.goHub(); if m then flash(m) end end }
     end
@@ -327,9 +378,9 @@ function ONLINE.buildPage(lb, tn, items, page)
     -- 收到的邀请
     for _, inv in ipairs(ONLINE.invites) do
         local left = math.max(0, math.floor(ONLINE.INV_KEEP - (tn - inv.at)))
-        items[#items + 1] = { label = string.format(T("%s 邀请你进房间 %s（%d 秒）：加入", "%s INVITES YOU TO ROOM %s (%d S): JOIN"), inv.name, inv.room, left),
+        items[#items + 1] = { id = "inv", label = string.format(T("%s 邀请你进房间 %s（%d 秒）：加入", "%s INVITES YOU TO ROOM %s (%d S): JOIN"), inv.name, inv.room, left),
             col = COL.green, act = function() ONLINE.accept(inv) end }
-        items[#items + 1] = { label = string.format(T("　　拒绝 %s 的邀请", "    DECLINE %s"), inv.name),
+        items[#items + 1] = { id = "invno", label = string.format(T("　　拒绝 %s 的邀请", "    DECLINE %s"), inv.name),
             act = function() ONLINE.dropInvite(inv); flash(T("已拒绝", "DECLINED")) end }
     end
     if ONLINE.pendHost then items[#items + 1] = { label = T("正在开房，房间号下来后自动发邀请…", "OPENING A ROOM..."), col = COL.gray } end
@@ -343,7 +394,7 @@ function ONLINE.buildInvPage(lb, tn, items, page)
     end
     local list = ONLINE.nearList()
     if #list == 0 then
-        items[#items + 1] = { label = T("附近没有也开着「附近」的人", "NOBODY NEARBY WITH NEARBY ON"), col = COL.gray }
+        items[#items + 1] = { label = T("你在游戏地图里的位置附近，没有也开着「附近」的人", "NOBODY NEAR YOU IN GAME HAS NEARBY ON"), col = COL.gray }
     end
     for _, g in ipairs(list) do
         local picked = ONLINE.sel[g.id] == true
@@ -597,7 +648,7 @@ local function readIn(tn)
                 ONLINE.seenInv[k .. "|" .. inv.stamp] = true
                 out("在线模式：%s 邀请进房间 %s", inv.name, inv.room)
                 notice(string.format(T("%s 邀请你进房间", "%s INVITES YOU TO A ROOM"), inv.name),
-                    T("按 Home → 标题栏「附近」→ 加入（10 分钟内）", "HOME → TITLE BAR NEARBY → JOIN (WITHIN 10 MIN)"), 5.0)
+                    (UI and UI.skin and UI.skin.want()) and T("按 Home → 江湖 → 加入（10 分钟内）", "HOME → PLAYERS → JOIN (WITHIN 10 MIN)") or T("按 Home → 标题栏「附近」→ 加入（10 分钟内）", "HOME → TITLE BAR NEARBY → JOIN (WITHIN 10 MIN)"), 5.0)
             end
         end
     end

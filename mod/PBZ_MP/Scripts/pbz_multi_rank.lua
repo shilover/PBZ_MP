@@ -1152,12 +1152,14 @@ function MP.wire(tn)
         s = s .. "pidepoch=\n"    -- 显式撤销旧 fence；字段缺失表示兼容旧客户端而非撤销。
     end
     s = s .. string.format("mtp=%d\n", tonumber(MP.myTeamPick) or 0)    -- §306 T6：我选的队（0 自动 / 1 / 2 / 3）
+    s = s .. string.format("mtn=%d\n", MP.myTeamN or 0)
     s = s .. (MP.myWatch and "mwo=1\n" or "mwo=0\n")    -- 明确的非观众标记供生存房主批准中途加入
     if isHost() then local okR, errR = pcall(RDY.step, tn); if not okR then nfErr("全员确认", errR) end end
     s = s .. RDY.wire()                                    -- 12-01 准备 / 同意取消
     if #MODEX.list > 0 then s = s .. "mxm=" .. MP.modeNames() .. "\n" end     -- 我装了哪些扩展玩法（房主开局 / 中途加入时看）
     s = s .. "mt3=1\n"                                                    -- §317 我认得三队（房主开三队前查）
     if isHost() and not inMatch() then s = s .. string.format("mpo=%d\n", tonumber(MODEX.effTeams(MP.cfg.mode, MP.cfg.teams)) or 0) end    -- §317 对局外的分队设置给客机面板
+    if isHost() and not inMatch() then s = s .. MP.teamWire() end      -- 12-22 分好的队给客机面板
     if isHost() and not inMatch() then s = s .. "mpmo=" .. tostring(MP.cfg.mode or "elim") .. "\n" end    -- 12-02 对局外房主选的玩法（客机面板的玩法入口 MP.roomMode）
     s = s .. string.format("mpk=%d:%d:%d\n", RULE.mid, RULE.deaths, RULE.killer or 0)
     local hitList = {}
@@ -1411,6 +1413,10 @@ local function hostState(t, tn)
         end
         return
     end
+    -- 12-22 双开：开打那一秒新旧两种包交替到，客机在"交手中 / 倒计时"之间来回跳了 6 次（每次都重进观战、重做开局准备）。
+    -- 同一局只往前走（倒计时 → 交手 → 打完），刚切过去 3 秒内的旧状态当过期包丢掉
+    local ORDER = { cd = 1, fight = 2, ["end"] = 3 }
+    if mid == oldMid and not epochChanged and (ORDER[st] or 9) < (ORDER[RULE.st] or 0) and tn - (RULE.at or -1e9) < 3.0 then return end
     local pc = MODEX.flag("personalClock")
     if pc and (mid ~= oldMid or epochChanged) and st == "fight" then restoreAll() end
     -- personalClock：个人时钟从本机到场开始，不按房主的公共剩余时间回拨。
