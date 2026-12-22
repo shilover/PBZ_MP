@@ -459,6 +459,7 @@ ensureServices = function()
             assert(G.nativeEnv, "game adapter nativeEnv is missing")
             engine = require("pbz_royale_engine")(G.nativeEnv({ pidOf = mp.pidOf, resolvePid = mp.actorOf,
                 participant = livingParticipant, participants = participantIds, log = out, profNote = mp.profNote,
+                veiled = function(pid) return ROY.veiled ~= nil and ROY.veiled(pid) end,      -- 12-22 复活保护：Boss 选目标跳过
                 world = mp.world }))      -- 12-08 §521 2b 动过什么的登记用基础包那份（老基础包没有 = nil，引擎自己建）
         end
         local path = ctx.royaleJournalPath or (ctx.mpFile and (ctx.mpFile .. ".royale-journal"))

@@ -621,7 +621,7 @@ local function focus(l, tn)
     if not at then return end
     local best, bd
     for _, p in ipairs(env.participants and env.participants() or {}) do
-        if env.participant(p) then
+        if env.participant(p) and not (env.veiled and env.veiled(p)) then      -- 12-22 复活保护中的人不当目标
             local q = posOf(p)
             if q then
                 local dd = (q.x - at.X) ^ 2 + (q.y - at.Y) ^ 2

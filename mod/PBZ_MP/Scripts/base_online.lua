@@ -25,7 +25,8 @@ ONLINE = {
     SNAP = 600.0,           -- 厘米：差这么远直接摆过去
     GONE_SEC = 3.0,         -- 秒：这么久没在回话里出现就收起 / 从列表拿掉
     MT_GAP = 0.2,           -- 秒：两次新动作查表至少隔多久（第一次查动作表会建缓存）
-    MAX = 8,                -- 最多几个在线替身（服务器也只给最近 8 个）
+    MAX = 8,                -- 最多几个在线替身：由大厅服务器定（ol_in.txt 的 max=），没收到时按 8
+    MAX_HARD = 32,          -- 服务器再怎么说也不超过这么多
     HOST_WAIT = 25.0,       -- 秒：为了邀请开房，等房间号最多这么久
     INV_KEEP = 600.0,       -- 秒：收到的邀请留多久（联机程序那边也是 600，用户 12-21 定）
     TAG_UP = 120.0,
@@ -193,16 +194,20 @@ function ONLINE.dropInvite(inv)
 end
 
 -- ---------------------------------------------------------------- 联机大厅
+-- 这个位置在不在联机大厅
+function ONLINE.inHub(level, l)
+    local h = ONLINE.HUB
+    return level == h.level and math.abs(l.Z - h.Z) < h.ZR and ((l.X - h.X) ^ 2 + (l.Y - h.Y) ^ 2) < h.R * h.R
+end
+
 -- 在不在联机大厅（只在面板建行时算一次，不轮询）；读不到位置 = nil（前往 / 离开都不显示）
 function ONLINE.atHub()
     local p1 = getP1()
     if not valid(p1) then return nil end
-    local h = ONLINE.HUB
     local okL, l = pcall(function() return p1:K2_GetActorLocation() end)
     if not (okL and l) then return nil end
     local okW, w = pcall(function() return p1:GetWorld():GetFName():ToString() end)
-    if okW and w and w ~= h.level then return false end
-    return math.abs(l.Z - h.Z) < h.ZR and ((l.X - h.X) ^ 2 + (l.Y - h.Y) ^ 2) < h.R * h.R
+    return ONLINE.inHub(okW and w or ONLINE.HUB.level, l)
 end
 
 -- 来大厅之前在哪：{ level, X, Y, Z, yaw }；人正悬空就用最近站稳的地方，读不到 / 不是游戏地图 = nil
@@ -599,6 +604,7 @@ local function readIn(tn)
     ONLINE.rev = rev
     ONLINE.listed = {}
     local body = PIPE.blob and PIPE.blob["ol_in.txt"] or ""
+    ONLINE.MAX = math.max(1, math.min(ONLINE.MAX_HARD, tonumber(("\n" .. body):match("\nmax=(%d+)")) or 8))
     local n, invs = 0, {}
     for line in body:gmatch("[^\n]+") do
         local id, b = line:match("^p%d+=(%d+)\t(.*)$")
@@ -665,6 +671,8 @@ local function myBlob(p1, lb, room)
     pcall(function() local v = p1:GetVelocity(); vx, vy = v.X, v.Y end)
     local area = G.mapName and G.mapName(p1) or nil
     if not area or area == "" then return nil end
+    -- 联机大厅和悲泣溪谷是同一张图、水平只差几十米（高度差约 20 公里），服务器只看水平距离会把两边的人混在一起：大厅单独算一张图
+    if ONLINE.inHub(area, l) then area = area .. "_hall" end
     local mt = room and "" or (G.montageOf and G.montageOf(p1) or "")
     local b = string.format("nm=%s;x=%d;y=%d;z=%d;yw=%d;vx=%d;vy=%d;mt=%s", clean(lb.name), math.floor(l.X), math.floor(l.Y), math.floor(l.Z),
         math.floor(yaw), math.floor(vx), math.floor(vy), clean(mt))

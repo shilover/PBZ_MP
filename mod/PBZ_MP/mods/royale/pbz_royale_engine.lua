@@ -901,6 +901,21 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
             if not ok then hatredNote("lock:"..tostring(err),"!! 庞镇生存（Boss 仇恨）：出错 "..tostring(err)) end
         end
     end
+    -- 12-22 复活保护：能打的人全在保护中 → 放开目标（从仇恨表删掉、清黑板和选目标脚本），保护结束后下一次 focus 照常指定
+    local function releaseTarget(h)
+        local a=actor(h)
+        local comp=hatredComp(h,a)
+        if comp then
+            local list={}
+            pcall(function() each(p(comp,"HatredList"),function(_,o) list[#list+1]=o end) end)
+            for _,o in ipairs(list) do if valid(o) then pcall(function() comp:RemoveActorFromHatredList(o) end) end end
+        end
+        local bb=p(p(p(a,"Controller"),"SGameAIComponent"),"BlackboardComponent")
+        if valid(bb) and BOX__.bbKey then pcall(function() bb:ClearValue(fn(BOX__.bbKey)) end) end
+        for _,s in ipairs(selectorsOf(h)) do pcall(function() s.FoundActor=nil end) end
+        h.focusPid=nil
+        if env.log then env.log("里武林（复活保护）：Boss "..shortName(a).." 附近只剩保护中的玩家，先放开目标") end
+    end
     function B.focus(h)
         if not B.exists(h) or h.replica then return false,"authority actor required" end
         return run(function()
@@ -908,9 +923,10 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
             ensureAI(h)
             local origin=actor(h):K2_GetActorLocation()
             local nearest,distance,targetPid
-            local keep={}
+            local keep,veiled={},false
             for _,pid in ipairs(env.participants()) do
-                if env.participant(pid)==true then
+                if env.participant(pid)==true and env.veiled and env.veiled(pid) then veiled=true      -- 不当目标，也不留在仇恨表里
+                elseif env.participant(pid)==true then
                     local candidate=env.resolvePid(pid)
                     if valid(candidate) then local cp=G.pathOf(candidate); if cp then keep[cp]=true end end
                     if valid(candidate) and (G.attrOf(candidate,"Health") or 0)>0 then
@@ -920,6 +936,11 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
                     end
                 end
             end
+            if not nearest and veiled then
+                if not h.veilReleased then h.veilReleased=true; releaseTarget(h) end
+                return
+            end
+            h.veilReleased=nil
             assert(nearest,"no living royale participant target")
             bindTarget(h,nearest,targetPid,keep)
         end)

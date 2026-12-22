@@ -277,6 +277,7 @@ stepInner = function(tn)
     if rule().st == "cd" and rule().mode == "royale" and ROY.mid ~= rule().mid then ensureRound() end
     -- 11-30：时间到由房主按分数结算（房主不上场也要结算，所以放在"我在不在场"的判断前面）
     if isHost() and rule().st == "fight" and ROY.startAt and tn - ROY.startAt >= ROY.runSec() then ROY.finishByScore("时间到") end
+    PERF.t0 = os.clock(); ROY.veilStep(tn); PERF.add("respawnVeil")      -- 12-22 复活保护（自己的 + 别人替身的，出局观战也要跑）
     PERF.t0 = os.clock(); ROY.rguardStep(tn); PERF.add("respawnGuard")      -- 12-02 复活无敌（对局结束 / 出局时它自己撤，所以放在下面的 return 前）
     -- 12-02 用户双开截图"怪物不同步"：观战那份屏幕上有只狗、上场那份没有——是游戏自带的狗（BP_Monster_Dog_C），
     -- 上场那份 17:31:55 删掉了，观战那份 17:30:21 弃权后清自带怪就停了（下面出局就 return）。
@@ -588,6 +589,11 @@ function ROY.hudRows(tn)
             rows[#rows + 1] = { c = leftD > 0 and string.format(T("倒下 · %d 秒后可复活", "DOWN · READY TO RESPAWN IN %d S"), leftD)
                 or T("倒下 · 等待复活", "DOWN · WAITING TO RESPAWN"),
                 col = COL_RED, size = 0.9, center = true, nolog = true }
+        end
+        local veil = ROY.veilLeft and ROY.veilLeft()
+        if veil then      -- 12-22 用户："显示复活保护倒计时 XX"
+            rows[#rows + 1] = { c = string.format(T("复活保护倒计时 %d", "RESPAWN PROTECTION %d"), math.ceil(veil)),
+                col = COL_GREEN, size = 0.9, center = true, nolog = true }
         end
         if left <= 0 then
             rows[#rows + 1] = { c = T("时间到 · 等房主结算", "TIME UP · WAITING FOR RESULT"), col = COL_RED, size = 0.9, center = true, nolog = true }
@@ -1129,6 +1135,8 @@ function ROY.rulesPages()
             L(string.format("倒下不出局：%d 秒后在已加载的铃铛复活", math.floor(ROY.RESPAWN_SEC)),
               string.format("NO ELIMINATION: RESPAWN AT A LOADED BELL IN %d S", math.floor(ROY.RESPAWN_SEC))),
             L("  被怪打死去最近的铃铛，被玩家打死去最远的", "  MOB DEATH → NEAREST BELL, PLAYER KILL → FARTHEST"),
+            L(string.format("  复活后 %d 秒内怪不会发现你，出手就取消", math.floor(ROY.VEIL_SEC)),
+              string.format("  UNSEEN BY MOBS FOR %d S AFTER THAT, UNTIL YOU ATTACK", math.floor(ROY.VEIL_SEC))),
             L("分数最高的人全图标记（光柱 + 头顶文字 + 地图）", "THE LEADER IS MARKED (BEAM + LABEL + MAP)"),
             L(string.format("别人的名字 / 血条只在 %d 米内看得到（榜首全图）", math.floor(ROY.TAG_RANGE)),
               string.format("OTHERS' NAMES / BARS SHOW WITHIN %d M (LEADER: ALL)", math.floor(ROY.TAG_RANGE))),

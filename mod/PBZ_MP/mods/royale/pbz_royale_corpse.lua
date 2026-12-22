@@ -166,6 +166,10 @@ end
 --   · 快照只在内存里，存档写的是当前装备（游戏没有"清快照"的函数，留着不管）
 local function rawSlots(arr) local t = {}; pcall(function() arr:ForEach(function(i, v) t[i] = nm(v) or "None" end) end); return t end
 local function isEmpty(v) return v == nil or v == "" or v == "None" end
+-- 12-22 复活时自动装上的（C.reequip）只是垫着用：记在 C.filler["种类:id"]。拾取自己的遗物时（C.swapFill）没空格就把垫着的换下来（留在背包），
+-- 不然格子全被 1 级补给占着，捡回来的好装备只能进背包
+C.filler, C.swapFill, C.marking = {}, false, false
+local function isFiller(k, v) return C.swapFill and not isEmpty(v) and C.filler[k .. ":" .. v] == true end
 C.pend = nil      -- 等着 Push 的配装 { m = {}, s = {}, cm, cs, at }
 -- 把 list 里的 want 挪到第 at 格（1 起），换过去的那件去 want 原来的位置
 local function putAt(list, want, at)
@@ -203,9 +207,36 @@ function C.pushNow(pd)
     out("里武林（遗物）：配装换成 主 %s / 影 %s（手上第 %d 格 %s、影武第 %d 格 %s；之后读回序号 主 %d / 影 %d）：%s，现在 主 %s / 影 %s%s",
         table.concat(ml, ","), table.concat(sl, ","), cur + 1, tostring(curId), scur + 1, tostring(dsh), rcur, rscur,
         ok and "成功" or ("!! " .. tostring(err)), table.concat(now, ","), table.concat(snow, ","),
-        match and "" or "；!! 手上那把不在这套里，图标可能对不上，切一次武器就好")
+        match and "" or "；手上那把换下来了")
     C.handFix("换完配装")
+    C.hand = { t0 = os.clock(), i = 1 }      -- 接下来 C.handStep 核对几次手上实际是哪格
     return ok
+end
+-- 12-22 用户实测 + 控制通道试过：背包的 CurrentWeaponIndex / CurrentMainWeaponID 只是背包自己的记录（右下角图标跟它），
+-- 手上真拿着哪把看武器组件的 GetCurrentWeaponIndex。两边会错开（复活后记录是第 1 格长形黑伤、手上是第 2 格木剑）：
+--   · SetCurrentWeaponByIndex 只改背包记录，手上那把不变 → 纠正不了手上
+--   · 武器组件的 SetCurrentWeapon（G.LO.switchTo）换手上那把，背包记录自动跟上
+-- 换完配装后只核对 C.HAND_AT 这几次（不轮询）；连着两次都错开同一个样才改（玩家自己正在切武器时会短暂错开）
+C.HAND_AT = { 0.3, 0.6, 1.5, 1.8 }
+function C.handStep()
+    local h = C.hand
+    if not h or os.clock() - h.t0 < C.HAND_AT[h.i] then return end
+    h.i = h.i + 1
+    if h.i > #C.HAND_AT then C.hand = nil end
+    local LO, p1, b = G.LO, (ROY.here()), bp()
+    if ROY.dead or not (LO and LO.curIndex and LO.switchTo and p1 and b) then C.hand = nil; return end
+    local held = LO.curIndex(p1, LO.slot())
+    local cur, slots = nil, {}
+    pcall(function() cur = tonumber(b.CurrentWeaponIndex); slots = rawSlots(b.MainWeapons) end)
+    if not (held and cur) or held == cur or isEmpty(slots[cur + 1]) then h.bad = nil; return end
+    local bad = held .. ">" .. cur
+    if h.bad ~= bad then h.bad = bad; return end
+    h.bad = nil
+    local ok, err = LO.switchTo(p1, LO.slot(), cur)
+    local rcur
+    pcall(function() rcur = tonumber(b.CurrentWeaponIndex) end)
+    out("里武林（遗物）：手上是第 %d 格 %s、当前格是第 %d 格 %s，换成当前格：%s，读回 手上第 %s 格 / 当前第 %s 格", held + 1, tostring(slots[held + 1]), cur + 1, tostring(slots[cur + 1]),
+        ok and "成功" or ("!! " .. tostring(err)), tostring((LO.curIndex(p1, LO.slot()) or -2) + 1), tostring((rcur or -2) + 1))
 end
 function C.pendStep()
     local pd = C.pend
@@ -227,6 +258,9 @@ local function weaponEquip(k, id)
     for i, v in ipairs(arr) do
         if v == id then return false end      -- 已经装着
         if not slot and isEmpty(v) then slot = i end
+    end
+    if not slot then      -- 拾取自己的遗物：垫着的让位
+        for i, v in ipairs(arr) do if isFiller(k, v) then slot = i; C.filler[k .. ":" .. v] = nil; break end end
     end
     if not slot then return false end      -- 没空格：留在背包
     arr[slot] = id
@@ -251,6 +285,7 @@ function C.medEquip(b, id, f)
     local top, bot = medSlots(b)
     if top == id or bot == id then return false end      -- 已经装着
     local free = { isEmpty(top), isEmpty(bot) }
+    if not free[1] and not free[2] then free = { isFiller("m", top), isFiller("m", bot) } end      -- 拾取自己的遗物：垫着的让位
     local want = tonumber((f or {})[3]) or 0      -- 原来那格空着就装回原来那格
     local order = (want == 2) and { 2, 1 } or { 1, 2 }
     for _, i in ipairs(order) do
@@ -267,6 +302,11 @@ function C.medEquip(b, id, f)
     return false
 end
 function C.equip(k, id, f)
+    local done = C.equip0(k, id, f)
+    if done and C.marking then C.filler[k .. ":" .. id] = true end
+    return done
+end
+function C.equip0(k, id, f)
     if (k == "w" or k == "s") and C.WEAPON_AUTOEQUIP then return weaponEquip(k, id) end
     if not C.AUTOEQUIP then return false end
     local b = bp()
@@ -318,7 +358,7 @@ local function clearAll(why)
     for key in pairs(C.actors) do C.unshow(key) end
     for key in pairs(C.tags) do C.unshow(key) end      -- 自己的远处标记没有石碑
     C.list, C.askAt, C.wantAt = {}, {}, {}
-    C.accCap, C.pend = nil, nil
+    C.accCap, C.pend, C.hand, C.filler = nil, nil, nil, {}
     if why then out("里武林（遗物）：清空（%s）", why) end
 end
 function C.checkMid()
@@ -334,6 +374,7 @@ function C.onDeath(why)
     if not C.enabled() then return false end
     if not (P.KIT and P.KIT.NATIVE) then return false end      -- 只在用庞镇 / 挑战存档的新号模式里掉（局内背包旧做法不掉）
     C.checkMid()
+    C.filler = {}
     local _, l = ROY.here()
     if not l then out("!! 里武林（遗物）：读不到倒下的位置，不掉"); return false end
     -- 12-22 02:08 用户"影武图标还是反的"：倒下后游戏改了影武序号，HUD 却还显示倒下前手上那件 →
@@ -440,6 +481,12 @@ function C.apply(key, give)
     accBegin()
     C.invalidate("拾取")      -- 背包变了，各块墓"能不能拿"重新算
     local got, fails = {}, {}
+    local mineGrave = C.list[key] and C.list[key].owner == myPid() or key:match("^(%d+)_") == tostring(myPid())      -- 拿空了的账可能已经清掉，按编号认
+    if mineGrave then      -- 墓里本来就有的那几样不算垫着的（同一件补给又给了一份）
+        C.swapFill = true
+        for _, it in ipairs(give) do C.filler[it.k .. ":" .. it.id] = nil end
+        for _, it in ipairs((C.list[key] or {}).items or {}) do C.filler[it.k .. ":" .. it.id] = nil end
+    end
     for _, it in ipairs(give) do
         local ok, err = pcall(C.add, it.k, it.id, it.f)
         if ok then
@@ -457,6 +504,7 @@ function C.apply(key, give)
             end
         end
     end
+    C.swapFill = false
     out("里武林（遗物）：从 %s 拾取 %d 件%s", key, #got, #fails > 0 and ("；!! 没加上 " .. table.concat(fails, "、")) or "")
     if ctx.notice and #got > 0 then
         local shown = {}
@@ -654,6 +702,8 @@ function C.step(tn)
     C.checkMid()
     C.pendStep()
     if not (ROY.active and ROY.active()) then return end
+    if C.hand then C.handStep() end
+    if rule().st == "end" then return end      -- 12-22 打完了：C.finish 已经撤掉，等切回存档这两秒别又摆出来
     if isHost() and tn - C.sentAt >= C.RESEND then
         C.sentAt = tn
         for key in pairs(C.list) do broadcast(key) end
@@ -694,6 +744,15 @@ end
 -- 对局结束 / 离开房间（rulesEnd）：撤掉摆的东西；账留给房主（房间还在就还在）
 function C.finish(why)
     for key in pairs(C.actors) do C.unshow(key) end
+    for key in pairs(C.tags) do C.unshow(key) end      -- 自己的远处标记没有石碑
+end
+-- 换世界（读档前 / 换图回调，ROY.forgetWorldRefs）：石碑和头顶字随旧世界没了，只扔记录、绝不碰旧指针；账留着，还在这局里的话 C.step 会在新世界重新摆。
+-- 12-22 05:05 / 22:02 两次崩溃：上一局的石碑换世界后没扔，下一局按 F1 换局清空时对它 K2_DestroyActor，读到已释放的内存（UE4SS.dll+0x40754e）
+function C.forgetWorld()
+    local n = 0
+    for _, a in pairs(C.actors) do if a then n = n + 1 end end
+    C.actors, C.tags, C.tagTxt, C.tagMode, C.wantAt = {}, {}, {}, {}, {}
+    return n
 end
 
 -- ---------------------------------------------------------------- 12-21 用户"能创建一个坟墓方便我测试么，比如放一个满级木剑"
@@ -718,7 +777,61 @@ end
 
 -- ---------------------------------------------------------------- 领取补给：开号送的那几样（没有才给，1 级），能装上就装上
 C.SUPPLY = { { k = "m", id = "Hulu" } }
-function C.supply(why)
+-- 12-22 用户"复活时可以自动装备身上的武器影武和药瓶，如果还有空位就执行一次领取补给"：
+-- 背包里还有的（没装着的）按等级从高到低填空格，药先挑还有次数的；饰品不管。填完主武器 / 影武 / 药还有空格 → 领一次补给（quiet：不单独弹提示）。
+-- 返回 装上的名字列表（含补给里装上的）, 补给给了几件（没领 = nil）
+C.NOT_WEAPON = { MoQie = true, Tang_HorseCartCombat = true, TangPrologue = true, HeiMoShangPrologue = true, ZhuGuangBaoQi = true, WoodenSword = true }      -- 剧情 / 占位兵器，不能拿来装
+local function bagList(k)
+    local ids, list = {}, {}
+    bp()[KINDS[k].map]:ForEach(function(key) ids[#ids + 1] = nm(key) end)
+    for _, id in ipairs(ids) do
+        local f = idOk(id) and not C.NOT_WEAPON[id] and C.readMine(k, id)
+        if f then
+            local r = C.rank(k, f)
+            if k == "m" then
+                local left
+                pcall(function() left = tonumber(entry(k, id).CurrentTime) end)
+                if left == nil or left > 0 then r = r + 1e7 end
+            end
+            list[#list + 1] = { id = id, f = f, r = r }
+        end
+    end
+    table.sort(list, function(a, b) if a.r ~= b.r then return a.r > b.r end; return a.id < b.id end)
+    return list
+end
+local function freeSlots()
+    local b, n = bp(), 0
+    local ml, sl = C.pend and C.pend.m or rawSlots(b.MainWeapons), C.pend and C.pend.s or rawSlots(b.ShaqiWeapons)
+    for _, v in ipairs(ml) do if isEmpty(v) then n = n + 1 end end
+    for _, v in ipairs(sl) do if isEmpty(v) then n = n + 1 end end
+    local t, d = medSlots(b)
+    return n + (isEmpty(t) and 1 or 0) + (isEmpty(d) and 1 or 0)
+end
+function C.reequip(why)
+    if not C.enabled() or not (P.KIT and P.KIT.NATIVE) then return {} end
+    local names, given = {}, nil
+    C.marking = true
+    local ok, err = pcall(function()
+        for _, k in ipairs({ "w", "s", "m" }) do
+            for _, it in ipairs(bagList(k)) do
+                if C.equip(k, it.id, it.f) then names[#names + 1] = C.name(k, it.id) end
+            end
+        end
+        local free = freeSlots()
+        if free > 0 then
+            local worn
+            given, worn = C.supply(string.format("%s，还有 %d 个空格", tostring(why), free), true)
+            for _, n in ipairs(worn or {}) do names[#names + 1] = n end
+        end
+    end)
+    C.marking = false
+    if not ok then out("!! 里武林（复活装备）：出错 %s", tostring(err)) end
+    out("里武林（复活装备）：%s，装上 %d 件：%s%s", tostring(why), #names, #names > 0 and table.concat(names, "、") or "-",
+        given and string.format("；领了补给 %d 件", given) or "；格子满了，没领补给")
+    return names, given
+end
+function C.supply(why, quiet)
+    local worn = {}
     local got = {}
     local list = {}
     for _, g in ipairs(ROY.START_GIFTS or {}) do list[#list + 1] = { k = g.main and "w" or "s", id = g.id, name = g.name } end
@@ -727,15 +840,18 @@ function C.supply(why)
     for _, g in ipairs(list) do
         if not C.readMine(g.k, g.id) then
             local ok, err = pcall(C.add, g.k, g.id, nil)
-            if ok then got[#got + 1] = C.name(g.k, g.id); pcall(C.equip, g.k, g.id)
+            if ok then
+                got[#got + 1] = C.name(g.k, g.id)
+                local okE, done = pcall(C.equip, g.k, g.id)
+                if okE and done then worn[#worn + 1] = got[#got] end
             else out("!! 里武林（补给）：%s 没加上 %s", g.id, tostring(err)) end
         end
     end
     C.invalidate("补给")
     out("里武林（补给）：%s，补了 %d 件：%s", tostring(why), #got, #got > 0 and table.concat(got, "、") or "-")
     C.handFix("领补给")
-    if ctx.notice then ctx.notice(T("领取补给", "SUPPLIES"), #got > 0 and table.concat(got, "、") or T("开号装备都有了", "YOU ALREADY HAVE THEM"), 2.5) end
-    return #got
+    if ctx.notice and not quiet then ctx.notice(T("领取补给", "SUPPLIES"), #got > 0 and table.concat(got, "、") or T("开号装备都有了", "YOU ALREADY HAVE THEM"), 2.5) end
+    return #got, worn
 end
 
 return C

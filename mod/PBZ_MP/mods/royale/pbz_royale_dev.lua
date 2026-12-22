@@ -443,6 +443,122 @@ function ROY.talentSet(n, on)
     if on then return LO.applyGE(p1, path, "庞镇生存（天赋）：挂上 " .. n) == true end
     return LO.removeGE(p1, path, "庞镇生存（天赋）：摘掉 " .. n) == true
 end
+-- ---------------------------------------------------------------- 复活保护（12-22 用户：复活后 30 秒内怪不发现我；30 秒到 / 我出手就取消；屏幕写倒计时）
+-- 用游戏自己的 AI.Hatred.CanNotBeHatred（GE_AmbushTags 给的，一直有效直到撤掉）：带着它的角色怪不涨警觉、不进仇恨表。
+-- 12-22 游戏里试过：小怪看见不管、挨打也不还手。Boss 的目标是模组指定的，选目标时另外跳过（engine B.focus、mobsync focus 问 ROY.veiled）。
+-- 出手 = 基础包记的"我最近一个攻击技能"换了一个（ctx.myAtkInfo，冲刺 / 闪避 / 喝药不算），或我打中了怪（暗杀不算攻击技能，靠这个）。
+-- 多人：怪由离得近的那台当主人，那台看到的我是替身 → 发 ry|rp|<剩余秒>|<第几次>，各台给我的替身也挂上 / 撤掉（旧版不认、忽略）。
+-- 秒数只算游戏在走的时间（同复活无敌：一帧最多算 RGUARD_DT_MAX 秒，加载中不算）。只防怪，玩家照样能打我。
+ROY.VEIL_SEC = 30.0
+ROY.VEIL_GE = "/SGameAI/StateTree/ActionStateTree/GE_AmbushTags.GE_AmbushTags_C"
+ROY.VEIL_TAG = "AI.Hatred.CanNotBeHatred"
+ROY.VEIL_RESEND = 5.0
+ROY.VEIL_HIT_GRACE = 3.0      -- 刚复活这几秒打中怪不算出手：可能是倒下前留下的燃烧 / 中毒还在跳
+ROY.veilPeers = {}            -- 别人的保护：pid → { till, addr }
+local function veilAddr(a)
+    local ok, v = pcall(function() return a:GetAddress() end)
+    return ok and v or nil
+end
+local function veilSet(a, on, who)
+    local LO = G and G.LO
+    if not (a and valid(a) and LO and LO.applyGE and LO.removeGE) then return false end
+    if on then return LO.applyGE(a, ROY.VEIL_GE, "里武林（复活保护）：" .. who .. "挂上") == true end
+    return LO.removeGE(a, ROY.VEIL_GE, "里武林（复活保护）：" .. who .. "撤掉") ~= false
+end
+local function veilSend(v, sec)
+    v.sentAt = now()
+    rel(string.format("ry|rp|%d|%d", math.max(0, math.ceil(sec)), ROY.veilN or 0))
+end
+function ROY.veilLeft()
+    local v = ROY.veil
+    return v and math.max(0, ROY.VEIL_SEC - v.live) or nil
+end
+-- 这个玩家正受复活保护（怪 / Boss 选目标时跳过他）
+function ROY.veiled(pid)
+    pid = tonumber(pid)
+    if pid == myPid() then return ROY.veil ~= nil end
+    local o = ROY.veilPeers[pid]
+    return o ~= nil and now() < o.till
+end
+function ROY.veilBegin(tn)
+    if ROY.veil then ROY.veilEnd("又一次复活") end
+    ROY.veilN = (ROY.veilN or 0) + 1
+    ROY.veil = { at = tn, last = tn, live = 0.0, atk = ctx.myAtkInfo and (ctx.myAtkInfo()) or nil }
+    veilSend(ROY.veil, ROY.VEIL_SEC)
+    out("里武林（复活保护）：开始，%.0f 秒内怪不会发现我，出手就取消", ROY.VEIL_SEC)
+end
+function ROY.veilEnd(why)
+    local v = ROY.veil
+    if not v then return end
+    ROY.veil = nil
+    local p1 = getP1()
+    if v.on and p1 and valid(p1) and veilAddr(p1) == v.addr then veilSet(p1, false, "我") end
+    veilSend(v, 0)
+    out("里武林（复活保护）：结束（%s），护了 %.1f 秒", tostring(why), v.live)
+end
+-- 我打中了怪（怪物同步 onMyHit）
+function ROY.veilHit()
+    local v = ROY.veil
+    if v and now() - v.at >= ROY.VEIL_HIT_GRACE then ROY.veilEnd("我打中了怪") end
+end
+-- 别人的保护开始 / 续报 / 结束（0 秒）
+function ROY.onVeil(from, data)
+    local sec = tonumber(tostring(data):match("^(%d+)|%d+$"))
+    if not sec then return end
+    sec = math.min(sec, ROY.VEIL_SEC)
+    local o = ROY.veilPeers[from]
+    if sec <= 0 then
+        if o then o.till = -1e9 end      -- 替身身上的下一拍撤
+        return
+    end
+    if not o then o = {}; ROY.veilPeers[from] = o end
+    o.till = now() + sec + 1.0
+end
+function ROY.veilStep(tn)
+    local fight = rule().st == "fight"
+    local v = ROY.veil
+    if v then
+        local id, _, nm
+        if ctx.myAtkInfo then id, _, nm = ctx.myAtkInfo() end
+        if not fight or not playing() or ROY.isOut then ROY.veilEnd("对局不在交手 / 出局")
+        elseif ROY.dead then ROY.veilEnd("又倒下了")
+        elseif id ~= v.atk then ROY.veilEnd("我出手 " .. tostring(nm or id))
+        else
+            if not ROY.gameLoading() then v.live = v.live + math.max(0, math.min(tn - v.last, ROY.RGUARD_DT_MAX)) end
+            v.last = tn
+            if v.live >= ROY.VEIL_SEC then ROY.veilEnd("时间到")
+            else
+                local p1 = getP1()
+                if p1 and valid(p1) then
+                    local addr = veilAddr(p1)
+                    if addr ~= v.addr then v.addr, v.on, v.retryAt = addr, nil, nil end      -- 换世界换了角色：重挂
+                    if not v.on and tn >= (v.retryAt or -1e9) then
+                        v.retryAt = tn + 1.0
+                        v.on = veilSet(p1, true, "我")
+                        if v.on and G.tagsMatching then
+                            local okT, t = pcall(G.tagsMatching, p1, { ROY.VEIL_TAG })
+                            if not (okT and type(t) == "table" and #t > 0) then out("!! 里武林（复活保护）：挂了但身上没有 %s，怪照样会发现", ROY.VEIL_TAG) end
+                        end
+                    end
+                end
+                if tn - (v.sentAt or tn) >= ROY.VEIL_RESEND then veilSend(v, ROY.VEIL_SEC - v.live) end
+            end
+        end
+    end
+    for pid, o in pairs(ROY.veilPeers) do
+        local a = mp.actorOf and mp.actorOf(pid)
+        a = a and valid(a) and a or nil
+        local addr = a and veilAddr(a) or nil
+        if addr ~= o.addr then o.addr, o.on, o.retryAt = addr, nil, nil end      -- 替身收了 / 重新生成
+        if not fight or tn >= o.till then
+            if o.on and a then veilSet(a, false, pid .. " 号的替身") end
+            ROY.veilPeers[pid] = nil
+        elseif a and not o.on and tn >= (o.retryAt or -1e9) then
+            o.retryAt = tn + 1.0
+            o.on = veilSet(a, true, pid .. " 号的替身")
+        end
+    end
+end
 function ROY.makeMobSync(engine)
     local okM, mk = pcall(require, "pbz_royale_mobsync")
     if not okM or type(mk) ~= "function" then out("!! 庞镇生存：怪物同步模块读不到（%s）", tostring(mk)); return nil end
@@ -494,7 +610,8 @@ function ROY.makeMobSync(engine)
         pveComp = function(bd, src) return ROY.pveComp(bd, src) end,
         mobFight = function() return ROY.mobFight() end,
         oneFaction = function() return TIER ~= nil and (TIER.like66 and TIER.like66(ROY.tier()) or ROY.tier() == TIER.SIXTYSIX) end,      -- 12-01 六十六天 / 12-11 挑战：怪全同阵营
-        onMyHit = function(ms) return ROY.yqxMobFix(now(), ms and ms.owns) end,
+        onMyHit = function(ms) ROY.veilHit(); return ROY.yqxMobFix(now(), ms and ms.owns) end,
+        veiled = function(pid) return ROY.veiled(pid) end,      -- 12-22 复活保护：选目标跳过
         isDead = function(a) local okD, d = pcall(function() return a:IsDead() end); return okD and d == true end,
         addrOf = function(a) local okA, v = pcall(function() return a:GetAddress() end); return okA and v or nil end,
         locOf = function(a) local okL, v = pcall(function() return a:K2_GetActorLocation() end); return okL and v or nil end,

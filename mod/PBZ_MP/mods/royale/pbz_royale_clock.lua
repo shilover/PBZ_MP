@@ -98,6 +98,9 @@ function ROY.onChat(rest)
     elseif op == "cpn" or op == "cp" or op == "cpt" or op == "cpg" then      -- 12-21 倒下留遗物
         if ROY.CORPSE then ROY.CORPSE.onOp(from, op, data) end
         return true
+    elseif op == "rp" then      -- 12-22 复活保护（怪不发现他）：剩余秒|第几次
+        if from ~= myPid() and participant(from) then ROY.onVeil(from, data) end
+        return true
     elseif op == "ck" then      -- 12-11 双人挑战：队友的击杀（Boss,精英,小怪）
         if from ~= myPid() and participant(from) and ROY.onChalKills then ROY.onChalKills(from, data) end
         return true

@@ -536,6 +536,7 @@ function ROY.forgetWorldRefs(why)
     HIDE.doorScan = nil
     HIDE.list, HIDE.byAddr = {}, {}
     HIDE.summonClear("forget")      -- 换世界：旧世界的召唤物只扔记录、不碰
+    local nc = ROY.CORPSE and ROY.CORPSE.forgetWorld and ROY.CORPSE.forgetWorld() or 0      -- 12-22 遗物石碑：同上
     HIDE.movableDone = {}
     HIDE.idOf = setmetatable({}, { __mode = "k" })
     local eng = BOX__.services and BOX__.services.engine
@@ -544,11 +545,12 @@ function ROY.forgetWorldRefs(why)
         local ok, m = pcall(eng.forgetWorld, why)
         if not ok then engMsg = "!! " .. tostring(m) else engMsg = m end      -- m = nil：引擎那边没东西要扔
     end
-    if nd + ns + nl > 0 or engMsg then
+    if nd + ns + nl + nc > 0 or engMsg then
         local parts = {}
         if nd > 0 then parts[#parts + 1] = "门 / 障碍 " .. nd end
         if ns > 0 then parts[#parts + 1] = "剧情触发 " .. ns end
         if nl > 0 then parts[#parts + 1] = "自带怪 " .. nl end
+        if nc > 0 then parts[#parts + 1] = "遗物石碑 " .. nc end
         if engMsg then parts[#parts + 1] = engMsg end
         out("庞镇诊断（换世界扔旧引用 · %s）：%s——不再去还原它们", tostring(why), table.concat(parts, "，"))
     end
@@ -916,6 +918,7 @@ function ROY.deathBegin(killer, why)
     local tn = now()
     if ROY.d66On and ROY.d66On() then pcall(ROY.chalSubmit, "倒下") end      -- 12-21 六十六天：倒下就交一次（分数清零前，按这局最高分）
     if ROY.rguard then ROY.rguardEnd("!! 无敌中又倒下了") end
+    if ROY.veil then ROY.veilEnd("又倒下了") end
     if ROY.CORPSE then local okC, e = pcall(ROY.CORPSE.onDeath, why); if not okC then out("!! 里武林（遗物）：%s", tostring(e)) end end      -- 12-21 倒下留遗物
     ROY.deathN = (ROY.deathN or 0) + 1
     local n = ROY.deathN
@@ -1151,6 +1154,7 @@ function ROY.respawnStep(tn)
     if not mp.reviveSelf(1.0, "庞镇复活") then return end
     ROY.dead = nil
     ROY.rguardBegin(tn)
+    ROY.veilBegin(tn)      -- 12-22 复活保护：30 秒内怪不发现我，出手就取消
 
     local which = d.pvp and "被玩家击败 → 最远的钟" or "被怪打死 → 最近的钟"
     out("庞镇生存（复活）：%s，已加载的钟 %d 个%s", which, #cands, d.native and "（游戏已真死复活过）" or "")
@@ -1163,7 +1167,8 @@ function ROY.respawnStep(tn)
         out("!! 庞镇生存（复活）：没有能摆上的已加载铃铛，%s", d.native and "留在游戏复活点" or "原地站起")
     end
     out("庞镇生存（复活）：%s（倒下 %.1f 秒）", how, tn - d.at)
-    if ctx.notice then ctx.notice(T("复活", "RESPAWNED"), how, 2.5) end
+    ROY.respawnHow = how
+    ROY.respawnNotice()
 end
 -- 12-02 用户"刚传送加载完、屏幕还没亮就被怪杀了"（01:37 / 01:38 两次：落地后游戏先卡 8–10 秒——换世界后 Boss 重新预载，
 -- 彭猛一只同步读 3–16 秒——卡完 4–5 秒就挨打，到死一招没出）→ 复活后全程无敌：
@@ -1175,6 +1180,12 @@ ROY.RESPAWN_GUARD_SEC = 30.0
 ROY.RGUARD_DT_MAX = 0.5
 ROY.RGUARD_MOVE = 0.3          -- 移动输入超过这么多算玩家推了摇杆 / 按了方向键
 ROY.RGUARD_HARD_MAX = 150.0    -- 从站起算的保护上限
+-- 复活提示：落点 · 自动装上几件（ROY.CORPSE.reequip 之后再写一次，gear 才有） · 复活保护
+function ROY.respawnNotice(gear)
+    if not ctx.notice then return end
+    ctx.notice(T("复活", "RESPAWNED"), tostring(ROY.respawnHow or "") .. (gear and gear > 0 and string.format(T(" · 已装上 %d 件", " · %d EQUIPPED"), gear) or "")
+        .. string.format(T(" · %d 秒内怪不会发现你，出手即取消", " · UNSEEN BY MOBS FOR %d S, ENDS WHEN YOU ATTACK"), math.floor(ROY.VEIL_SEC)), 4.0)
+end
 function ROY.rguardBegin(tn)
     if ROY.rguard then ROY.rguardEnd("又一次复活") end
     ROY.rguard = { at = tn, last = tn, live = 0.0, diagAt = -1e9 }
@@ -1254,7 +1265,12 @@ function ROY.rguardStep(tn)
     if not g.arrivedAt and not loading then
         g.arrivedAt = tn
         out("庞镇复活（无敌）：到了（从站起 %.1f 秒），游戏加载中 %s；开始等玩家操作", tn - g.at, tostring(loading))
-        if ROY.CORPSE and ROY.CORPSE.enabled() then ROY.CORPSE.handFix("复活到了") end
+        if ROY.CORPSE and ROY.CORPSE.enabled() then
+            ROY.CORPSE.handFix("复活到了")
+            local okE, names = pcall(ROY.CORPSE.reequip, "复活到了")      -- 12-22 背包里的武器 / 影武 / 药装进空格，还有空格领一次补给
+            if okE and type(names) == "table" and #names > 0 then ROY.respawnNotice(#names)
+            elseif not okE then out("!! 里武林（复活装备）：%s", tostring(names)) end
+        end
     end
     local mv, held = rguardInput(p1)
     if tn - g.diagAt >= 1.0 then
