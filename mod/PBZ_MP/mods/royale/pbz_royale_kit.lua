@@ -638,10 +638,9 @@ K.SOUL = { "TU_01001", "TU_02001", "TU_1302", "TU_03001", "TU_03002", "TU_03003"
     "TU_10002", "TU_10003", "TU_11002", "TU_11003", "TU_11005", "TU_11006", "TU_11007", "TU_1101", "TU_11011", "TU_11012", "TU_12001",
     "TU_12002", "TU_13001", "TU_13005", "TU_14001", "TU_15001", "TU_15002", "TU_17001", "TU_18001", "TU_18008", "TU_18009", "TU_18011",
     "TU_19001", "TU_19002", "TU_19003", "TU_19004", "TU_19005", "TU_19006" }
--- 大型记忆之花（每朵 1 个；最多拿到 10 朵）
-K.FLOWER = { "FA_0201", "FA_0202", "FA_0203", "FA_0205", "FA_0206", "FA_0300", "FA_0301", "FA_0303", "FA_0304", "FA_0310", "FA_0401",
-    "FA_0501", "FA_0502", "FA_0503", "FA_0505", "FA_0600", "FA_0601", "FA_0602", "FA_0603", "FA_0604", "FA_0701", "FA_0702", "FA_0704",
-    "FA_0801", "FA_0804", "FA_1100", "FA_1200", "FA_1201", "FA_1300", "FA_1301", "FA_1800", "FA_1802", "FA_1803", "FA_1804", "FA_7000" }
+-- 大型记忆之花（每朵 1 个；全游戏正好 10 朵）。12-22：以前把 35 朵全列进来，其实大小看由几片花瓣合成（DT_InventoryData 里
+-- IntegrationItemID 指向它的花瓣数）：2 片 = 小型、3–4 片 = 中型、6 片 = 大型 → 拿满 10 朵，天赋界面只认里面的 2 朵。只留 6 片的
+K.FLOWER = { "FA_0205", "FA_0300", "FA_0501", "FA_0603", "FA_0604", "FA_0801", "FA_1200", "FA_1800", "FA_1802", "FA_7000" }
 -- 药（随机"新种类"：庞镇角色还没有的；药葫芦开号就有）
 K.MEDS = { "Hulu", "GuiShen", "RongQi", "NingFengDan", "Medicine_Duration", "Medicine_Recover", "Medicine_ResistanceElement",
     "Medicine_Interrupt", "Medicine_ShachiAttack", "Medicine_AdditionalRecover", "KuYe", "FeiJiu", "Medicine_Ghost", "Medicine_Element",

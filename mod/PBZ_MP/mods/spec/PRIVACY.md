@@ -1,6 +1,6 @@
 # 玩法 mod「观战」隐私说明
 
-只在装了这个玩法 mod（mods\spec\）时适用。本文由 `tools/gen_privacy.py` 从 `mod/PBZ_MP/mods/spec/init.lua` 生成，和游戏里"系统设置 → 已装的玩法 → 观战"那一栏逐字一致；同意 / 撤回都在那里，联机面板的"隐私说明"页也会列出。
+只在装了这个玩法 mod（mods\spec\）时适用。本文由 `tools/gen_privacy.py` 从 `mod/PBZ_MP/mods/spec/init.lua` 生成，和游戏里"系统设置 → 联机协议 → 看每一项的完整条款"里这一项逐字一致；同意 / 撤回都在"联机协议"那一页。
 
 ## 观战（`spec`，文案版本 1）
 

@@ -536,6 +536,8 @@ function BASEX.multiCtx()
                 myAtkInfo = function() local id = NET.myAtkId or 0; return id, NET.myAtkAt or 0, NET.evName and NET.evName[id] end,
                 -- §357 我最近这一招的技能还挂在我身上（还在放）：多人房 AI 掉血归属用，起手慢 / 后段才打到的招不再过了 0.6 秒就不算
                 myAtkLive = function() local n = NET.evName and NET.evName[NET.myAtkId or 0]; return n ~= nil and NET.prevAbs ~= nil and NET.prevAbs[n] ~= nil end,
+                -- §538 这个替身还在放攻击招吗（true / false / nil 读不到）：房主按 AI 编号报给联机程序里的多人房 AI（mpab=）
+                attackBusy = function(pup) if not (AISYNC and AISYNC.attackBusy) then return nil end return AISYNC.attackBusy(pup) end,
                 calcTouch = function(id, d, tn, prevDmg, capKey) return TOUCH.calc(id, d, tn, true, prevDmg, true, capKey) end,
                 flushTouchCap = function(capKey, dmg) if AIF and AIF.flush then AIF.flush(capKey, dmg) end end,
                 -- ②d 多行提示（排名）：rows = { { 文字, "title" | "me" | "row" [, 字号] }, … }

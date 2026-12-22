@@ -21,7 +21,9 @@ local C = { list = {}, mid = nil, seq = 0, actors = {}, tags = {}, tagTxt = {}, 
 ROY.CORPSE = C
 C.MESH = "/Game/PBZContent/Environments/Props/Stele/Mesh/SM_Stone_stele_001.SM_Stone_stele_001"
 C.SCALE = 2.5
-C.PICK_R = 250          -- 厘米：这个距离内按交互键拾取
+-- 厘米：这个距离内按交互键拾取。12-22 用户：石碑留在倒下的原地（挪开会挪到走不到的地方 / 传送门上），改成放大拾取范围——
+-- 倒在铃铛旁边时，站到铃铛的交互范围外面也够得着（在铃铛跟前按，游戏会先开铃铛菜单）
+C.PICK_R = 500
 C.SHOW_R = 15000        -- 150 米内摆石碑
 C.TEXT_R = 3000         -- 12-21 用户：30 米内头顶写整行字，30–150 米只写 C.ICON
 C.ICON = "▼"            -- 远处的墓碑标记（字体里的符号，和 Boss 的 ◆ 区分）；自己的墓 150 米外也一直显示它
@@ -637,6 +639,17 @@ function C.handFix(why)
     out("里武林（遗物）：手上那格（第 %d 格）是空的，切到第 %d 格 %s（%s）：%s，现在第 %d 格", cur + 1, to + 1, tostring(slots[to + 1]), tostring(why),
         ok and "成功" or ("!! " .. tostring(err)), now + 1)
 end
+-- 我够得着、有能拿 / 能换的那块里最近的一块（活着、上场、没出局）：key, 水平距离平方
+function C.nearest(l, tn)
+    if not l or ROY.dead or ROY.isOut or not participant(myPid()) then return nil end
+    local nearest, nearD
+    for key, c in pairs(C.list) do
+        local dx, dy, dz = l.X - c.pos.x, l.Y - c.pos.y, l.Z - c.pos.z
+        local d2 = dx * dx + dy * dy
+        if d2 < C.PICK_R * C.PICK_R and math.abs(dz) < 300 and (not nearest or d2 < nearD) and C.wantIt(key, c, tn) then nearest, nearD = key, d2 end
+    end
+    return nearest, nearD
+end
 function C.step(tn)
     C.checkMid()
     C.pendStep()
@@ -648,10 +661,9 @@ function C.step(tn)
     local p1, l = ROY.here()
     if not (p1 and l) then return end
     local pc = G.getP1PC and G.getP1PC() or nil
-    local nearest, nearD
     local playing = not ROY.isOut and participant(myPid())
     for key, c in pairs(C.list) do
-        local dx, dy, dz = l.X - c.pos.x, l.Y - c.pos.y, l.Z - c.pos.z
+        local dx, dy = l.X - c.pos.x, l.Y - c.pos.y
         local d2 = dx * dx + dy * dy
         -- 12-21 用户"无法再被我拾取的墓，不再显示标记；墓碑还在，其他人还能看见标记"：没我能拿的 → 只有石碑（观战 / 出局的照常显示）
         local want = not playing or C.wantIt(key, c, tn)
@@ -668,10 +680,12 @@ function C.step(tn)
             if c.owner == myPid() and want then C.tagStep(key, c, pc, "icon")      -- 自己的墓：150 米外也留一个标记，跑尸好找
             elseif C.tags[key] then C.untag(key) end
         end
-        -- 走到跟前：活着、上场、没出局，而且有能拿 / 能换的，才算"在这块碑前"（拾取要按交互键，见下面）
-        if d2 < C.PICK_R * C.PICK_R and math.abs(dz) < 300 and playing and not ROY.dead then
-            if want and (not nearest or d2 < nearD) then nearest, nearD = key, d2 end
-        end
+    end
+    -- 12-22：石碑和传送门都够得着时，一次按键只归近的那个（一样近归石碑）；PORTAL.step 里是同一条的另一半
+    local nearest, nearD = C.nearest(l, tn)
+    if nearest and ROY.portalNear then
+        local e, pd = ROY.portalNear(l, tn)
+        if e and pd < nearD then nearest = nil end
     end
     if nearest and pc then C.interact(nearest, p1, pc, tn) else C.input = nil end
     for key in pairs(C.actors) do if not C.list[key] then C.unshow(key) end end

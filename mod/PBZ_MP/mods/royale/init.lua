@@ -18,12 +18,13 @@ local mk = M.require("pbz_royale")
 if type(mk) ~= "function" then error("pbz_royale.lua 没有返回构造函数") end
 
 -- 同意项 royale（归本 mod：没装 / 停用就不问、不进隐私说明）。withMp：开 / 进多人房时和 mp 一起问
+-- 12-22：ver 4，击败那句按"倒下留遗物"改写
 -- 12-01：v2 写的是"临时换木剑、不写进存档"，现在是单独的庞镇存档，按实际改写（ver 3，会重新问一次）
 local ROYALE_TEXT = {
-    royale = { ver = 3,
-        zh = { "装了里武林玩法时，多人房里开这个玩法：会先存好你的真实进度，切换到单独的庞镇存档（新角色）来打，结束后切回；庞镇存档里拿到的材料 / 装备只留在庞镇存档，不进你的真实进度。你被其他玩家击败时，你身上装着的兵器编号会发给击败你的玩家（他得到一份，你不损失）；分数、Boss 的位置、血量和出招也会在房里同步。",
+    royale = { ver = 4,
+        zh = { "装了里武林玩法时，多人房里开这个玩法：会先存好你的真实进度，切换到单独的庞镇存档（新角色）来打，结束后切回；庞镇存档里拿到的材料 / 装备只留在庞镇存档，不进你的真实进度。挑战 / 六十六天里倒下时，身上装着的兵器 / 饰品 / 药会掉在原地，编号发给房里的玩家，谁都可以捡走，被捡走就没了（只影响里武林的存档）；收集模式里被其他玩家击败时，你身上装着的兵器编号会发给对方（他得到一份，你不损失）；分数、Boss 的位置、血量和出招也会在房里同步。",
                "为了能在断线 / 崩溃后对账，转移记录写在本机联机目录的日志文件里（mp.txt.royale-journal.0 / .1）；联机程序会按存档目录名（不读存档内容）算一串本机存档身份，只写进本机的 session.txt，不发给任何人。" },
-        en = { "With Hidden Wulin installed, in a multiplayer room running this mode: your real progress is saved first and you play on a separate Royale save (a new character), switching back afterwards; items found there stay in the Royale save and never enter your real progress. When another player defeats you, the ids of your equipped weapons are sent to them (they get a copy, you keep yours); scores, Boss positions, health and moves are also synced in the room.",
+        en = { "With Hidden Wulin installed, in a multiplayer room running this mode: your real progress is saved first and you play on a separate Royale save (a new character), switching back afterwards; items found there stay in the Royale save and never enter your real progress. In Challenge / 66 Days, when you fall the weapons / accessories / potions you have equipped are dropped on the spot and their ids sent to the room; anyone can take them, and what is taken is gone (Royale save only); in Collect mode the ids of your equipped weapons are sent to the player who defeats you (they get a copy, you keep yours); scores, Boss positions, health and moves are also synced in the room.",
                "To reconcile after a disconnect / crash, transfer records are kept in a journal in your local net folder (mp.txt.royale-journal.0 / .1); the lobby program derives a local save identity from the save folder name (save contents are not read), writes it only to your local session.txt and never sends it to anyone." } },
 }
 local ROYALE_PRIVACY_TITLE = { royale = { "里武林", "Hidden Wulin" } }

@@ -71,11 +71,21 @@ function MODEX.cur()     -- 现在这局用的扩展玩法（在打才算）
 end
 -- 扩展玩法给基础联机包的挂接点（ext.hooks 表，基础包经 BASEHOOK.mp.modeHook(名字) 取；没有 = nil，基础包照老路走）：
 --   forceFlags   开局快照时强制的开关 { med = true, std = true, … }（这个玩法不管房间设置）
+--   forceRule    固定的伤害倍率 / 全部可格挡 { dm = 20, ab = false }；有它 = 这个玩法不跟房间的通用对局规则（面板会写明）
+--   forceRes     开局快照时强制的数值项 { acc = 0, accn = 6, accban = "-", … }
+--   noRes        true：不写开局精纯杀气 / 暗源 / 获取倍率
+--   rulesShow()  开局提示只列这个玩法真正生效的规则：返回 { pvp = 玩家之间会不会互相打 }
 --   gearLevel()  标准数值按这个等级算我的伤害倍率 / 发给对方（nil = 照旧 30 级 / 存档等级）
 --   peerLevel    true：标准数值下替身按对方发来的等级（wlv=）算，不固定 30 级
 --   rulesBegin(phase) / rulesEnd(why)  规则开始 / 还原的最前 / 最后（还原在退否决存档之前）
 --   busy()       对局结束后还在收尾（里武林等庞镇存档落盘、读回真实存档）：返回提示文字 = 这时不能准备 / 开局（MODEX.busy）
 -- any = true：不管这一局开没开（开局快照、还原时这局可能还没 / 已经不算"在打"）
+function MP.fixedRuleTitle()     -- 现在这间房的玩法规则是固定的 → 玩法名（通用对局规则页写明不受影响）；不是 = nil
+    if not (MP.inMp and MP.inMp()) then return nil end
+    local x = MODEX.defs[MP.roomMode and MP.roomMode() or ""]
+    if not (x and type(x.hooks) == "table" and x.hooks.forceRule) then return nil end
+    return type(x.title) == "table" and x.title or { tostring(x.name), tostring(x.name) }
+end
 function MP.modeHook(key, any)
     local x = any and MODEX.of() or MODEX.cur()
     -- 12-13 IGNIZ 日志：RULE.mode 只在淘汰 / 积分 / 扩展玩法开局时写，打对决不改、离开房间不清。打过一局里武林后，

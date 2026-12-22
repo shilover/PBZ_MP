@@ -94,14 +94,18 @@ function ONLINE.toggle()
         out("在线模式：关")
         return T("附近：关", "NEARBY: OFF")
     end
-    if (lobby().srv or "") == "" then return T("「附近」要先在系统设置里填大厅服务器", "SET A LOBBY SERVER IN SYSTEM SETTINGS FIRST") end
+    if (lobby().srv or "") == "" then
+        -- 12-22 用户：附近也给"填服务器 / 一键默认"窗口，填好接着打开
+        if SRV and SRV.open then SRV.open(function() ONLINE.toggle() end, { "附近", "NEARBY" }); return nil end
+        return T("「附近」要先在系统设置里填大厅服务器", "SET A LOBBY SERVER IN SYSTEM SETTINGS FIRST")
+    end
     local function turnOn()
         ONLINE.on = true
         if PREF and PREF.set then PREF.set("online", "1") end
         out("在线模式：开")
     end
     if CONSENT and CONSENT.ask then
-        if not CONSENT.ask("online", turnOn) then return nil end     -- 翻到确认页，同意后开
+        if not CONSENT.ask(CONSENT.stale and CONSENT.stale() or "online", turnOn) then return nil end     -- 翻到确认页，同意后开
     else turnOn() end
     return T("附近：开（没在房间里时显示附近也开着的玩家）", "NEARBY: ON (NEARBY PLAYERS SHOW WHEN YOU ARE NOT IN A ROOM)")
 end

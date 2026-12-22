@@ -409,7 +409,7 @@ function NETUI.accBanItems(lb, items, toPage)
     items[#items + 1] = { label = T("返回", "BACK"), act = toPage("room") }
 end
 -- §180 禁用武器 / 影之武装勾选页（NETUI.page = "wpnban" / "edgeban"）：同 §176 禁用饰品那页，按 WBAN.LIST 顺序、每页 NETUI.ACCBAN_PER 件。
--- 默认一件不禁，"恢复默认" = 全去掉。勾上 = 装着它不能准备 / 开局（不换装）
+-- 默认 = 盟主规则的名单（WBAN.defNow）。勾上 = 装着它不能准备 / 开局（不换装）
 NETUI.wbanPage = {}
 function NETUI.wbanItems(kind, lb, items, toPage)
     local lk = FMATCH.lockedBy()
@@ -444,20 +444,19 @@ function NETUI.wbanItems(kind, lb, items, toPage)
     items[#items + 1] = { label = string.format(T("下一页（%d / %d）", "NEXT PAGE (%d / %d)"), pg, pages),
                           act = function() NETUI.wbanPage[kind] = (NETUI.wbanPage[kind] or 1) % pages + 1 end }
     if not ro then
-        items[#items + 1] = { label = T("恢复默认（无）", "DEFAULT (NONE)"),
-                              act = function() WBAN.set(kind, WBAN.DEF); out("联机面板：禁用%s恢复默认（无）", kn[1]) end }
+        local def = WBAN.defNow(kind)
+        items[#items + 1] = { label = T("恢复默认（", "DEFAULT (") .. clipText(T(WBAN.text(kind, def, 1), WBAN.text(kind, def, 2)), 36) .. T("）", ")"),
+                              act = function() WBAN.cfg[kind] = def; NET.rulesUnset(kind); out("联机面板：禁用%s恢复默认（%s）", kn[1], WBAN.text(kind, def, 1)) end }
     end
     items[#items + 1] = { label = T("返回", "BACK"), act = toPage("room") }
 end
 -- 11-16 用户"一键改成武林盟主模式的设置，直接加在任何房间设置中"：房间设置页"返回"上面一行，点两下（3 秒内）把本机房间设置整套写成盟主规则。
--- 规则来源：联机程序拿到过的盟主规则（lobby.txt rkrules=，当前是武林盟主方式时才有）优先，没有就用 NET.RK_PRESET
 -- §408 NET.RK_PRESET 就是 NET.RK_RULES（base_dif.lua，唯一真源；= 排位服务端 RULES）；串里没写的键按 NET.RK_DEF。
 -- 只写本机 rules.txt（和逐项点一样，下一局生效）；客机 / 定死规则生效时不显示
 NET.RK_PRESET = NET.RK_RULES
 function NET.rkPresetApply(lb)
-    local fromSrv = lb and lb.rkrules and lb.rkrules ~= ""
-    local src = fromSrv and lb.rkrules or NET.RK_PRESET
-    local r = NET.rkParse(src) or NET.rkParse(NET.RK_PRESET)
+    local src = NET.RK_PRESET
+    local r = NET.rkParse(src)
     if not r then return false end
     if NET.boValid(r.bo) then NET.boSet(r.bo) end
     if NET.dmOk(r.dm) then NET.dmSet(r.dm) end
@@ -471,7 +470,7 @@ function NET.rkPresetApply(lb)
     NET.accBanSet(r.accban or NET.accBanDefNow())
     WBAN.set("wpnban", r.wpnban or WBAN.DEF)
     WBAN.set("edgeban", r.edgeban or WBAN.DEF)
-    out("联机面板：一键套用武林盟主规则（%s）：%s", fromSrv and "服务器给的" or "内置", src)
+    out("联机面板：一键套用武林盟主规则：%s", src)
     return true
 end
 -- 0.34 最终方案 4：数值表不再自动下发，玩家点一下才向大厅服务器要（先二次确认）；显示本地缓存的哈希 / 时间和上次结果。
@@ -711,6 +710,7 @@ end
 -- 面板里可选的行：{ label, act = function() } ；没有 act 的是说明行。NETUI.page = main / rooms / settings（系统设置）/ room（房间设置）/ thanks
 -- F3b-5：调度骨架在 fornet_ui.lua（U.netuiItems：没响应提示、page / settingsBtns、按名字找注册页）；这里只剩默认内容：
 -- 主页 / 房间列表 / 系统设置 / 房间设置（都是影之刃零这份模组的具体项），由核心在没有注册页接手时调
+NETUI.ready = NETUI.ready or function(_, _, fn) return fn() end     -- 主页三个入口的服务器 / 协议检查，真的在 base_server.lua
 local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
     -- 11-18 用户"旧版的 2 个选项并入一个子项":旧版 1v1 的开房 / 加入收进这一页
     if NETUI.page == "classic" then
@@ -723,7 +723,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
         else
             prompt, hint = T("房主地址（IPv6 写 [地址]:端口）", "HOST ADDRESS (IPV6: [ADDR]:PORT)"), "192.168.1.8"
         end
-        items[#items + 1] = { label = T("加入旧版房间…", "JOIN A CLASSIC ROOM..."), act = function() editStart("join", prompt, "", hint) end }
+        items[#items + 1] = { label = T("加入旧版房间…", "JOIN A CLASSIC ROOM..."), act = function() NETUI.ready("join", "", function() editStart("join", prompt, "", hint) end) end }
         items[#items + 1] = { label = T("返回", "BACK"), act = page("main") }
         return items
     end
@@ -775,13 +775,15 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
         return items
     end
     -- 房间设置页（用户 2026-11-06"单独出个页面放房间设置"）：主机 / 没联机时点了换值，客机只看主机定的；都是下一局生效。
-    -- §110 武林盟主：规则是服务器定的固定值，只显示、点了不改。§171 入口挪到各页"系统设置…"上面，返回回主页
+    -- §110 武林盟主：规则是固定值，只显示、点了不改。§171 入口挪到各页"系统设置…"上面，返回回主页
     if NETUI.page == "room" then
+        local fx = BASEHOOK.mp and BASEHOOK.mp.fixedRuleTitle and BASEHOOK.mp.fixedRuleTitle()
+        if fx then items[#items + 1] = { label = string.format(T("（这间房是%s，规则固定，下面的设置对它不生效）", "(%s USES FIXED RULES; THE SETTINGS BELOW DO NOT APPLY)"), T(fx[1], fx[2])), col = COL_ORANGE } end
         roomPageItems(lb, items)
         items[#items + 1] = { label = T("返回", "BACK"), act = page("main") }
         return items
     end
-    -- 11-15 用户："设置界面也多到返回按钮按不到了，要不要做个分类"：系统设置首页只留昵称 + 分类入口 + 扩展 / 玩法 / 隐私 / 感谢 / 拉黑，
+    -- 11-15 用户："设置界面也多到返回按钮按不到了，要不要做个分类"：系统设置首页只留昵称 + 分类入口 + 扩展 / 玩法 / 协议 / 感谢 / 拉黑，
     -- 网络与连接（settings:net）、对局（settings:match）、界面与语言（settings:ui）各一页，返回回系统设置
     if NETUI.page == "settings" then
         items[#items + 1] = { label = T("昵称：", "NAME: ") .. clipText(lb.name or "?", 20),
@@ -792,7 +794,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
         BASEUI.rowsOf("settings", items, lb)                                                -- L3 玩法 mod 加在系统设置的行
         items[#items + 1] = { label = T("已加载的扩展…", "EXTENSIONS..."), act = page("ext") }   -- X1 docs/EXTENSIONS.md §7.3
         if BASEUI.hasMods() then items[#items + 1] = { label = T("已装的玩法…", "GAME MODES..."), act = page("mods") } end   -- L3 docs/FORNET_LAYERS.md 第 3 节
-        items[#items + 1] = { label = T("隐私说明…", "PRIVACY..."), act = function() NETUI.privPg = 1; page("privacy")() end }
+        items[#items + 1] = { label = T("联机协议…", "ONLINE AGREEMENT..."), act = function() CONSENT.openView() end }     -- 12-22 原"隐私说明"并进统一协议（base_consent.lua）
         items[#items + 1] = { label = T("感谢名单…", "THANKS..."), act = page("thanks") }
         OPP.entry(lb, items, page)      -- §174 拉黑：只放在系统设置、感谢名单下面（用户 11-11"不要放在首页"）
         NETUI.resetAllItem(lb, items)   -- §463 将全部设置恢复到默认值（点两下）
@@ -907,7 +909,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
         if not roomOn then return end
         items[#items + 1] = { label = T("开房方式：", "ROOM VIA: ") .. "< " .. netModeName(roomMode) .. " >",
                               act = function()
-                                  local i, ms = 1, NETUI.modes()
+                                  local i, ms = 1, (NETUI.modesRaw or NETUI.modes)()
                                   for k, m in ipairs(ms) do if m == roomMode then i = k end end
                                   -- 跳过 ai 和不能当 AI 等人房间的方式（§110 只剩 AI 自己；11-19 起武林盟主也能当等人的房间）
                                   local nx = ms[i % #ms + 1]
@@ -1060,7 +1062,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
                 items[#items + 1] = { label = T("创建房间（旧版 1v1）", "HOST A ROOM (CLASSIC 1V1)"),
                                       act = function() netuiCmd("host") end }
                 items[#items + 1] = { label = T("加入房间…（旧版 1v1）", "JOIN A ROOM... (CLASSIC 1V1)"),
-                                      act = function() editStart("join", cp, "", ch) end }
+                                      act = function() NETUI.ready("join", "", function() editStart("join", cp, "", ch) end) end }
                 items[#items + 1] = { label = T("（没装多人模块：只能开 / 加入旧版 1v1 房间）",
                                                 "(NO MULTIPLAYER MODULE: CLASSIC 1V1 ROOMS ONLY)"), col = COL_ORANGE }
             else
@@ -1074,13 +1076,18 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
                 -- 12-02 用户：点创建房间先选玩法，选完才开房；多人模块旧没有 hostModes 时照旧直接开
                 local pick = BASEHOOK.mp and BASEHOOK.mp.hostModes and BASEHOOK.mp.setMode
                 items[#items + 1] = { label = pick and (hostMpLabel .. "…") or hostMpLabel,
-                                      act = pick and page("hostmode") or function() netuiCmd("mphost", "n=" .. mpn .. "\n") end }
+                                      -- 12-22 用户：先填服务器、再同意协议，都过了才显示选玩法
+                                      act = pick and function()
+                                          NETUI.ready("mphost", "n=" .. mpn .. "\n", page("hostmode"))
+                                      end or function() netuiCmd("mphost", "n=" .. mpn .. "\n") end }
                 -- 加入多人房间（联机程序 mpjoin：服务器大厅认房间号或 IP，局域网认地址，桥接认 ID）
                 local mpPrompt = isSrv and T("房间号，或 IP:端口 / [IPv6]:端口", "ROOM CODE, OR IP:PORT / [IPV6]:PORT")
                               or steam and T("输入主机的" .. NETUI.bridgeSvc() .. " ID", "ENTER THE HOST'S " .. NETUI.bridgeSvc():upper() .. " ID")
                               or T("房主地址（IPv6 写 [地址]:端口）", "HOST ADDRESS (IPV6: [ADDR]:PORT)")
                 items[#items + 1] = { label = T("加入房间…", "JOIN A ROOM..."),
-                                      act = function() editStart("mpjoin", mpPrompt, "", isSrv and "ABC234" or steam and "" or "192.168.1.8") end }
+                                      act = function()
+                                          NETUI.ready("mpjoin", "", function() editStart("mpjoin", mpPrompt, "", isSrv and "ABC234" or steam and "" or "192.168.1.8") end)
+                                      end }
             end
             items[#items + 1] = { label = "--------------------------------------------------", col = COL_GREEN, sep = true }
         end
@@ -1090,7 +1097,9 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
         if hl then
             items[#items + 1] = { label = T(hl[1], hl[2]), act = function() netuiCmd("host") end }
             items[#items + 1] = { label = T("加入房间…（房号）", "JOIN A ROOM... (CODE)"),
-                                  act = function() editStart("join", T("输入房间号（6 位）", "ENTER THE ROOM CODE"), "", "ABC234") end }
+                                  act = function()
+                                      NETUI.ready("join", "", function() editStart("join", T("输入房间号（6 位）", "ENTER THE ROOM CODE"), "", "ABC234") end)
+                                  end }
         elseif showClassic and mpOn then      -- 没多人模块时上面已经给了旧版开 / 加入，不再重复一个子页入口
             items[#items + 1] = { label = T("旧版 1v1（即将下线）…", "CLASSIC 1V1 (RETIRING)..."), act = page("classic") }
         end
@@ -1241,20 +1250,9 @@ function BASEUI.wanted(S, name)
     return BASEUI.want[name]
 end
 -- 11-15 用户："这种多个平级的确认会导致界面放不下，要么多一层"、"同意协议和启用应该是一个意思"：
--- "已装的玩法"页每个玩法只占一行，点进 modinfo:<名> 详情页（状态 / 条款标题 / 它自己的页 / 启用停用）；条款全文再点进 ctext 页。
--- 启用 = 同意它的全部条款，停用 = 一起撤回
-function BASEUI.modKeys(S, name)     -- 这个玩法的同意键：manifest consent=@<键> + addConsent 登记的（TEXT[k].ext = 名）
-    local keys, seen = {}, {}
-    local mm = S and S.byName and S.byName[name]
-    for key in tostring(mm and mm.manifest and mm.manifest.consent or ""):gmatch("@?([%w_]+)") do
-        if CONSENT.TEXT[key] and not seen[key] then seen[key] = true; keys[#keys + 1] = key end
-    end
-    local more = {}
-    for k, t in pairs(CONSENT.TEXT) do if type(t) == "table" and t.ext == name and t.mod and not seen[k] then more[#more + 1] = k end end
-    table.sort(more)
-    for _, k in ipairs(more) do keys[#keys + 1] = k end
-    return keys
-end
+-- "已装的玩法"页每个玩法只占一行，点进 modinfo:<名> 详情页（状态 / 它自己的页 / 启用停用）。
+-- 12-22 用户"插件以及联机玩法里的协议可以去掉，只保留是否加载"：条款都在统一协议页（base_consent.lua），这里不列、开关也不动同意记录；
+-- 新启用的玩法带来没同意过的项时，下次经服务器联机会再弹一次统一协议
 function BASEUI.modState(S, m)
     -- 状态说的是"这次游戏里加载了没有"；点了开关还没重启时不能写成"已停用 / 已启用"（用户 11-19：
     -- "设置启用后这里应该显示未加载，而不是已停用"）。状态和按钮都按同一份 want 算，免得上面写停用、下面按钮也是停用。
@@ -1279,7 +1277,7 @@ UI.page("mods", function(lb, tn, items, page)
     local S = FORNET and FORNET.modsys
     local X = EXTCTX or {}
     local C = X.COL or {}
-    items[#items + 1] = { label = T("已装的玩法：点进去看说明 / 条款 / 开关（改后重启生效）", "GAME MODES: OPEN ONE FOR INFO / TERMS / ON-OFF (RESTART TO APPLY)"), col = C.label }
+    items[#items + 1] = { label = T("已装的玩法：点进去看说明 / 开关（改后重启生效）", "GAME MODES: OPEN ONE FOR INFO / ON-OFF (RESTART TO APPLY)"), col = C.label }
     for _, m in ipairs(S and S.status() or {}) do
         local st, pend = BASEUI.modState(S, m)
         local title = T(m.title or m.name, m.titleEn or m.title or m.name)
@@ -1309,11 +1307,6 @@ UI.pagePrefixReg("modinfo:", function(lb, tn, items, page)
                                                     or T("请重启游戏生效", "RESTART THE GAME TO APPLY")), col = C.orange }
     end
     if m.why and m.state ~= "off" then items[#items + 1] = { label = "  " .. tostring(m.why), col = C.orange } end
-    local keys = BASEUI.modKeys(S, m.name)
-    if #keys > 0 then
-        items[#items + 1] = { label = T("启用 = 同意这些条款（点开看全文）：", "ENABLING = AGREEING TO THESE TERMS (OPEN TO READ):"), col = C.label }
-        CONSENT.titleRows(items, keys)
-    end
     for _, pg in ipairs(BASEUI.pages[m.name] or {}) do
         if not pg.room then items[#items + 1] = { label = T(tostring(pg.title or pg.id), tostring(pg.titleEn or pg.title or pg.id)) .. "…", act = page(pg.id) } end
     end
@@ -1323,26 +1316,14 @@ UI.pagePrefixReg("modinfo:", function(lb, tn, items, page)
         if not ok then out("!! 玩法 mod %s 的说明行出错：%s", m.name, tostring(err)) end
     end
     if m.name ~= "base" then     -- 基础联机包停了，这个面板也就没了；真要停就删它目录里的 on.txt
-        local missing = false
-        for _, k in ipairs(keys) do if not CONSENT.has(k) then missing = true end end
-        if want and missing then
-            items[#items + 1] = { label = T("同意上面的条款", "AGREE TO THE TERMS"),
-                                  act = function() CONSENT.grantKeys(keys); out("玩法 mod %s：同意 %s", m.name, table.concat(keys, ",")) end }
-        end
         -- 点了还没重启（on.txt 和这次加载状态对不上）时按钮写清是"取消这次启用"，不要写"停用"让人以为在关一个已启用的
-        local lbl
-        if want and not on then     -- 点了启用、还没重启：按钮是"取消这次启用"，不是"停用"
-            lbl = #keys > 0 and T("取消启用（撤回同意）", "CANCEL ENABLE (WITHDRAW TERMS)") or T("取消启用", "CANCEL ENABLE")
-        else
-            lbl = want and (#keys > 0 and T("停用（同时撤回同意，重启生效）", "DISABLE (ALSO WITHDRAWS TERMS; RESTART)") or T("停用（重启生效）", "DISABLE (RESTART)"))
-                        or (#keys > 0 and T("同意并启用（重启生效）", "AGREE AND ENABLE (RESTART)") or T("启用（重启生效）", "ENABLE (RESTART)"))
-        end
+        local lbl = want and (on and T("停用（重启生效）", "DISABLE (RESTART)") or T("取消启用", "CANCEL ENABLE")) or T("启用（重启生效）", "ENABLE (RESTART)")
         items[#items + 1] = { label = lbl,
                               act = function()
                                   local f = S.onFile(m.name)
-                                  if want then os.remove(f); CONSENT.revokeKeys(keys) else fileWrite(f, ""); CONSENT.grantKeys(keys) end
+                                  if want then os.remove(f) else fileWrite(f, "") end
                                   BASEUI.want[m.name] = not want
-                                  out("玩法 mod %s：%s（重启游戏生效）%s", m.name, want and "停用" or "启用", #keys > 0 and ((want and "，撤回 " or "，同意 ") .. table.concat(keys, ",")) or "")
+                                  out("玩法 mod %s：%s（重启游戏生效）", m.name, want and "停用" or "启用")
                                   if X.netuiFlash then X.netuiFlash(T("重启游戏生效", "TAKES EFFECT AFTER A RESTART")) end
                               end }
     end

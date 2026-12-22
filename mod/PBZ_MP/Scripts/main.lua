@@ -21,7 +21,7 @@
 
 local UEHelpers = require("UEHelpers")
 
-local VERSION = "0.35.18"
+local VERSION = "0.35.19"
 local TAG = "[PBZ_MP] "
 -- v0.14.0：所有文件都放在模组自己的目录（…/Mods/PBZ_MP/），不再写死本机的游戏路径，别人的电脑上也能用。
 -- 从本脚本的路径推出模组目录（脚本在 PBZ_MP/Scripts/main.lua）；拿不到时退回 UE4SS 的工作目录（游戏 exe 所在的 platform/steam）下的相对路径
@@ -464,6 +464,12 @@ local netuiKey, matchStep, saveArena, medProbe, shareProbe, swapTest, respawnRec
     guiBg = guiBg, guiClicked = guiClicked, guiLabel = guiLabel, guiRoot = guiRoot,
     guiVis = guiVis, netuiSetOpen = netuiSetOpen,
 })
+-- 12-22 填大厅服务器窗口 + 武林盟主标签常驻（全局 SRV，base_server.lua）；包住 CONSENT.gate / NETUI.modes，要在 base_online 之前
+BASEPARTS.part("base_server", { out = function(...) return out(...) end, T = T, UI = UI, NETUI = NETUI, netuiCmd = netuiCmd, netuiFlash = netuiFlash,
+    now = function(...) return now(...) end, COL = { orange = COL_ORANGE, green = COL_GREEN } })
+-- 12-22 所有功能合成一份协议（base_consent.lua）；要在 base_server 之后（用它记的"没填服务器时点的同意"）
+BASEPARTS.part("base_consent", { out = function(...) return out(...) end, T = T, UI = UI, NETUI = NETUI, LANG = LANG, PREF = FN.PREF,
+    now = function(...) return now(...) end, COL = { orange = COL_ORANGE, green = COL_GREEN, label = COL_LABEL } })
 -- 12-21 在线模式（标题栏开关；没在房间里时显示附近也开着的玩家，全局 ONLINE，base_online.lua）
 BASEPARTS.part("base_online", { out = function(...) return out(...) end, G = G, valid = valid, now = function(...) return now(...) end,
     getP1 = function(...) return getP1(...) end, T = T, UI = UI, NETUI = NETUI, netuiCmd = netuiCmd, netuiFlash = netuiFlash, MATCH = MATCH, MAPGO = MAPGO,

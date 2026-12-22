@@ -681,6 +681,34 @@ local function followStep(cur, aim, tn, dt)
 end
 MP._followStep = followStep     -- 测试用
 
+-- §538 房主（MP.wire 交手中）报每个 AI 替身还在不在放招：mpab=<AI 编号>:<1 还挂着攻击技能 / 0 没有>:<替身收到的最后一个招式号>,…
+-- （1v1 的 trainBusy= 只有一个替身、多人房不发 → 多人房 AI 不等招放完就出下一招，12-22 用户实测）。
+-- 招式号让 AI 分得清"没在放"是放完了、还是刚发的招替身还没收到。读不到的不报，联机程序按保守间隔出招：
+-- 替身没了 / 藏着、倒下、只同步位置 / 藏起来那两档（根本不放招）、技能列表读不出来。
+-- 每个 AI 每 AB_EVERY 个包读一次（按编号错开），收到新招那一包马上读
+MP.AB_EVERY = 3
+function MP.aiBusyWire(tn)
+    if not ctx.attackBusy then return "" end
+    MP.abN = (MP.abN or 0) + 1
+    local PM, arr = peerMod(), {}
+    for _, s in ipairs(NETP.list or {}) do
+        if s.peer and RULE.aiState and RULE.aiState[s.idx] then
+            local v
+            if valid(s.pup) and not s.idle and not s.fallen and s.lodTier ~= "pos" and s.lodTier ~= "hide" then
+                local ev = PM and PM.get and tonumber(PM.get(s.peer, "NET", "lastEvIn")) or 0
+                if ev ~= s.abEv or (MP.abN + s.idx) % MP.AB_EVERY == 0 then
+                    s.abBusy, s.abEv = ctx.attackBusy(s.pup), ev
+                end
+                v = s.abBusy
+            else
+                s.abBusy, s.abEv = nil, nil
+            end
+            if v ~= nil then arr[#arr + 1] = string.format("%d:%d:%d", s.idx, v and 1 or 0, s.abEv) end
+        end
+    end
+    return #arr > 0 and ("mpab=" .. table.concat(arr, ",") .. "\n") or ""
+end
+
 -- 主脚本之后会把下面这些换成计时包装（PROF.wrap），换完同步过来，段里自己调用时也走包装（和搬出来之前一样）
 PARTSYNC = PARTSYNC or {}; PARTSYNC["pbz_multi_hitsrc"] = function(k, v) if k == "RULE" then RULE = v elseif k == "factionFor" then factionFor = v elseif k == "clearAllBuffFx" then clearAllBuffFx = v elseif k == "restoreSpeed" then restoreSpeed = v elseif k == "inMatch" then inMatch = v elseif k == "nameOf" then nameOf = v elseif k == "enter" then enter = v elseif k == "tagDrop" then tagDrop = v end end
 return hsrcSame, aiPrefixed, aiSpotFromPlan, live, peerMod, netSpawn, netIdle, netDrop, wrap, followPrep, followStep

@@ -304,10 +304,10 @@ namespace ForNet
                 server = null;
                 lastResolve = DateTime.MinValue;
                 probeAt = DateTime.MinValue;
-                Support = addr.Trim().Length == 0 ? 0 : -1;
+                Support = -1;     // 12-22：没填服务器 = 还不知道（以前报 0，联机程序就把武林盟主换回服务器大厅，接着开成普通 1v1 房）
                 Me = ""; Rules = ""; Top.Clear(); TopHead = "";
             }
-            if (addr.Trim().Length == 0) { Support = 0; return; }
+            if (addr.Trim().Length == 0) { Support = -1; return; }
             if (server == null)
             {
                 if ((now - lastResolve).TotalSeconds < 5) return;
@@ -601,7 +601,10 @@ namespace ForNet
             //   我这边的联机没了 / 换了一个（点了断开、换了房间）→ 算我输；同一个联机、会话号变了（对方走了又回来 / 客机掉线后自动重连）→ 当对方掉线，报赢
             if (cur != null && !cur.Ended && (!ranked || s.Serial != cur.Serial))
             {
-                Report(false, "quit");
+                // 12-22 双开实测：客机断开后主机 6 秒没收到包就重新开放房间（会话序号变了），比下面 LostAfter 先到 → 主机也报负、作废，
+                // 逃跑的不算输。变之前已经是"对方掉线"的 = 对方走了，不是我走了
+                bool lost = cur.LostSince != DateTime.MinValue;
+                Report(lost, lost ? "drop" : "quit");
                 return;
             }
             if (cur != null && !cur.Ended && s.Sid != cur.Sid)

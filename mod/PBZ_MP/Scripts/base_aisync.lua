@@ -80,14 +80,17 @@ function A.wireUnb(tn)
     table.sort(ids)
     return table.concat(ids, ",")
 end
-function A.trainingBusy()
-    if type(G.activeAbilities) ~= "function" then return false end
-    local pup = G.puppet()
-    if not G.valid(pup) then return false end
+-- 这个替身身上还挂着攻击技能吗：true / false；读不到（没有替身、技能列表读不出来）= nil。
+-- §538 多人房每个 AI 替身各问一次（经 ctx.attackBusy）；1v1 / 木桩照旧走下面的 trainingBusy（读不到当不忙）
+function A.attackBusy(pup)
+    if type(G.activeAbilities) ~= "function" or not G.valid(pup) then return nil end
     local ok, active = pcall(G.activeAbilities, pup, ctx.isAttackAbility)
-    if not ok or type(active) ~= "table" then return false end
+    if not ok or type(active) ~= "table" then return nil end
     for name, on in pairs(active) do if on and ctx.isAttackAbility(name) then return true end end
     return false
+end
+function A.trainingBusy()
+    return A.attackBusy(G.puppet()) == true
 end
 
 function A.log(...)

@@ -855,7 +855,30 @@ local function geClassOf(path)
     end
     return valid(cls) and cls or nil
 end
--- onlyMissing = true：只补"背包里有、身上却一个效果都没有"的（5 秒检查里用，不重挂已有的）
+-- 12-22 用户"天赋界面大型花还是不够点"：天赋界面只数花瓣也集齐的大型花（abilitywidget.js gethasBigMemoryFlowerCount →
+-- IsCompletedMemoryFlower），只加整朵花 FA_* 是 0 / 6、不算。补上它的花瓣 F_*（真实存档里花瓣也一直留在背包）。
+-- 实测 FA_0205 补 6 片后算集齐，花的数量和加成都不变
+function ROY.flowerPetals(id)
+    local bp = backpack()
+    if not (bp and idOk(id)) then return nil end
+    local names, added = {}, 0
+    local ok, err = pcall(function()
+        local r = bp:GetOrderedMemoryFlowerPetals(FName(id))
+        for i = 1, #r do
+            local x = r[i]
+            pcall(function() x = x:get() end)
+            names[#names + 1] = x:ToString()
+        end
+        for _, p in ipairs(names) do
+            if ROY.propCount(p) == 0 then bp:AddPropsToBackPack(1, FName(p), false); added = added + 1 end
+        end
+    end)
+    if not ok then out("!! 庞镇生存（记忆之花）：%s 补花瓣失败：%s", id, tostring(err)); return nil end
+    if added > 0 then out("庞镇生存（记忆之花）：%s 补花瓣 %d / %d 片", id, added, #names) end
+    return added
+end
+-- onlyMissing = true：身上正好一份的不动；一份都没有的补上，多出来的收成一份（5 秒检查里用）。
+-- 12-22：读庞镇存档后约 3 秒，游戏自己也按背包挂一份，和模组开局挂的那份叠成两份（攻击 100 → 300，应是 200）
 function ROY.attrRefresh(why, onlyMissing)
     local p1 = getP1()
     if not (p1 and valid(p1)) then return false end
@@ -866,7 +889,12 @@ function ROY.attrRefresh(why, onlyMissing)
     for _, row in ipairs(ROY.ATTR_GES) do
         local n = 0
         if row.flower then
-            for _, id in ipairs((KIT and KIT.FLOWER) or {}) do if (ROY.propCount(id) or 0) > 0 then n = n + 1 end end
+            for _, id in ipairs((KIT and KIT.FLOWER) or {}) do
+                if (ROY.propCount(id) or 0) > 0 then
+                    n = n + 1
+                    if not onlyMissing then ROY.flowerPetals(id) end      -- 开局 / 刚拿到时补，5 秒检查不管
+                end
+            end
         else
             for _, id in ipairs(row.ids) do n = n + (ROY.propCount(id) or 0) end
         end
@@ -875,10 +903,19 @@ function ROY.attrRefresh(why, onlyMissing)
         if cls then
             local have = 0
             pcall(function() have = tonumber(asc:GetGameplayEffectCount(cls, nil, true)) or 0 end)
-            if not (onlyMissing and have > 0) then
+            local extra = onlyMissing and have > 1
+            if not (onlyMissing and have == 1) and not (extra and ROY.attrStuck == asc:GetAddress()) then
                 pcall(function() asc:RemoveActiveGameplayEffectBySourceEffect(cls, nil, -1) end)
-                local ok = pcall(function() asc:BP_ApplyGameplayEffectToSelf(cls, n, asc:MakeEffectContext()) end)
-                parts[#parts + 1] = string.format("%s 等级 %d %s", row.ge, n, ok and "挂上" or "!! 失败")
+                local left = 0
+                pcall(function() left = tonumber(asc:GetGameplayEffectCount(cls, nil, true)) or 0 end)
+                if left > 0 then      -- 摘不掉就别再加，不然越叠越多；这个角色之后也不再试着收
+                    ROY.attrStuck = asc:GetAddress()
+                    parts[#parts + 1] = string.format("!! %s 摘不干净（还剩 %d 份），不再加", row.ge, left)
+                else
+                    local ok = pcall(function() asc:BP_ApplyGameplayEffectToSelf(cls, n, asc:MakeEffectContext()) end)
+                    parts[#parts + 1] = string.format("%s 等级 %d %s%s", row.ge, n, ok and "挂上" or "!! 失败",
+                        extra and string.format("（原来叠了 %d 份，收成一份）", have) or "")
+                end
             end
         end
     end

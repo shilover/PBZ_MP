@@ -46,7 +46,7 @@ rem Layout (docs/FORNET_LAYERS.md): Scripts\ = 4net, games\pbz\ = adapter, mods\
 rem First install of a mod (no manifest yet) gets on.txt = enabled; later deploys never touch on.txt.
 if not exist "%DST%\games\pbz" mkdir "%DST%\games\pbz"
 for %%M in (base spec multi ranked royale) do if not exist "%DST%\mods\%%M" mkdir "%DST%\mods\%%M"
-for %%M in (base spec multi) do if not exist "%DST%\mods\%%M\manifest.txt" type nul > "%DST%\mods\%%M\on.txt"
+for %%M in (base spec multi royale ranked) do if not exist "%DST%\mods\%%M\manifest.txt" type nul > "%DST%\mods\%%M\on.txt"
 rem Ranked used to be ext\ranked: keep its enabled state when migrating to mods\ranked.
 if exist "%DST%\ext\ranked\on.txt" if not exist "%DST%\mods\ranked\manifest.txt" type nul > "%DST%\mods\ranked\on.txt"
 
@@ -109,7 +109,7 @@ copy /y "fornet\lobby\aot\out\dev\fornet_lobby.dll" "%DST%\fornet_lobby.dll" >nu
 if exist "%DST%\pbz_lobby.dll" del /f /q "%DST%\pbz_lobby.dll" >nul 2>&1
 if exist "%DST%\pbz_lobby.dll" echo WARN: old pbz_lobby.dll could not be deleted (game running?)
 
-rem Pangzhen royale mod (mods\royale): optional, never auto-enabled (no on.txt; enable in the panel / create mods\royale\on.txt)
+rem Hidden Wulin (mods\royale): enabled on first install like base / spec / multi; its consent text is still asked before opening / joining a room
 copy /y "mod\PBZ_MP\mods\royale\manifest.txt" "%DST%\mods\royale\manifest.txt" >nul || goto :copyfail
 copy /y "mod\PBZ_MP\mods\royale\init.lua" "%DST%\mods\royale\init.lua" >nul || goto :copyfail
 copy /y "mod\PBZ_MP\mods\royale\pbz_royale.lua" "%DST%\mods\royale\pbz_royale.lua" >nul || goto :copyfail

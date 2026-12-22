@@ -978,7 +978,8 @@ function MP.f1(forceParts)
     end
 
     -- 禁用武器/影之武装检查
-    if ctx.wbanGateMulti then
+    -- 12-22 ownGear：里武林用自己存档里的装备，真实角色身上装着什么不查
+    if ctx.wbanGateMulti and not MODEX.flag("ownGear") then
         local wparts = parts
         if forceParts then
             wparts = {}
@@ -1268,6 +1269,7 @@ function MP.wire(tn)
                         apid, ast.st or "cd", ast.gen or 1, ast.x or 0.0, ast.y or 0.0, ast.z or 0.0, ast.yaw or 0.0)
                 end
                 s = s .. "mpai=" .. table.concat(aiArr, ",") .. "\n"
+                if RULE.st == "fight" and MP.aiBusyWire then s = s .. MP.aiBusyWire(tn) end     -- §538 AI 替身还在不在放招
             end
         end
     end

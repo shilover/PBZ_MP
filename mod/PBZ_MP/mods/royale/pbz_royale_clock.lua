@@ -280,8 +280,10 @@ function ROY.onFight(tn)
     out("庞镇生存：计时开始（%s时钟，已过 %.1f 秒；到出生点后等了 %.1f 秒）", ROY.clock.src == "host" and "主机" or "本机",
         tn - ROY.startAt, tn - ROY.arrived)
     if ctx.notice and ROY.infinite() then ctx.notice(T("里武林 · 开始（无限）", "HIDDEN WULIN · ENDLESS"),
-        T(string.format("每 3 分钟一个 Boss，第 %d 个是湮灭 Boss；每 30 分钟小怪复活、宝箱可重开", ROY.INF_FINAL_EVERY),
-          string.format("A BOSS EVERY 3 MIN, EVERY %dTH IS A FINAL BOSS; MOBS AND CHESTS REFRESH EVERY 30 MIN", ROY.INF_FINAL_EVERY)), 4.0)
+        T(string.format("每 3 分钟一个 Boss，第 %d 个是湮灭 Boss；每 30 分钟小怪复活、宝箱可重开%s", ROY.INF_FINAL_EVERY,
+              ROY.chalRules() and "；倒下会掉装备、可能被捡走" or ""),      -- 12-22 局域网开房不再弹协议，这条改在开局说
+          string.format("A BOSS EVERY 3 MIN, EVERY %dTH IS A FINAL BOSS; MOBS AND CHESTS REFRESH EVERY 30 MIN%s", ROY.INF_FINAL_EVERY,
+              ROY.chalRules() and "; FALLING DROPS YOUR GEAR" or "")), 5.0)
     elseif ctx.notice then ctx.notice(T("里武林 · 开始", "HIDDEN WULIN"),
         string.format((TEAMS and TEAMS.isCoop and TEAMS.isCoop()) and T("打精英 / Boss 得分；%d 分钟到时分数最高者获胜", "SCORE ON ELITES / BOSSES; TOP SCORE AT %d MIN WINS")
                       or T("打精英 / Boss / 玩家得分；%d 分钟到时分数最高者获胜", "SCORE ON ELITES / BOSSES / PLAYERS; TOP SCORE AT %d MIN WINS"), ROY.runMin()), 4.0) end
@@ -892,6 +894,25 @@ function PORTAL.interact(e, p1, pc, tn)
     end
 end
 
+-- 够得着、能用的传送门里最近的一个：e, 水平距离平方（石碑那边也问，见 CORPSE.step）
+function PORTAL.nearest(l, tn, ends)
+    local nearest, distance, flat
+    if l and tn - PORTAL.lastTp >= ROY.PORTAL_CD then
+        for _, e in ipairs(ends or portalEnds()) do
+            local s = e.from
+            local d2 = (l.X - s.x) ^ 2 + (l.Y - s.y) ^ 2
+            local dz = l.Z - s.z
+            local d3 = d2 + dz ^ 2
+            if d2 <= ROY.PORTAL_R ^ 2 and math.abs(dz) <= ROY.PORTAL_DZ
+                and (not distance or d3 < distance) and not PORTAL.cooling(e.pair, tn) then
+                nearest, distance, flat = e, d3, d2
+            end
+        end
+    end
+    return nearest, flat
+end
+ROY.portalNear = PORTAL.nearest
+
 function PORTAL.step(tn)
     if ROY.loading() then PORTAL.input = nil; return end
     -- 11-30 诊断：PORTAL.at = 1795970540（日历时间）、now = 751——主菜单 / 加载时 now() 退回 os.time()，开发预览循环那时记下了大数，
@@ -916,18 +937,12 @@ function PORTAL.step(tn)
         local h = PORTAL.hold
         if (l.X - h.x) ^ 2 + (l.Y - h.y) ^ 2 > ROY.PORTAL_REARM ^ 2 then PORTAL.hold = nil end
     end
-    local nearest, distance
-    if tn - PORTAL.lastTp >= ROY.PORTAL_CD and valid(pc) then
-        for _, e in ipairs(ends) do
-            local s = e.from
-            local d2 = (l.X - s.x) ^ 2 + (l.Y - s.y) ^ 2
-            local dz = l.Z - s.z
-            local d3 = d2 + dz ^ 2
-            if d2 <= ROY.PORTAL_R ^ 2 and math.abs(dz) <= ROY.PORTAL_DZ
-                and (not distance or d3 < distance) and not PORTAL.cooling(e.pair, tn) then
-                nearest, distance = e, d3
-            end
-        end
+    local nearest, flat
+    if valid(pc) then nearest, flat = PORTAL.nearest(l, tn, ends) end
+    -- 12-22 11:09 实测：石碑在传送门里时，一次 E 又拾取又传走 → 只归近的那个，一样近归石碑（拾完要松开再按才传送）
+    if nearest and ROY.CORPSE and ROY.CORPSE.enabled() then
+        local key, gd = ROY.CORPSE.nearest(l, tn)
+        if key and gd <= flat then nearest = nil end
     end
     if nearest then PORTAL.interact(nearest, p1, pc, tn) else PORTAL.input = nil end
 end

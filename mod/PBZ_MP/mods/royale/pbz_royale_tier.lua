@@ -31,10 +31,10 @@ function R.catName(c, en)
     if c == "d66" then return en and "66 DAYS (PvPvE)" or "六十六天（PvPvE）" end
     return en and "COLLECT" or "收集"
 end
--- 收集子类的名字：收集1 · 入阵者
+-- 收集子类的名字。12-22 用户：改叫 进度1 / 进度2 / 进度3，不再用游戏难度的称呼（入阵者 / 破局者 / 逆天者只留在注释和生成表里）
 function R.colName(n, en)
     n = tonumber(n) or 1
-    return string.format(en and "COLLECT %d · %s" or "收集%d · %s", n, R.name(n, en))
+    return string.format(en and "PROGRESS %d" or "进度%d", n)
 end
 local FALLBACK = { { "入阵者", "WAYFARER" }, { "破局者", "PATHBREAKER" }, { "逆天者", "HELLWALKER" }, { "六十六天", "66 DAYS" },
                    { "挑战·单人", "CHALLENGE SOLO" }, { "挑战·双人", "CHALLENGE DUO" } }
@@ -42,6 +42,7 @@ R.data = TD
 
 function R.valid(n) n = tonumber(n); return n ~= nil and n % 1 == 0 and n >= 1 and n <= R.N end
 function R.name(n, en)
+    if R.native(n) then return R.colName(n, en) end
     local row = (TD.NAMES or {})[tonumber(n) or 0] or FALLBACK[tonumber(n) or 0]
     if type(row) ~= "table" then return "?" end
     return tostring(en and (row[2] or row[1]) or row[1])

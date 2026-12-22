@@ -724,10 +724,31 @@ function NET.rulesList(room)
     end
     return rules
 end
+-- 12-22 用户："哪些是里武林实际没在用的限制"：玩法给了 rulesShow 钩子（里武林）→ 只列它真正生效的，返回一组一组（每组单独起行）
+-- show.pvp = 玩家之间会互相打（合作时伤害 / 平衡 / 硬直都用不上，不写）
+function NET.modeRules(show)
+    local f, groups = MATCH.flags or {}, {}
+    if show.pvp then
+        local g = {}
+        if (MATCH.dmPct or 100) ~= 100 then g[#g + 1] = string.format(T("伤害 %d%%", "DAMAGE %d%%"), MATCH.dmPct) end
+        if f.bal then g[#g + 1] = T("武器平衡", "WEAPON BALANCE") end
+        if f.stg then g[#g + 1] = string.format(T("连续精防 %d 次硬直", "%d DEFLECTS → STAGGER"), STG.need()) end
+        if #g > 0 then
+            g[1] = T("仅玩家之间：", "BETWEEN PLAYERS ONLY: ") .. g[1]
+            groups[#groups + 1] = g
+        end
+    end
+    if f.sycd then groups[#groups + 1] = { T("瞬影冷却", "FLASH STEP COOLDOWN") } end
+    return groups
+end
 -- 折好行的规则行（size 可选；房间里放右侧用小一点的字）
 function NET.rulesRows(size, room)
     local rows = {}
-    for _, ln in ipairs(RT.wrapRules(NET.rulesList(room), RT.RULE_W)) do rows[#rows + 1] = { c = ln, col = COL_ORANGE, size = size } end
+    local sf = BASEHOOK.modeHook("rulesShow", true)
+    local show = type(sf) == "function" and sf() or nil
+    for _, g in ipairs(show and NET.modeRules(show) or { NET.rulesList(room) }) do
+        for _, ln in ipairs(RT.wrapRules(g, RT.RULE_W)) do rows[#rows + 1] = { c = ln, col = COL_ORANGE, size = size } end
+    end
     if room and CFG.srvNewer then        -- 旧版 1v1 的倒计时自己另写这一行
         rows[#rows + 1] = { c = T("服务器数值表比模组新，本场用模组自带的，请更新模组", "SERVER TABLE IS NEWER THAN YOUR MOD: UPDATE"),
                             col = COL_RED, size = size, nolog = true }
@@ -942,6 +963,13 @@ function NET.rulesSnapshot()
         for k, v in pairs(ff) do if MATCH.flags[k] ~= nil or NET.FLAG_DEF[k] ~= nil then MATCH.flags[k] = v end end
     end
     MATCH.res = NET.resNow()
+    local fo = BASEHOOK.modeHook("forceRule", true)      -- 12-22 玩法固定一套规则：伤害倍率 / 全部可格挡
+    if type(fo) == "table" then
+        if fo.dm then MATCH.dmPct = fo.dm end
+        if fo.ab ~= nil then MATCH.ab = fo.ab end
+    end
+    local fr = BASEHOOK.modeHook("forceRes", true)      -- 12-22 玩法自己定死的数值项（里武林：饰品按存档原样、不限件数、不禁）
+    if type(fr) == "table" then for k, v in pairs(fr) do MATCH.res[k] = v end end
 end
 
 function NET.rulesClear()

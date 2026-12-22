@@ -519,6 +519,7 @@ function CFG.finish()
     CFG.srvAt = nil        -- §196 回自由活动马上查一次 srvcfg.txt（对局中变了的这时换上）
 end
 CFG.init()
+-- 12-22 起规则用本地 NET.RK_RULES，服务器发的 rkrules= 只当"服务器收下我了"的信号（mods/ranked/client.lua）；下面 §110 是原来的做法
 -- §110 武林盟主（排位）固定规则：联机程序在 lobby.txt 里给 rk=1（当前连接方式是 ranked）和 rkrules=bo=3;dm=20;…
 -- （服务器下发）。这时上面的 NET.bestOf / dmgPct / allBlock / flag 一律按 rkrules 返回，主机、客机一样，不看本机 rules.txt / 主机状态包；
 -- 开局 / 跟随时定下 MATCH.* 的地方调的就是它们，不用改。规则还没拿到（rk=1 但 rkrules 空）时不拿本机设置冒充：主机不让开局

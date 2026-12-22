@@ -1664,7 +1664,7 @@ ROY.installBell()
 
 -- 多人模块的玩法扩展接口（pbz_multi.lua 开头 MODEX 的字段说明）
 -- 11-29 合作 / 对抗：不再 noTeams（对抗可以分队），noField 照旧不要场地增益 / 围攻保护；分队方式由 teamMode 定
-ROY.flags = { detached = true, epoch = true, personalClock = true, selfPlace = true,
+ROY.flags = { detached = true, epoch = true, personalClock = true, selfPlace = true, ownGear = true,
               noRank = true, noAi = true, noField = true, midJoin = true, solo = true,
               readyCheck = true }      -- 12-01 用户：准备开局 / 取消对局要全员确认（pbz_multi RDY）
 function ROY.teamMode()
@@ -1678,7 +1678,14 @@ function ROY.fixedSize() return ROY.isChallenge() and 2 or nil end          -- �
 ROY.hooks = {
     -- 11-29：新号模式（KIT.NATIVE）不开标准数值——标准数值用游戏的"强制配装"锁主武器，那个一次只能一把，第二格装不上；
     -- 新号的练度本来就是这个模式自己的进度
-    forceFlags = { std = not (KIT and KIT.NATIVE), bal = true, med = true },
+    -- 12-22 用户："里武林固定这套设置，不随通用的走"：伤害 20% / 武器平衡 / 连续精防硬直（近战远程都 1 秒）/ 瞬影冷却，其余开关固定成默认
+    forceFlags = { std = not (KIT and KIT.NATIVE), bal = true, med = true, stg = true, sycd = true,
+                   ctr = true, npos = true, gcd = true, dgc = false, swk = false, pdsh = false },
+    forceRule = { dm = 20, ab = false },
+    -- 12-22 用户：饰品按庞镇存档里的实际等级和装备生效（不强化满、不限 3 件、不禁那 4 件），捡来的打磨材料 / 饰品才有用
+    forceRes = { acc = 0, accn = 6, accban = "-", stgm = 1, stgr = 1 },
+    noRes = true,
+    rulesShow = function() return { pvp = not (TEAMS and TEAMS.isCoop and TEAMS.isCoop()) } end,
     peerLevel = true,
     gearLevel = function() return KIT and KIT.level() or nil end,
     -- 12-03 用户："庞镇结束时没能立刻读档回去，还提示按 F1 开始对局……应该提示等待结束对局"

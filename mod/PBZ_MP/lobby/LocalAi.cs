@@ -71,6 +71,13 @@ namespace ForNet
         int stickyTargetPid;
         double stickyUntil = -999;
         double lastT;
+        // §538 等招放完：房主按 AI 编号报 mpab=<编号>:<替身还挂着攻击技能>:<替身收到的最后一个招式号>（1v1 是 trainBusy=）
+        const double ActInfoTimeout = 1.0;     // 房主这么久没报 = 不知道
+        double actInfoAt = -999;
+        bool actBusy;
+        int actEv;
+        int lastFireId;                        // 我最近发出去的一招（架势不算）
+        double lastFireAt = -999;
 
         public int Pid { get; private set; }
         public string Name { get; private set; }
@@ -106,7 +113,7 @@ namespace ForNet
         {
             lock (mpLock)
             {
-                if (host > 0 && host != hostPid) { hostPid = host; memberResourceMask = 0; }
+                if (host > 0 && host != hostPid) { hostPid = host; memberResourceMask = 0; actInfoAt = -999; }
                 aiPids.Clear();
                 if (ais != null) foreach (var id in ais) aiPids.Add(id);
             }
@@ -119,7 +126,7 @@ namespace ForNet
             lock (mpLock)
             {
                 peers.Remove(pid);
-                if (pid == hostPid) memberResourceMask = 0;
+                if (pid == hostPid) { memberResourceMask = 0; actInfoAt = -999; }
                 foreach (var k in mtdSeen.Keys) if (k.StartsWith(prefix, StringComparison.Ordinal)) deadKeys.Add(k);
                 foreach (var k in deadKeys) mtdSeen.Remove(k);
                 deadKeys.Clear();
@@ -165,6 +172,35 @@ namespace ForNet
             }
             mask = selected;
             return true;
+        }
+
+        // §538 房主包里没有我这一项（替身没了 / 离得远没在放招 / 旧版模组）= 不知道
+        void ReadActInfoLocked(string csv, double now)
+        {
+            actInfoAt = -999;
+            foreach (var entry in csv.Split(','))
+            {
+                var f = entry.Split(':');
+                int p, busy, ev;
+                if (f.Length < 3 || !int.TryParse(f[0], out p) || p != Pid || !int.TryParse(f[1], out busy) || !int.TryParse(f[2], out ev)) continue;
+                actInfoAt = now; actBusy = busy != 0; actEv = ev;
+                return;
+            }
+        }
+
+        // §538 替身是不是还在放我上一招。刚发出去、替身还没收到的那一招，和不知道时一样按出招时间算：
+        // ActWaitMax 秒内当还在放（宁可慢一点，不顶掉慢招；到点照常出，不会卡住）
+        bool ActingLocked(double now)
+        {
+            bool recent = now - lastFireAt < LocalAi.ActWaitMax;
+            if (now - actInfoAt > ActInfoTimeout) return recent;
+            return actBusy || (actEv < lastFireId && recent);
+        }
+
+        void NoteFiredLocked(double now)
+        {
+            foreach (var e in core.events)
+                if (e.T <= now && e.Id > lastFireId && e.Name.IndexOf("_Stance", StringComparison.Ordinal) < 0) { lastFireId = e.Id; lastFireAt = e.T; }
         }
 
         void ResetForNewMatchLocked(int newMid)
@@ -242,6 +278,7 @@ namespace ForNet
                         if (xp.Length >= 1 && xp[0].Length > 0) hostMode = xp[0];
                     }
                     if (kv.ContainsKey("mpt")) ParseIntMap(LocalAi.Get(kv, "mpt"), teamOf);
+                    ReadActInfoLocked(LocalAi.Get(kv, "mpab"), now);
 
                     // §335 AI 打 AI：房主游戏里看到的 mta=<出手 AI>:<挨打 AI>:<段>:<累计>，只认打我、出手的是别的 AI、不同队的
                     string mta = LocalAi.Get(kv, "mta");
@@ -536,7 +573,10 @@ namespace ForNet
                 bool hasTgt = (hostMatchSt == "fight" && tgt != null && !myDown && !myOut && !benched);
                 bool near = hasTgt && Math.Sqrt((px - x) * (px - x) + (py - y) * (py - y)) <= LocalAi.Reach;
                 double hopH, hopV;
-                string evStr = core.AdvanceCombat(tnow, hold, near, hasTgt, hasTgt, hostMatchSt, LocalAi.Get(refKv, "medok"), hpm, ld, out hopH, out hopV);
+                // §538 和 1v1 同一套节奏：等替身上一招放完（§507）、按木桩的出招项一套一套出（§509）
+                if (hold || !hasTgt) core.actSince = -1;     // 没在打：上次等到一半的时间作废
+                string evStr = core.AdvanceCombat(tnow, hold, near, hasTgt, hasTgt, hostMatchSt, LocalAi.Get(refKv, "medok"), hpm, ld, out hopH, out hopV, ActingLocked(tnow), abilText);
+                NoteFiredLocked(tnow);
 
                 double zOut = (double.IsNaN(holdZ) ? pz : holdZ) + hopH;
                 lastZOut = zOut - hopH;

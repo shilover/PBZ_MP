@@ -267,7 +267,7 @@ namespace ForNet
         // §509 对战 AI 一套一套出（用户 12-08"ai 出招不是一套一套出的，木桩里不都有套招的数据么"）：以前把每条 A/B 串的所有前缀
         // （[A]、[A,AA]、[A,AA,AAA]、[B]…）都当一套均匀随机挑，大多一两下就停。现在按权重挑木桩的出招项（轻连段打满、轻重 / 重轻连段、
         // 重连段、冲刺、特攻、空中、影武点 / 连点 / 特攻、大招），用木桩的招式解析（TrainingMoves / TrainingEdgeMoves）和
-        // 连段按键间隔（trainGap*，× 难度 Chain）。解析不出的项换一项，都不行退回旧挑法。多人房 AI 不传 text，照旧
+        // 连段按键间隔（trainGap*，× 难度 Chain）。解析不出的项换一项，都不行退回旧挑法。多人房 AI 也传（§538）
         internal string comboAction;
         static readonly KeyValuePair<string, double>[] CombatActions = {
             new KeyValuePair<string, double>("light_full", 3), new KeyValuePair<string, double>("lllh", 2), new KeyValuePair<string, double>("llh", 2),

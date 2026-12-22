@@ -537,9 +537,15 @@ function WBAN.norm(kind, s)              -- 整理名单：不分大小写、不
     for _, id in ipairs(WBAN.IDS[kind]) do if want[id] then o[#o + 1] = id end end
     return #o > 0 and table.concat(o, ",") or "-"
 end
+-- 12-22 房间设置的默认名单 = 盟主规则（NET.RK_DEF，和禁用饰品 / 其他房间设置同一份）。以前写死"无"，和面板判断"改没改过"用的对不上，没动过也标金色
+-- WBAN.DEF（"-"）只用在"对方 / 服务器没发"= 不禁
+function WBAN.defNow(kind)
+    local d = NET.RK_DEF and NET.RK_DEF[kind]
+    return d and WBAN.norm(kind, d) or WBAN.DEF
+end
 function WBAN.load()
     local t = fileReadKV(NET.AB_FILE) or {}
-    for _, k in ipairs(WBAN.KINDS) do WBAN.cfg[k] = t[k] and WBAN.norm(k, t[k]) or WBAN.DEF end
+    for _, k in ipairs(WBAN.KINDS) do WBAN.cfg[k] = t[k] and WBAN.norm(k, t[k]) or WBAN.defNow(k) end
 end
 function WBAN.set(kind, s)
     WBAN.cfg[kind] = WBAN.norm(kind, s)
@@ -697,6 +703,8 @@ end
 -- （PvP 不该吃掉单机里攒的大招和暗源）
 function NET.resApply(p1, why)
     if not valid(p1) then return end
+    -- 12-22 里武林：开局资源 / 获取倍率只会写到真实角色上（紧接着就存真实进度、换成庞镇角色），那边用不上，还可能把改过的值存进真实进度 → 不写
+    if BASEHOOK.modeHook("noRes", true) then return end
     local r = MATCH.res or NET.resNow()
     NET.ultxApply(p1, r.ultx or 100)                                      -- §113.4 获取倍率每回合都写
     if (r.resm or 0) == 0 and NET.duelRoundNow() > 1 then return end     -- §113.2 每场：只有第 1 回合给（§307 对决按对决回合数）

@@ -40,7 +40,7 @@ save first.
        Mods\PBZ_MP\Scripts\                    (host + net core: main.lua / fornet_*.lua)
        Mods\PBZ_MP\games\pbz\                  (game adapter layer)
        Mods\PBZ_MP\mods\base\                  (base package: main.lua / damage tables / UI)
-       Mods\PBZ_MP\mods\multi\  mods\spec\  mods\ranked\    (modes: multi / spectator / ranked, if present)
+       Mods\PBZ_MP\mods\multi\  mods\spec\  mods\royale\  mods\ranked\    (modes: multi / spectator / Hidden Wulin / ranked, if present)
        Mods\PBZ_MP\ext\steam\                  (Steam bridge extension, internal builds only)
        Mods\PBZ_MP\net\                        (empty folder: online settings and state live here)
        Mods\PBZ_MP\rec\                        (empty folder: recordings)

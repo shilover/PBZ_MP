@@ -34,7 +34,7 @@
        Mods\PBZ_MP\Scripts\                    （宿主 + 联机核：main.lua / fornet_*.lua）
        Mods\PBZ_MP\games\pbz\                  （游戏适配层）
        Mods\PBZ_MP\mods\base\                  （基础联机包：main.lua / 数值表 / 界面）
-       Mods\PBZ_MP\mods\multi\  mods\spec\  mods\ranked\    （玩法 / 观战 / 排位，有就有）
+       Mods\PBZ_MP\mods\multi\  mods\spec\  mods\royale\  mods\ranked\    （玩法 / 观战 / 里武林 / 排位，有就有）
        Mods\PBZ_MP\ext\steam\                  （Steam 联机扩展包，内测包有）
        Mods\PBZ_MP\net\                        （空文件夹：联机设置和状态写在这里）
        Mods\PBZ_MP\rec\                        （空文件夹：录制）

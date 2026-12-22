@@ -20,41 +20,45 @@ local RANKED_TEXT = {
     ranked = { ver = 4,
         zh = { "武林盟主（排位）除服务器大厅那些外，还会上传胜负 / 积分 / 常用武器统计和排位身份（本地密钥的哈希，不是任何平台账号）；",
                "里武林挑战模式每局结束、六十六天每次倒下 / 弃权 / 离开房间时，上传这局的分数（六十六天是这局最高分）/ 击杀 Boss、精英、小怪数 / 用时 / 世界等级，进排行榜；", "排行榜公开显示昵称（可匿名、可改、可删，见隐私说明）；",
-               "排位规则由服务器定，模组会自动从这台服务器获得最新的数值平衡配置（数值表，只有数字）用于排位对局。" },
+               "排位规则随模组固定（所有人一样），服务器只管最低版本。" },
         en = { "Ranked mode also uploads wins / losses / rating / favourite weapons and your ranked id (a hash of a local key, not a platform account);",
                "after each Hidden Wulin challenge run, and on each death / forfeit / leaving the room in 66 Days, it uploads that run's score (66 Days: the run's best) / boss, elite and mob kills / time / world level for the boards;", "the public leaderboards show your nickname (anonymise / rename / delete: see the privacy notice);",
-               "ranked rules are set by the server, and the mod automatically fetches its latest balance table (numbers only) for ranked matches." } },
+               "ranked rules are fixed in the mod (same for everyone); the server only sets the minimum version." } },
 }
 local RANKED_PRIVACY_TITLE = { ranked = { "武林盟主（排位）", "Ranked" } }
 
--- ---- 规则来源：lobby.txt 的 rk=1（当前连接方式是武林盟主）和 rkrules=bo=3;dm=150;…（服务器下发）。§110：这时 NET.bestOf / dmgPct / allBlock / flag
--- 一律按 rkrules 返回，主机、客机一样，不看本机 rules.txt / 主机状态包。规则还没拿到（rk=1 但 rkrules 空）时不拿本机设置冒充：主机不让开局。
--- rkrules 里缺的键按原版默认（NET.RK_DEF），坏值不认（NET.rkParse）
+-- ---- 规则来源：12-22 用户"排位规则也改成本地的，以后就算改了，从服务器限制版本号即可"→ 用模组自带的 NET.RK_RULES（base_dif.lua）。
+-- 服务器照旧给旧版发 rkrules=；这边只拿它当"服务器收下我了、版本够"的信号（没收到 = 不能开局），内容不看。
+-- 以后改 NET.RK_RULES 要跟着提高服务器 pbz-ranked.cfg 的 minver，并同步服务端 rules=（旧版还按那份）。
+-- lobby.txt 的 rk=1（当前连接方式是武林盟主）时， NET.bestOf / dmgPct / allBlock / flag
+-- 一律按它返回，主机、客机一样，不看本机 rules.txt / 主机状态包。
+-- 串里缺的键按原版默认（NET.RK_DEF），坏值不认（NET.rkParse）
 function RK.lobby() return netuiRead(now()) end
 function RK.myPid() return (RK.lobby() or {}).rkpid or "" end      -- 12-11 我的排位身份（里武林双人榜按两人身份记一队）     -- lobby.txt（面板那套节流读取）；测试可以换成假的
 function RK.on()            -- 当前连接方式是武林盟主
     local lb = RK.lobby()
     return lb ~= nil and lb.rk == "1"
 end
-function RK.rules()         -- 规则表；不在排位 / 还没拿到 = nil
+function NET.rkSource(lb) return NET.RK_RULES end     -- 测试会换成别的串
+function RK.rules()         -- 规则表；不在排位 / 服务器还没收下 = nil
     local lb = RK.lobby()
-    if not (lb and lb.rk == "1") then return nil end
-    return NET.rkParse(lb.rkrules)
+    if not (lb and lb.rk == "1") or (lb.rkrules or "") == "" then return nil end
+    return NET.rkParse(NET.rkSource(lb))
 end
 function RK.waiting() return RK.on() and RK.rules() == nil end
--- §179.4 禁用饰品由服务器 rkrules 的 accban= 定（"-" = 不禁）；服务器没发 = 默认名单（规则说明页用；取值走 NET.accBanOf → NET.locked()）
+-- §179.4 禁用饰品：规则串的 accban=（"-" = 不禁）；没写 = 默认名单（规则说明页用；取值走 NET.accBanOf → NET.locked()）
 function RK.accBan()
     local lb = RK.lobby()
-    local v = lb and (lb.rkrules or ""):match("accban=([%w_,%-]+)")
+    local v = lb and (NET.rkSource(lb) or ""):match("accban=([%w_,%-]+)")
     return v and NET.accBanNorm(v) or NET.ACCBAN_RK
 end
--- §180 禁用武器 / 影之武装：服务器 rkrules 发了 wpnban= / edgeban= 就按它（同 accban 的取法），没发 = 不禁（规则说明页用；取值走 WBAN.of → NET.locked()）
+-- §180 禁用武器 / 影之武装：规则串的 wpnban= / edgeban=，没写 = 不禁（规则说明页用；取值走 WBAN.of → NET.locked()）
 function RK.wbanOf(kind)
     local lb = RK.lobby()
-    local v = lb and (lb.rkrules or ""):match(kind .. "=([%w_,%-]+)")
+    local v = lb and (NET.rkSource(lb) or ""):match(kind .. "=([%w_,%-]+)")
     return v and WBAN.norm(kind, v) or WBAN.DEF
 end
--- §110 服务器的固定规则还没到，主机不开局（不拿本机房间设置冒充排位规则）：屏幕提示 / 日志
+-- 排位服务器还没回应，主机不开局（打了也记不了分）：屏幕提示 / 日志
 function RK.waitRows()
         local lb = RK.lobby() or {}
         if lb.rkold == "1" then      -- §188 版本低于服务器的最低版本：规则永远不会到，直接说要升级
@@ -62,34 +66,34 @@ function RK.waitRows()
                        col = COL_RED, size = 1.4 },
                      { c = string.format(T("你现在是 v%s，升级后才能打武林盟主", "YOU HAVE v%s - UPDATE TO PLAY RANKED"), VERSION), col = COL_GRAY } }
         end
-        return { { c = T("正在从服务器获取排位规则", "WAITING FOR THE RANKED RULES"), col = COL_ORANGE, size = 1.4 },
-                 { c = T("拿到之前不能开局，稍等再按 F1", "CAN'T START YET - PRESS F1 AGAIN IN A MOMENT"), col = COL_GRAY } }
+        return { { c = T("正在连接排位服务器", "CONTACTING THE RANKED SERVER"), col = COL_ORANGE, size = 1.4 },
+                 { c = T("连上之前不能开局，稍等再按 F1", "CAN'T START YET - PRESS F1 AGAIN IN A MOMENT"), col = COL_GRAY } }
 end
 function RK.waitLog(kind)
-    return kind == "ready" and "武林盟主：还没拿到服务器的排位规则，不能准备开局" or "武林盟主：还没拿到服务器的排位规则，不能开局"
+    return kind == "ready" and "武林盟主：排位服务器还没回应，不能准备开局" or "武林盟主：排位服务器还没回应，不能开局"
 end
 function RK.startLog(asClient)
-    if asClient then return string.format("武林盟主：用服务器定的固定规则（%s），不看主机的房间设置", tostring(NET.rkCache.s)) end
-    return string.format("武林盟主：用服务器定的固定规则（%s）", tostring(NET.rkCache.s))
+    if asClient then return string.format("武林盟主：用模组自带的固定规则（%s），不看主机的房间设置", tostring(NET.rkCache.s)) end
+    return string.format("武林盟主：用模组自带的固定规则（%s）", tostring(NET.rkCache.s))
 end
 -- 房间设置页顶上的说明（固定规则 / §188 最低版本 / 正在获取）
 function RK.headerItems(lb, items)
         if RK.rules() then
-            items[#items + 1] = { label = T("武林盟主固定规则（服务器定）：", "RANKED RULES (SET BY THE SERVER):"), col = COL_LABEL }
+            items[#items + 1] = { label = T("武林盟主固定规则：", "RANKED FIXED RULES:"), col = COL_LABEL }
             if (lb.rkminver or "") ~= "" then      -- §188 服务器配了最低版本
                 items[#items + 1] = { label = string.format(T("为保护平衡性，请最少使用 v%s 版本", "FOR BALANCE, RANKED NEEDS v%s OR NEWER"), lb.rkminver), col = COL_LABEL }
             end
         elseif lb.rkold == "1" then
             items[#items + 1] = { label = clipText(lb.rkerr or "", 40), col = COL_RED }
         else
-            items[#items + 1] = { label = T("（正在从服务器获取排位规则…拿到前不能开局）", "(GETTING THE RANKED RULES FROM THE SERVER...)"), col = COL_ORANGE }
+            items[#items + 1] = { label = T("（正在连接排位服务器…连上前不能开局）", "(CONTACTING THE RANKED SERVER...)"), col = COL_ORANGE }
         end
 end
 FMATCH.addRules({ name = "ranked", kind = "locked", priority = 10, active = RK.on, rules = RK.rules, waiting = RK.waiting,
                   waitRows = RK.waitRows, waitLog = RK.waitLog, startLog = RK.startLog, headerItems = RK.headerItems,
                   label = { "武林盟主固定规则", "RANKED FIXED RULES" },
                   fixedTag = { "：武林盟主固定", ": RANKED, FIXED" },
-                  fixedMsg = { "武林盟主的规则由服务器固定，不能改", "RANKED RULES ARE FIXED BY THE SERVER" },
+                  fixedMsg = { "武林盟主的规则是固定的，不能改", "RANKED RULES ARE FIXED" },
                   fpNote = { "（本场武林盟主可能不计分，请双方更新）", " (RANKED MAY NOT COUNT - BOTH UPDATE)" } })
 
 -- §110 用户 2026-11-06"对局的过程看不到我的积分变化么"：倒计时里显示我的积分；打完联机程序收到服务器的结算（rkres=）后
@@ -264,8 +268,8 @@ function NETUI.rankMeItem(lb)
 end
 -- 规则没到 / 上一局结果 / 错误：说明行（主页、排行榜页）
 function NETUI.rankInfo(lb, items)
-    if (lb.rkrules or "") == "" and lb.rkold ~= "1" then     -- §188 版本太旧：下面 rkerr 那行说要升级，不说"正在获取"
-        items[#items + 1] = { label = T("（正在从服务器获取排位规则…拿到前不能开局）", "(GETTING THE RANKED RULES FROM THE SERVER...)"), col = COL_ORANGE }
+    if (lb.srv or "") ~= "" and (lb.rkrules or "") == "" and lb.rkold ~= "1" then     -- §188 版本太旧：下面 rkerr 那行说要升级，不说"正在获取"
+        items[#items + 1] = { label = T("（正在连接排位服务器…连上前不能开局）", "(CONTACTING THE RANKED SERVER...)"), col = COL_ORANGE }
     end
     if (lb.rknote or "") ~= "" then items[#items + 1] = { label = clipText(lb.rknote, 40), col = COL_GREEN } end
     if (lb.rkerr or "") ~= "" then items[#items + 1] = { label = clipText(lb.rkerr, 40), col = COL_RED } end
@@ -274,9 +278,6 @@ end
 -- 排行榜页的行。文字面板（屏幕文字最多 HUD_ROWS 行）两个人挤一行，鼠标面板一人一行
 function NETUI.rankItems(lb, tn, items, toPage)
     items[#items + 1] = NETUI.rankMeItem(lb)
-    if (lb.cfgh or "") == "" then     -- 0.34 数值表不再自动下发；排位例外（用户 11-12）：同意过武林盟主就自动拉（联机程序每 5 分钟 CFGQ 一次），这里只提示
-        items[#items + 1] = { label = T("（排位按服务器数值表记分，稍等几秒）", "(RANKED USES THE SERVER TABLE: FETCHING IT AUTOMATICALLY, A FEW SECONDS)") }
-    end
     NETUI.rankInfo(lb, items)
     local want = NETUI.rankWant or { pg = 1, at = -100 }
     if tn < want.at then want.at = tn end
@@ -339,7 +340,7 @@ function NETUI.rankKeyItems(lb, tn, items, toPage)
 end
 -- §175 武林盟主规则说明页（NETUI.page = "rankrules"，用户：内测反馈"加分减分机制不明确"）。内容按服务端 pbz-ranked.mjs 写的
 -- （Elo K=32 起始 1000、两边上报对上才记、同一对人每天前 3 场、满 5 场的第一名是盟主、按月换赛季），服务端改了这里要跟着改；
--- 固定规则那页按服务器发的 RRULES（RK.rules()）现拼。每页最多 NETUI.RULES_LINES 行（文字面板还要放标题 / 状态 / 翻页 / 说明）
+-- 固定规则那页按 RK.rules() 现拼。每页最多 NETUI.RULES_LINES 行（文字面板还要放标题 / 状态 / 翻页 / 说明）
 NETUI.RULES_LINES = 11
 function NETUI.rulesPages(r)
     local function onOff(v) return v == 1 and { "开", "ON" } or { "关", "OFF" } end
@@ -369,7 +370,7 @@ function NETUI.rulesPages(r)
             if b ~= "-" then table.insert(fixed, #fixed, { "禁用" .. kn[1] .. "：" .. WBAN.text(k, b, 1), "BANNED " .. kn[2] .. "S: " .. WBAN.text(k, b, 2) }) end
         end
     else
-        fixed = { { "（正在从服务器获取规则…）", "(GETTING THE RULES FROM THE SERVER...)" } }
+        fixed = { { "（正在连接排位服务器…）", "(CONTACTING THE RANKED SERVER...)" } }
     end
     return {
         { title = { "怎么加减分", "HOW RATING CHANGES" }, lines = {
@@ -409,7 +410,7 @@ function NETUI.rulesPages(r)
             { "作废次数显示在\"我\"那一行（只显示、不扣分）", "YOUR VOID COUNT IS SHOWN (NO PENALTY)" },
             { "账号是本机密钥，换电脑去排位账号页导出 / 导入", "YOUR ACCOUNT IS A LOCAL KEY: EXPORT / IMPORT IT" },
         } },
-        { title = { "固定规则（服务器定，所有人一样）", "FIXED RULES (SET BY THE SERVER)" }, lines = fixed },
+        { title = { "固定规则（所有人一样）", "FIXED RULES (SAME FOR EVERYONE)" }, lines = fixed },
     }
 end
 function NETUI.rulesItems(lb, tn, items, toPage)
@@ -554,12 +555,15 @@ UI.page("rankkey", function(lb, tn, items, page, mode) if not rankedGuard(lb, mo
 --   ctop=<页>|<总页数>|<我的名次 0 = 没上榜>|<我的分>|<Boss>|<精英>|<小怪>；ct<i>=<名次>|<昵称>|<分>|<Boss>|<精英>|<小怪>|<秒>|<等级>|<局数>
 -- 不要求当前连接方式是武林盟主：插件在（排位 mod 启用）、同意过武林盟主、填了大厅服务器就能交、能看
 local function xr(lb, k) return lb["x.ranked." .. k] or "" end
+-- 12-22 没填大厅服务器：先弹填服务器窗口（基础包 SRV），填好再打开那一页
+local function needSrv(zh, en, fn) if UI.needServer then UI.needServer(fn, { zh, en }) else fn() end end
 function RK.chalReady(lb)
     lb = lb or RK.lobby() or {}
     local ext = "," .. tostring(lb.extp or "") .. ","
     if ext:find(",ranked,", 1, true) == nil then return false end
     -- 12-22：排位同意绑的是另一台服务器、现在连的是这台 → 插件发包全被基底拒（net_conn.log "send 被拒：consent:@ranked"），
     -- 页面以前看不出来、一直"正在获取"。同意绑的不是当前服务器也算没准备好
+    if (lb.srv or "") == "" then return false, "server" end      -- 12-22
     if UI and UI.consentHas and not UI.consentHas("ranked") then return false, "consent" end
     return true
 end
@@ -631,7 +635,10 @@ function NETUI.chalItems(lb, tn, items, toPage)
                               or T("榜单：< 挑战·单人 >", "BOARD: < CHALLENGE SOLO >"),
                           act = function() NETUI.sel = 1; NETUI.openChal(1, board % 3 + 1) end }
     local ready, why = RK.chalReady(lb)
-    if why == "consent" then
+    if why == "server" and UI.needServer then
+        items[#items + 1] = { label = T("还没填大厅服务器（点这里填 / 用测试专用服务器）", "NO LOBBY SERVER SET (CLICK TO SET / USE THE TEST SERVER)"), col = COL_ORANGE,
+                              act = function() needSrv("排行榜", "LEADERBOARD", function() NETUI.openChal(want.pg, board) end) end }
+    elseif why == "consent" then
         items[#items + 1] = { label = T("还没对这台服务器同意排位条款（点这里看条款并同意）", "RANKED TERMS NOT ACCEPTED FOR THIS SERVER (CLICK TO REVIEW)"), col = COL_ORANGE,
                               act = function() UI.consentAsk("ranked", function() NETUI.openChal(want.pg, board) end) end }
     elseif not ready then
@@ -671,8 +678,8 @@ UI.page("rankchal", function(lb, tn, items, page, mode) NETUI.chalItems(lb, tn, 
 
 -- 主页上的行：排行榜 / 武器与招式统计 / 规则说明 + 规则没到 / 上一局结果 / 错误（没进房间和在排位房间里都有）
 function RK.mainRows(lb, items, page, inRoom)
-    items[#items + 1] = { label = T("排行榜…", "LEADERBOARD..."), act = function() NETUI.sel = 1; NETUI.openRank(1) end }
-    items[#items + 1] = { label = T("武器与招式统计…", "WEAPON & MOVE STATS..."), act = function() NETUI.sel = 1; NETUI.openStat(nil, 1) end }
+    items[#items + 1] = { label = T("排行榜…", "LEADERBOARD..."), act = function() needSrv("排行榜", "LEADERBOARD", function() NETUI.sel = 1; NETUI.openRank(1) end) end }
+    items[#items + 1] = { label = T("武器与招式统计…", "WEAPON & MOVE STATS..."), act = function() needSrv("武器与招式统计", "STATS", function() NETUI.sel = 1; NETUI.openStat(nil, 1) end) end }
     items[#items + 1] = { label = T("里武林挑战排行榜…", "HIDDEN WULIN CHALLENGE BOARD..."), act = function() NETUI.sel, NETUI.chalBack = 1, "main"; NETUI.openChal(1) end }      -- 12-11
     items[#items + 1] = { label = T("规则说明（怎么加减分）…", "RULES (HOW RATING WORKS)..."),       -- §175
                           act = function() NETUI.sel, NETUI.rulesPg = 1, 1; page("rankrules")() end }
