@@ -34,7 +34,11 @@ local function savedByBreakRegen(p1, hp, tn)
     local max = attrOf(p1, "Health_Max")
     if not (frac and max and max > 0) then return false end
     local floor = attrOf(p1, "Health_Min") or 0
-    return math.abs(hp - (floor + frac * max)) < 0.5
+    if math.abs(hp - (floor + frac * max)) >= 0.5 then return false end
+    -- 2026-12-24 00:28:57 登楼误判：喝药回血每次 +22，正好停在 338.2（护符那个数是 337.8），没挨打也判了倒下。
+    -- 护符只在破防那一下补血，那时杀气必定见底（历史日志 388 次破防，95% ≤ 32）；杀气还多 = 不是破防，只是血量碰巧相等
+    local chi, chiMax = attrOf(p1, "Shachi"), attrOf(p1, "Shachi_Max")
+    return not chi or chi <= math.max(40.0, 0.2 * (chiMax or 0))
 end
 
 -- v0.23.0：动画实例 / 站起 / 补满 / 背包 / 自己锁血搬到 pbz_game.lua（游戏适配层）
@@ -263,8 +267,18 @@ local HD = (function()
     if not (ok and type(mk) == "function") then error("fornet_hud.lua 加载失败：" .. tostring(mk)) end
     -- 11-26：fornet_hud 只拿 gstat 问 IsGamePaused（游戏菜单开着就藏屏幕文字 / 准备对局中取消暂停）→ 换成"游戏菜单真开着"，UUU 相机 mod 的暂停不算
     local menuStat = { IsGamePaused = function() return G.menuOpen() == true end }
-    return mk({ out = out, valid = valid, try = try, rawProp = rawProp, getP1PC = getP1PC, gstat = function() return menuStat end, LANG = LANG, HUD_SIZE = HUD_SIZE,
-                MATCH = MATCH, setText = setText, ST = ST })
+    local hd = mk({ out = out, valid = valid, try = try, rawProp = rawProp, getP1PC = getP1PC, gstat = function() return menuStat end, LANG = LANG, HUD_SIZE = HUD_SIZE,
+                    MATCH = MATCH, setText = setText, ST = ST })
+    -- 12-24 用户（截图）："快占一半屏幕了，最多只能占 1/5"：靠右的行（side / corner）超宽就换行——先在 " · " 和连续空格处断，再在逗号 / 括号 / 空格处断，
+    -- 只超一点点的、或者断不开的缩小字号。所有玩法都走这里
+    local okF, mkF = pcall(require, "base_hudfold")
+    if not okF then okF, mkF = pcall(dofile, ROOT .. "/Scripts/base_hudfold.lua") end
+    if okF and type(mkF) == "function" then
+        local fold, show = mkF(hd.HUD_PX), hd.showHud
+        MATCH.hudFold = fold
+        hd.showHud = function(rows) return show(rows and fold(rows)) end
+    else out("!! 右侧文字换行没装上：%s", tostring(mkF)) end
+    return hd
   end)()     -- 缩进：这段在 M4 闭包里，test_forget_world 用第 0 列的 end)() 找闭包结尾
 local COL_LABEL, COL_WHITE, COL_GRAY, COL_GREEN, COL_RED, COL_ORANGE = HD.COL_LABEL, HD.COL_WHITE, HD.COL_GRAY, HD.COL_GREEN, HD.COL_RED, HD.COL_ORANGE
 FMATCH.COL.RED = COL_RED     -- F4a：RFP.rows（双方规则不一致的横幅）用
@@ -942,6 +956,7 @@ function NET.adoptHostRules()
 end
 
 function NET.restoreLocalRules()
+    if NET.defFill then NET.defFill() end      -- 先回默认：没改过的项文件里没有，不填就留着刚才那位主机的
     NET.barLoad()
     NET.boLoad()
     NET.dmLoad()
@@ -1282,7 +1297,7 @@ function WBAN.gate(tn)
     local msg, k, h = WBAN.selfCheck()
     local code = "host"
     if not msg then
-        msg, code, k, h = WBAN.peerCheck(NET.rnm)
+        msg, code, k, h = WBAN.peerCheck(NET.rnm and WORDS and WORDS.mask(NET.rnm) or NET.rnm)
     end
     if not msg then return true end
     out("!! 不能开局：%s", msg[1])

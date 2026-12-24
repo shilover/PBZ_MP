@@ -1182,6 +1182,28 @@ function E.geSet(actor)
     end)
     return ok and set or nil
 end
+-- 撤掉角色身上所有"血量下限"类的效果（GE_*LockHealth* / GE_*MinHealth* / GE_MA_Health_Min*），返回撤了哪些短名。
+-- 有些 Boss 自带专用的（毕峰 / 彭猛 / 魔渊 / 荆野 GE_*_LockHealth，左殇 / 大师兄 GE_*_MinHealth*，转阶段用），不撤血降不到 0
+-- 【适配】同 E.geSet；先收集类再撤（遍历时撤会改数组）
+function E.geDropHealthLocks(actor)
+    local asc = ascOf(actor)
+    local arr = asc and rawProp(rawProp(asc, "ActiveGameplayEffects"), "GameplayEffects_Internal")
+    local names, list = {}, {}
+    if arr == nil then return names end
+    eachArr(arr, function(_, age)
+        local def = rawProp(rawProp(age, "Spec"), "Def")
+        local n = valid(def) and E.effectShortName(def) or nil
+        local l = n and n:lower() or ""
+        if (l:find("lockhealth", 1, true) or l:find("minhealth", 1, true) or l:find("health_min", 1, true)) and not names[n] then
+            names[n] = true
+            local ok, cls = pcall(function() return def:GetClass() end)
+            if ok and valid(cls) then list[#list + 1] = { n, cls } end
+        end
+    end)
+    names = {}
+    for _, x in ipairs(list) do if E.geRemoveCls(actor, x[2]) then names[#names + 1] = x[1] end end
+    return names
+end
 
 -- §249 只读：身上生效 GE 授予的标签（含 GE 默认对象的 GrantedTags + Spec 的动态标签），返回
 -- { "CharacterState.AbilityState.X", ... }, { 标签 = GE 短名 }。GetOwnedGameplayTags 实测拿不到（§14），
@@ -1345,6 +1367,28 @@ function E.geFind(actor, pick)
         e.c = e.c + math.max(1, tonumber(rawProp(spec, "StackCount")) or 1)
     end)
     return list
+end
+-- 12-23 防御 + B 特殊技（瞬杀 / 影杀 / 裂斩）的解锁：游戏表 DT_WeaponData 的 PersistentGEDatas，黑伤 / 黑伤双刃 / 长形黑伤 10 / 20 / 30 级各一档，
+-- 拿哪把武器都常驻。游戏只在读档和铁匠那里升级时挂，直接写等级 + 重装配装不会挂 → 模组改过武器等级的地方要调这个。
+-- lvOf("Tang" / "Double" / "Long") → 现在几级（没有 = nil）。只补没有的，不摘。返回 补了几个, 还差几个（类没加载完，过 1 秒再调）；读不到身上效果 = nil
+E.GUARD_B = {}
+for _, w in ipairs({ { "Tang", "ShunSha" }, { "Double", "YingSha" }, { "Long", "LieZhan" } }) do
+    for i = 1, 3 do
+        local n = string.format("GE_Weapon_%s_%s_Lv%d", w[1], w[2], i)
+        E.GUARD_B[#E.GUARD_B + 1] = { w = w[1], lv = i * 10, n = n, path = string.format("/PBZCombatAsset/ActorData/Players/Hun/Weapon/%s/UpgradeData/%s.%s_C", w[1], n, n) }
+    end
+end
+function E.guardBFix(actor, lvOf)
+    local on = E.geFind(actor, function(n) return n:find("^GE_Weapon_%a+_%a+_Lv%d$") ~= nil end)
+    if not on then return nil end      -- 读不到身上有什么：不挂，免得叠好几份
+    local have, new, miss = {}, 0, 0
+    for _, e in ipairs(on) do have[e.n] = true end
+    for _, g in ipairs(E.GUARD_B) do
+        if (tonumber(lvOf(g.w)) or 0) >= g.lv and not have[g.n] then
+            if LO.applyGE(actor, g.path, "特殊技解锁 " .. g.n, 1) == true then new = new + 1 else miss = miss + 1 end
+        end
+    end
+    return new, miss
 end
 -- 【适配】ASC:RemoveActiveGameplayEffectBySourceEffect(类, nil, -1)；返回调用成没成功
 function E.geRemoveCls(actor, cls)

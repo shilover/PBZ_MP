@@ -1343,7 +1343,7 @@ function SP.feed(t, tn)
     end
     s.last, s.lastAt, s.n = t, tn, (s.n or 0) + 1
     if s.idle then setIdle(s, false) end
-    if t.nm and t.nm ~= "" then s.nick = t.nm end
+    if t.nm and t.nm ~= "" then s.nick = WORDS and WORDS.mask(t.nm) or t.nm end
     -- 比分：主机说了算，看主机包里的 mt=<状态>:<回合>:<主机分>:<客机分>:<本回合赢家>:<局号>（同 M4）
     if t.src == "h" and t.mt then
         local st, rd, h, c, w = t.mt:match("^(%a+):(%d+):(%d+):(%d+):(%a)")

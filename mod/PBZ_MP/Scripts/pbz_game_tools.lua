@@ -45,11 +45,18 @@ function LO.backoffReset(rec, opt)
 end
 
 -- ---------------------------------------------------------------- 贴地
+-- 12-23 骑在谁身上（骑兵 / 骑马的 Boss 挂在马身上）；没骑 / 读不到 = nil。【适配】AActor:GetAttachParentActor
+function LO.mountOf(a)
+    if not valid(a) then return nil end
+    local ok, m = pcall(function() return a:GetAttachParentActor() end)
+    return ok and valid(m) and m or nil
+end
 -- 12-03 里武林"怪生成后悬空 / 挂上巡逻在天上走几步才下来"（原 E.mobGround）：从角色中心往下打射线（Visibility，忽略自己），
 -- 脚底离地超过 gap 就摆到地面上 5 厘米、停住、切走路。depth = 往下最多找多远（厘米）。
 -- 返回 离地厘米（≤ gap = 本来就在地上，没动）, 摆之前的移动模式 / nil, 原因
 -- 【适配】traceHit（KismetSystemLibrary 射线）/ E.capsuleSize（胶囊半高）/ K2_SetActorLocation / CharacterMovement:SetMovementMode(1)
 function LO.snapToFloor(a, gap, depth)
+    if LO.mountOf(a) then return 0 end      -- 骑着马脚本来就不着地：别把人从马背上按到地上
     if not valid(a) then return nil, "mob gone" end
     local cap = E and E.capsuleSize
     if not (traceHit and cap) then return nil, "no trace helper" end

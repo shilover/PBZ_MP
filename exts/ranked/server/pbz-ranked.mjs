@@ -34,6 +34,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createStats } from './pbz-stats.mjs';
+import { createLevels } from './pbz-levels.mjs';
+import { createWords } from './pbz-words.mjs';
 
 // §408 单一真源：这份 RULES 必须和客户端 mod/PBZ_MP/Scripts/base_dif.lua 的 NET.RK_RULES 完全一致（tests/test_ranked_defaults.py 会核对）。
 // §179.4 回合时限 tl=180（§173）、禁用饰品 accban=（§176；§259 起和客户端 NET.ACCBAN_DEF 一样都含舞扇，顺序不同不要紧、客户端按图鉴顺序整理）写明，由服务器说了算。
@@ -63,6 +65,12 @@ const cst = (now) => new Date(now + 8 * 3600_000).toISOString();
 export const dayOf = (now) => cst(now).slice(0, 10);
 export const seasonOf = (now) => cst(now).slice(0, 7);
 
+// 12-24 登楼的束缚：五项各自的 { 编号里的单位, 每档加成 % }，和 mods/tower/pbz_tower_rules.lua 的 R.BINDS 一致（伤害 / 加时 / 血量 / 饰品 / 不喝药）
+export const TOWER_BIND = [[1, [0, 10, 25, 50]], [4, [0, 10, 25, 50]], [16, [0, 10, 25, 50]], [64, [0, 10, 25, 50]], [256, [0, 25]]];
+export const BIND_MAX = 511;
+export const bindPct = (code) => TOWER_BIND.reduce((n, [at, add]) => n + add[Math.floor(code / at) % add.length], 100);
+const TOWER_TOP = (key) => (String(key).startsWith('towerrush') ? 30 : 51);
+
 export function expected(ra, rb) { return 1 / (1 + 10 ** ((rb - ra) / 400)); }
 // 赢家、输家的新分数（整数；总分守恒）
 export function elo(rw, rl) {
@@ -77,7 +85,7 @@ export function verCmp(a, b) {
     return 0;
 }
 
-export function createRanked({ file, log = () => {}, send, now: clock = Date.now, webDir = '', cfgFile = '' }) {
+export function createRanked({ wordsDir = '', file, log = () => {}, send, now: clock = Date.now, webDir = '', cfgFile = '' }) {
     let data = load();
     // §188 运营配置（不用重启，改完 2 秒内生效）：默认和数据文件同目录的 pbz-ranked.cfg，一行一个 key=value，# 开头是注释
     //   minver=0.30.3   低于这个版本的客户端不能打武林盟主（空 = 不限）
@@ -110,14 +118,19 @@ export function createRanked({ file, log = () => {}, send, now: clock = Date.now
     }
     const isOld = (p) => { const mv = cfg().minver; return !!mv && !(p && p.ver && verCmp(p.ver, mv) >= 0); };
     let dirty = false, saveTimer = null, order = null;
+    // 12-24 名字屏蔽词：存的是原名，发出去 / 写网页时才换（pbz-words.mjs）
+    const words = createWords({ log, now: clock, ...(wordsDir ? { dir: wordsDir } : {}) });
+    const shown = (s) => words.mask(s);
     // §110.11 统计 + 网页（webDir 空 = 不写网页）
     const stats = createStats({
-        data, webDir, log, now: clock,
+        data, webDir, log, now: clock, show: shown,
         ranking: () => ranking().map((pid, i) => {
             const p = data.players[pid];
-            return { rank: i + 1, nick: p.nick, rating: p.rating, w: p.w, l: p.l, v: p.v || 0, title: titleOf(pid), weapon: stats.favWeapon(p) };
+            return { rank: i + 1, nick: shown(p.nick), rating: p.rating, w: p.w, l: p.l, v: p.v || 0, title: titleOf(pid), weapon: stats.favWeapon(p) };
         }),
     });
+    const levels = createLevels({ file: file + '.levels.json', log, send, now: clock, nickOf: (pid) => data.players[pid]?.nick || '?', show: shown,
+                                  idOf: (pid) => hex(crypto.createHash('sha256').update('level|' + pid).digest()).slice(0, 10) });
     const seen = new Map();           // 用过的签名 → 时间（防重放）
     const sessions = new Map();       // 会话号 → { host, client, at }（JOIN 排位房间时记下）
     const matches = new Map();        // "sid|mid" → 对局
@@ -134,19 +147,37 @@ export function createRanked({ file, log = () => {}, send, now: clock = Date.now
 
     // 12-11 用户"里武林挑战模式加排行榜，局外、像武林盟主那样所有人可查看"：每人记最好的一局（不分赛季，换季不清）。
     // 排序：分数 → 杀 Boss → 杀精英 → 杀小怪（都是多的在前），一样时打得短的在前、先打出来的在前
+    // 12-24 登楼的束缚：编号 = 各项档位 × at 相加（0 = 没带），折算分 =（层数 + 登顶奖励）×（100% + 各项加成）。和 pbz_tower_rules.lua 的 R.BINDS / R.BIND_TOP 一致，改要一起改。
+    // 存的是层数和编号，分现算：改了加成重启一次，旧成绩自动重排
+    const towerPts = (key, r) => (r.sc + (r.sc >= TOWER_TOP(key) ? (key.startsWith('towerrush') ? 6 : 10) : 0)) * bindPct(r.bd || 0);      // × 100 的整数
+    const towerCmpOf = (key) => (a, b) => (towerPts(key, b) - towerPts(key, a)) || (a.sec - b.sec) || (a.t - b.t);
+    const cmpOf = (key) => (String(key).startsWith('tower') ? towerCmpOf(String(key)) : chalCmp);
     const chalCmp = (a, b) => (b.sc - a.sc) || (b.b - a.b) || (b.e - a.e) || (b.m - a.m) || (a.sec - b.sec) || (a.t - b.t);
     // 12-11 后来用户"排行榜也分为单人和双人两个"：单人 = data.chal，双人 = data.chal2（双人的分数 / 击杀是两人合计，两人各记一行）
-    const chalKey = (board) => (String(board) === '2' ? 'chal2' : String(board) === '3' ? 'chal66' : 'chal');      // 12-21 第 3 个榜 = 六十六天（一人一行，分数 = 这局最高分）
+    // 12-23 第 4 / 5 个榜 = 登楼单人 / 双人：sc = 层数、e = 倒下次数、m = 击杀；先比层数、再比用时
+    // 再加第 6 / 7 个 = 登楼 Boss Rush 单人 / 双人（30 层），排法一样
+    const CHAL_KEYS = { 2: 'chal2', 3: 'chal66', 4: 'tower', 5: 'tower2', 6: 'towerrush', 7: 'towerrush2' };
+    const TOWER_NAME = { tower: '挑战单人', tower2: '挑战双人', towerrush: 'Boss Rush 单人', towerrush2: 'Boss Rush 双人' };
+    const chalKey = (board) => CHAL_KEYS[String(board)] || 'chal';      // 12-21 第 3 个榜 = 六十六天（一人一行，分数 = 这局最高分）
     // 12-11 再后来用户"双人榜一队一行"：双人榜的键 = 两人身份排序后用 + 连（队友没排位身份时用 n:<昵称>），值里 pids / names 记两人；
     // 以前一人一行的旧记录（键 = 单个身份、没有 pids）照旧显示成一个名字
     const chalPids = (key, c) => (c && Array.isArray(c.pids) ? c.pids : [key]);
     const chalKnown = (key, c) => chalPids(key, c).some((p) => data.players[p]);
     const chalNameOf = (pid, c) => data.players[pid]?.nick || c?.names?.[pid] || (String(pid).startsWith('n:') ? String(pid).slice(2) : '?');
     const chalNames = (key, c) => chalPids(key, c).map((p) => chalNameOf(p, c)).join(' + ');
+    // 登楼每种束缚组合各留一条最好的（sets[编号]），行本身 = 其中折算分最高的那条；以前的行没有 sets = 没带束缚
+    function towerBest(ck, c) {
+        c.sets ||= { [c.bd || 0]: { sc: c.sc, b: c.b, e: c.e, m: c.m, sec: c.sec, lv: c.lv, t: c.t, bd: c.bd || 0 } };
+        const top = Object.values(c.sets).sort(cmpOf(ck))[0];
+        Object.assign(c, top);
+        return c;
+    }
+    for (const ck of Object.values(CHAL_KEYS)) if (ck.startsWith('tower')) for (const c of Object.values(data[ck] || {})) towerBest(ck, c);
+    const shownNames = (key, c) => chalPids(key, c).map((p) => shown(chalNameOf(p, c))).join(' + ');      // 双人的每个名字各查各的
     function chalList(board) {
         const k = chalKey(board);
         data[k] ||= {};
-        return Object.entries(data[k]).filter(([key, c]) => chalKnown(key, c)).sort(([, a], [, b]) => chalCmp(a, b)).map(([key]) => key);
+        return Object.entries(data[k]).filter(([key, c]) => chalKnown(key, c)).sort(([, a], [, b]) => cmpOf(k)(a, b)).map(([key]) => key);
     }
 
     function save() {
@@ -451,7 +482,7 @@ export function createRanked({ file, log = () => {}, send, now: clock = Date.now
                 const page = Math.min(Math.max(1, Number(f[2]) || 1), pages);
                 const rows = list.slice((page - 1) * PAGE, page * PAGE).map((pid, i) => {
                     const p = data.players[pid];
-                    return `${(page - 1) * PAGE + i + 1}\t${p.nick}\t${p.rating}\t${p.w}\t${p.l}\t${titleOf(pid)}\t${stats.favWeapon(p)}\t${p.v || 0}`;
+                    return `${(page - 1) * PAGE + i + 1}\t${shown(p.nick)}\t${p.rating}\t${p.w}\t${p.l}\t${titleOf(pid)}\t${stats.favWeapon(p)}\t${p.v || 0}`;
                 });
                 send(`PBZS|RTOPS|${data.season}|${page}|${pages}` + (rows.length ? '\n' + rows.join('\n') : ''), from);
                 return true;
@@ -466,10 +497,16 @@ export function createRanked({ file, log = () => {}, send, now: clock = Date.now
                 const r = { sc: n(6, 1e6), b: n(7, 1e4), e: n(8, 1e5), m: n(9, 1e6), sec: n(10, 30 * 86400), lv: n(11, 999) };
                 if (Object.values(r).some((v) => v === null)) return true;
                 r.t = now;
-                const ck = f[5] === 'c2' ? 'chal2' : f[5] === 'c66' ? 'chal66' : 'chal';      // 12-11 第 5 项：c = 单人榜，c2 = 双人榜；12-21 c66 = 六十六天
+                const [bcode, bdRaw] = String(f[5]).split(':');      // 12-24 登楼带束缚：榜代码后面跟 :<编号>（插件确认过这台认束缚才会这么发）
+                const bd = bdRaw === undefined ? 0 : /^\d{1,3}$/.test(bdRaw) ? Number(bdRaw) : -1;
+                const ck = { c2: 'chal2', c66: 'chal66', tw: 'tower', tw2: 'tower2', br: 'towerrush', br2: 'towerrush2' }[bcode] || 'chal';      // 12-11 第 5 项：c = 单人榜，c2 = 双人榜；12-21 c66 = 六十六天；12-23 tw / tw2 = 登楼
+                const tower = ck.startsWith('tower');
+                if (tower && (r.sc < 1 || r.sc > TOWER_TOP(ck) || r.sec < 20)) return true;      // 登楼挑战最多 51 层，Boss Rush 30 层
+                if (bd < 0 || bd > BIND_MAX || (!tower && bd)) return true;
+                if (tower) r.bd = bd;
                 data[ck] ||= {};
                 let key = pid, team = null;
-                if (ck === 'chal2' && withMate) {
+                if ((ck === 'chal2' || ck === 'tower2' || ck === 'towerrush2') && withMate) {
                     const [mRaw, ...nParts] = String(f[12] || '').split('~');
                     const mPid = /^[0-9a-fA-F]{1,16}$/.test(mRaw || '') ? mRaw : '';
                     const mNick = cleanNick(nParts.join('~'));
@@ -482,7 +519,7 @@ export function createRanked({ file, log = () => {}, send, now: clock = Date.now
                 }
                 const old = data[ck][key];
                 // 两人都会交同一局：同样的数字 10 分钟内再来一次不算新的一局
-                let sig = `${r.sc}|${r.b}|${r.e}|${r.m}`;
+                let sig = `${r.sc}|${r.b}|${r.e}|${r.m}` + (r.bd ? `|${r.bd}` : '');      // 用时两台差零点几秒，不进
                 let dup = !!(old && old.lastSig === sig && now - (old.lastT || 0) < 600000);
                 // 12-21 六十六天一局交好几次（倒下 / 弃权 / 离开房间）：第 13 项 r~<这局编号>，同一局只算一局
                 if (ck === 'chal66' && withMate && /^r~[0-9a-fA-F]{1,16}$/.test(String(f[12] || ''))) {
@@ -490,9 +527,18 @@ export function createRanked({ file, log = () => {}, send, now: clock = Date.now
                     dup = !!(old && old.lastSig === sig);
                 }
                 const runs = (old?.runs || 0) + (dup ? 0 : 1);
-                if (!old || chalCmp(r, old) < 0) {
+                if (tower && old) {      // 只和同一种束缚的那条比，再从各种束缚里挑最好的当这一行
+                    const same = old.sets[bd], was = old.bd + '|' + old.sc + '|' + old.sec;
+                    if (!same || cmpOf(ck)(r, same) < 0) { old.sets[bd] = { ...r }; towerBest(ck, old); }
+                    old.runs = runs;
+                    if (!dup) { old.lastSig = sig; old.lastT = now; }
+                    if (team) old.names = { ...(old.names || {}), ...team.names };
+                    if (was !== old.bd + '|' + old.sc + '|' + old.sec) log(`[ranked] 登楼新纪录（${TOWER_NAME[ck]}）${chalNames(key, old)}：${towerPts(ck, old) / 100} 分 = ${old.sc} 层、束缚 ${old.bd}（×${bindPct(old.bd) / 100}）/ ${old.sec} 秒`);
+                } else if (!old || cmpOf(ck)(r, old) < 0) {
                     data[ck][key] = { ...r, runs, lastSig: sig, lastT: now, ...(team || {}) };
-                    log(`[ranked] 挑战新纪录（${ck === 'chal2' ? '双人' : ck === 'chal66' ? '六十六天' : '单人'}）${chalNames(key, data[ck][key])}：${r.sc} 分 / Boss ${r.b} / 精英 ${r.e} / 小怪 ${r.m}（${r.sec} 秒）`);
+                    if (tower) towerBest(ck, data[ck][key]);
+                    if (tower) log(`[ranked] 登楼新纪录（${TOWER_NAME[ck]}）${chalNames(key, data[ck][key])}：${towerPts(ck, r) / 100} 分 = ${r.sc} 层、束缚 ${r.bd} / ${r.sec} 秒 / Boss ${r.b} / 倒下 ${r.e} / 击杀 ${r.m}`);
+                    else log(`[ranked] 挑战新纪录（${ck === 'chal2' ? '双人' : ck === 'chal66' ? '六十六天' : '单人'}）${chalNames(key, data[ck][key])}：${r.sc} 分 / Boss ${r.b} / 精英 ${r.e} / 小怪 ${r.m}（${r.sec} 秒）`);
                 } else {
                     old.runs = runs;
                     if (!dup) { old.lastSig = sig; old.lastT = now; }
@@ -501,23 +547,34 @@ export function createRanked({ file, log = () => {}, send, now: clock = Date.now
                 save();
                 return true;
             }
-            case 'RCTOP': {      // RCTOP|页|pid（可选，回我的名次）→ RCTOPS|页|总页数|我的名次|我的最好 \n 名次\t昵称\t分数\tBoss\t精英\t小怪\t秒\t等级\t局数
-                const board = f[4] === '2' ? 2 : f[4] === '3' ? 3 : 1, ck = chalKey(board);      // 12-11 第 4 项 = 哪个榜（旧客户端不发 = 单人）
+            case 'RCTOP': {      // RCTOP|页|pid（可选，回我的名次）→ RCTOPS|页|总页数|我的名次|我的最好|榜号[|b1|束缚|折算分×100] \n 名次\t昵称\t分数\tBoss\t精英\t小怪\t秒\t等级\t局数
+                const board = CHAL_KEYS[f[4]] ? Number(f[4]) : 1, ck = chalKey(board);      // 12-11 第 4 项 = 哪个榜（旧客户端不发 = 单人）
                 const list = chalList(board), pages = Math.max(1, Math.ceil(list.length / PAGE));
                 const page = Math.min(Math.max(1, Number(f[2]) || 1), pages);
                 // 我的名次 = 有我在里面的最好那一行（双人榜一个人可能和不同队友各有一行）
                 const mine = clean(f[3] || '', 16), mi = mine ? list.findIndex((key) => chalPids(key, data[ck][key]).includes(mine)) : -1, mr = mi >= 0 ? data[ck][list[mi]] : null;
                 const rows = list.slice((page - 1) * PAGE, page * PAGE).map((key, i) => {
                     const c = data[ck][key];
-                    return `${(page - 1) * PAGE + i + 1}\t${clean(chalNames(key, c), 52)}\t${c.sc}\t${c.b}\t${c.e}\t${c.m}\t${c.sec}\t${c.lv}\t${c.runs || 1}`;
+                    return `${(page - 1) * PAGE + i + 1}\t${clean(shownNames(key, c), 52)}\t${c.sc}\t${c.b}\t${c.e}\t${c.m}\t${c.sec}\t${c.lv}\t${c.runs || 1}` + (ck.startsWith('tower') ? `\t${c.bd || 0}\t${towerPts(ck, c)}` : '');      // 后两列 12-24：束缚编号、折算分 × 100（旧插件只取前 9 列）
                 });
-                const meStr = (mr ? `${mi + 1}|${mr.sc}|${mr.b}|${mr.e}|${mr.m}` : '0||||') + `|${board}`;
+                const meStr = (mr ? `${mi + 1}|${mr.sc}|${mr.b}|${mr.e}|${mr.m}` : '0||||') + `|${board}`
+                    + (ck.startsWith('tower') ? `|b1|${mr ? mr.bd || 0 : ''}|${mr ? towerPts(ck, mr) : ''}` : '');      // b1 = 这台认束缚；后面是我那条的束缚和折算分
                 send(`PBZS|RCTOPS|${page}|${pages}|${meStr}` + (rows.length ? '\n' + rows.join('\n') : ''), from);
+                return true;
+            }
+            case 'RVLIST':      // 12-23 登楼的自定义关卡（pbz-levels.mjs）
+            case 'RVGET': return levels.onOpen(f, from);
+            case 'RVPUT':
+            case 'RVDEL':
+            case 'RVGOT':
+            case 'RVREC': {
+                const pid = verify(f, f.length - 1, from, now);
+                if (pid) levels.onSigned(pid, f.slice(0, -1), from);
                 return true;
             }
             case 'RWHO': {
                 const pid = clean(f[2], 16), p = data.players[pid];
-                if (p) send(`PBZS|RWHOIS|${pid}|${p.nick}|${p.rating}|${rankOf(pid)}|${titleOf(pid)}`, from);
+                if (p) send(`PBZS|RWHOIS|${pid}|${shown(p.nick)}|${p.rating}|${rankOf(pid)}|${titleOf(pid)}`, from);
                 return true;
             }
         }
@@ -686,7 +743,8 @@ export function createRanked({ file, log = () => {}, send, now: clock = Date.now
     return {
         onControl,
         tick,
-        flush,
+        flush: () => { flush(); levels.flush(); },
+        levels,
         stats,
         findMatch,
         epOf,
@@ -695,6 +753,7 @@ export function createRanked({ file, log = () => {}, send, now: clock = Date.now
         cheatOf: (pid) => data.players[pid]?.cheat || 0,
         known: (pid) => !!data.players[pid],
         titleOf,
+        maskName: shown,      // 大厅服务端转发房间名 / 昵称前也过这里
         // 大厅服务器在客机 JOIN 排位房间时调：记下这个会话的两方
         session(sid, host, client) { sessions.set(sid, { host, client, at: clock() }); },
         data: () => data,

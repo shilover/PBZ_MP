@@ -111,6 +111,7 @@ local function spawnLocal(d, role, tn)
         if okC and ok then
             local l = s.l
             l.role, l.lastFocus, l.pos, l.wire, l.wireAt, l.sample, l.farSince = role, -1e9, nil, nil, nil, nil, nil
+            l.follow, l.fol, l.stSeen = nil, nil, nil
             l.groundBase, l.groundIdx = nil, nil      -- 放出来也按刚生成查几次离地
             l.hp = env.attrOf(l.a, "Health") or l.hp
             BOX__.locals[d.id] = l
@@ -317,7 +318,9 @@ local function scan(tn, me, watch)
     if usePath then      -- 直线近的里再按寻路筛：绕远 / 走不到的这拍不生成（我已经认领的照旧生成，主人得跑它的 AI）
         local keep = {}
         for _, c in ipairs(cand) do
-            if c.own or BOX__.stash[c.d.id] then keep[#keep + 1] = c
+            -- 12-23 双开实测：人站在寻路算"走不到"的地方，4 米外队友正在打的怪本机看不见 → 别人已经跑着的怪，这么近就直接摆，不问寻路
+            local seen = not c.own and c.dd < MS.REP_SURE_R ^ 2 and math.abs(c.d.z - (me.Z or c.d.z)) < MS.REP_SURE_DZ
+            if c.own or seen or BOX__.stash[c.d.id] then keep[#keep + 1] = c
             else
                 local pd = pathDist(c.d.id, me, { x = c.d.x, y = c.d.y, z = c.d.z }, tn)
                 if pd and pd < MS.NEAR_R then keep[#keep + 1] = c end
@@ -345,6 +348,10 @@ local function scan(tn, me, watch)
 end
 -- 掉血：自己打的记下（到锁血底线 = 致命），别人替身打的 / 怪打的 / 认不出的还原；再往下对齐共享血量
 MS.UNKNOWN_SEC = 8.0      -- 认不出出手者时，我这么多秒内亲手打中过它才算我的
+-- 摆血量：Boss 走改属性函数（直接写内存只是看着变了，下一次挨打又按游戏自己那份算）
+local function putHp(l, v)
+    if l.want and env.engine.hardAttr then env.engine.hardAttr(l.a, "Health", v) else env.setAttr(l.a, "Health", v) end
+end
 local function hpCheck(id, l, d)
     local hp, mx = env.attrOf(l.a, "Health"), l.maxHp
     if not (hp and mx and mx > 0) then return end
@@ -406,12 +413,12 @@ local function hpCheck(id, l, d)
             if hp <= floor then q.lethal = true end
             BOX__.hitQ[id] = q
         elseif not fight then
-            env.setAttr(l.a, "Health", l.hp)      -- 别人的替身打的：他自己那边会报，这里还原（不重复算）；怪打的（开关关着）/ 认不出的也还原
+            putHp(l, l.hp)      -- 别人的替身打的：他自己那边会报，这里还原（不重复算）；怪打的（开关关着）/ 认不出的也还原
             hp = l.hp
         end
     end
     local shared = d.frac / MS.FRAC * mx
-    if hp > shared + 1 and shared >= 1 then env.setAttr(l.a, "Health", shared); hp = shared end
+    if hp > shared + 1 and shared >= 1 then putHp(l, shared); hp = shared end
     l.hp = hp
 end
 local function nameIdx(path)
@@ -772,6 +779,7 @@ local function sample(tn)
             else
                 if l.lvSet and l.lvSet.checkAt and tn >= l.lvSet.checkAt then MS.checkLevel(id, l, d) end
                 hpCheck(id, l, d)
+                if l.want and BOX__.locals[id] == l then MS.holdLevel(id, l, d, tn) end
             end
             if l.role == "own" and d.owner == pid() then
                 MS.groundStep(l, d, tn)
@@ -798,7 +806,7 @@ local function sample(tn)
                     if s and l.near then
                         l.sample = s
                         local w = l.wire
-                        local changed = not w or tn - (l.wireAt or -1e9) >= MS.ST_KEEP or (s.x - w.x) ^ 2 + (s.y - w.y) ^ 2 + (s.z - w.z) ^ 2 >= 400
+                        local changed = not w or tn - (l.wireAt or -1e9) >= MS.ST_KEEP or (s.x - w.x) ^ 2 + (s.y - w.y) ^ 2 + (s.z - w.z) ^ 2 >= 100
                             or math.abs(s.yaw - w.yaw) >= 3 or s.actSeq ~= w.actSeq or s.target ~= w.target or d.hpDirty
                         if changed then
                             st[#st + 1] = string.format("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", id, r0(s.x), r0(s.y), r0(s.z), r0(s.yaw), s.actSeq,
@@ -832,7 +840,9 @@ function MS.setLevel(id, l, d, tn)
         if not MS.levelWarned then MS.levelWarned = true; log("!! 庞镇生存（原版等级）：引擎没有 mobLevel，等级没设") end
         return nil, "no mobLevel"
     end
-    local ok, info, err = pcall(eng.mobLevel, l.a, l.level)
+    local mul = d.boss and env.bossHpMul and env.bossHpMul() or nil      -- 12-23 挑战的 Boss：等级属性保得住，血按这个倍数减（nil = 照旧）
+    local hard = mul and { hp = mul } or nil
+    local ok, info, err = pcall(eng.mobLevel, l.a, l.level, env.bossLv1 and d.boss and function(k, v) local r = recOf(d); return env.bossLv1(r and r.id, k, v) end or nil, hard)
     if not ok then info, err = nil, tostring(info) end
     if not info then
         if err ~= "not_ready" then
@@ -842,7 +852,26 @@ function MS.setLevel(id, l, d, tn)
         return nil, err
     end
     info.checkAt = tn + MS.LEVEL_CHECK
+    l.want = hard and hard.want or nil
+    local ease = not d.boss and env.ease and env.ease() or nil      -- 12-24 挑战难度：小怪 / 精英只动血，写法和 Boss 一样保得住
+    if ease and eng.easeHealth then
+        local okE, w = pcall(eng.easeHealth, l.a, ease, info.hm0)
+        l.want = okE and w or nil
+        MS.easeN = (MS.easeN or 0) + 1
+        if not l.want then log("!! 庞镇生存（挑战难度）：#%d %s 的血没改成（%s）", id, nameOf(d), tostring(w))
+        elseif MS.easeN <= MS.LEVEL_LOG then log("庞镇生存（挑战难度）：#%d %s 血 %.0f（×%.2f）", id, nameOf(d), l.want.Health_Max, ease) end
+    end
+    info.hard = l.want ~= nil
     return info
+end
+-- Boss：转阶段之类把血上限 / 攻击改掉了就补写（每秒看一次），血按共享血量摆回去
+function MS.holdLevel(id, l, d, tn)
+    if not l.want or tn < (l.holdAt or 0) then return end
+    l.holdAt = tn + 1.0
+    local k, cur, v = env.engine.levelHold(l.a, l.want, d.frac / MS.FRAC)
+    if not k then return end
+    if not l.held then l.held = true; log("庞镇生存（原版等级）：#%d %s 的 %s 被改成 %.0f（要 %.0f），补写", id, nameOf(d), k, cur, v) end
+    l.maxHp, l.hp = env.attrOf(l.a, "Health_Max"), env.attrOf(l.a, "Health")
 end
 function MS.checkLevel(id, l, d)
     local s = l.lvSet
@@ -863,13 +892,59 @@ function MS.checkLevel(id, l, d)
     -- 血上限变了：生成时满血的补满（共享血量按万分比走，不受影响）
     if moved and hm and hm > 0 then
         local hp = env.attrOf(l.a, "Health")
-        if hp and s.hm0 and hp >= s.hm0 - 0.5 then env.setAttr(l.a, "Health", hm) end
+        if not s.hard and hp and s.hm0 and hp >= s.hm0 - 0.5 then env.setAttr(l.a, "Health", hm) end
         l.maxHp, l.hp = hm, env.attrOf(l.a, "Health")
     end
 end
 
+-- 12-23 用户"抖的问题里武林也修"（登楼双开时看到客机的怪一直抖：替身出招时自己的根运动往前走，每 0.1 秒又被摆回主人的位置）：
+-- 近处的替身改成每帧匀速跟（引擎 E.followTo / followStep / followEnd，和登楼同一套）；FOLLOW_R 以外、超过 FOLLOW_MAX 只的照旧（每帧摆要花时间）
+MS.FOLLOW_R, MS.FOLLOW_OUT, MS.FOLLOW_MAX = 3000.0, 3600.0, 10
+MS.REP_SURE_R, MS.REP_SURE_DZ = 2000.0, 600.0      -- 替身：直线这么近（高差也小）就不按寻路筛（scan）
+local followErr
+local function followAll()
+    local eng = env.engine
+    for id, l in pairs(BOX__.locals) do
+        if l.follow and l.role == "rep" then
+            local ok, err = pcall(eng.followStep, l.a, l)
+            if not ok and not followErr then followErr = true; log("!! 庞镇生存（怪物）：#%d 替身每帧跟随出错：%s", id, tostring(err)) end
+        end
+    end
+end
+local function followPick(me)
+    local eng = env.engine
+    if not (eng.followStep and eng.followEnd) then return end
+    local want = {}
+    for _, l in pairs(BOX__.locals) do
+        if l.role == "rep" then
+            local at = alive(l.a) and env.locOf(l.a) or nil
+            local dd = at and (at.X - me.X) ^ 2 + (at.Y - me.Y) ^ 2 or nil
+            if dd and dd < (l.follow and MS.FOLLOW_OUT or MS.FOLLOW_R) ^ 2 then want[#want + 1] = { l = l, dd = l.follow and dd * 0.7 or dd } end      -- 已经在跟的占点便宜，免得两只来回换
+        end
+    end
+    table.sort(want, function(a, b) return a.dd < b.dd end)
+    local on = {}
+    for i = 1, math.min(#want, MS.FOLLOW_MAX) do on[want[i].l] = true end
+    for _, l in pairs(BOX__.locals) do
+        if l.role == "rep" then
+            if on[l] then l.follow = true elseif l.follow then pcall(eng.followEnd, l.a, l); l.pos, l.stSeen = nil, nil end
+        end
+    end
+    if next(on) and not MS.following then
+        local L = rawget(_G, "LOOP")
+        if not (L and L.start) then return followAll() end
+        MS.following = true
+        if not L.start("royale.rep", function()
+            for _, l in pairs(BOX__.locals) do if l.follow then return true end end
+            MS.following = false
+            return false
+        end, followAll, { travel = "skip" }) then MS.following = false; followAll() end
+    end
+end
+
 -- 替身：每拍往主人最新的位置挪一半（0.1 秒一拍），差 10 米以上直接摆；动作序号变了放同一个动作
-local function replicas()
+local function replicas(me)
+    followPick(me)
     local eng = env.engine
     if not eng.mobApply then return end
     for id, l in pairs(BOX__.locals) do
@@ -881,6 +956,7 @@ local function replicas()
             if dx * dx + dy * dy + dz * dz > 1000 ^ 2 then cur = { x = s.x, y = s.y, z = s.z }
             else cur = { x = cur.x + dx * 0.5, y = cur.y + dy * 0.5, z = cur.z + dz * 0.5 } end
             l.pos = cur
+            if l.follow and l.stSeen ~= s then l.stSeen = s; eng.followTo(l, s) end
             local target = s.target and s.target > 0 and env.actorOf and env.actorOf(s.target) or nil
             local ok, why = eng.mobApply(l.a, { x = cur.x, y = cur.y, z = cur.z, yaw = s.yaw, actSeq = s.actSeq, act = s.actPath, abil = s.abilPath }, l, target)
             if not ok and not l.applyWarned then l.applyWarned = true; log("!! 庞镇生存（怪物）：#%d 替身摆不上：%s", id, tostring(why)) end
@@ -1128,7 +1204,7 @@ function MS.step(tn, o)
         if (tn - BOX__.lastSample >= MS.SAMPLE_SEC or tn - BOX__.lastSt >= MS.ST_SEC) and spreadOk("怪·采样") then BOX__.lastSample = tn; sample(tn) end
         local c2 = os.clock()
         BOX__.spawnedThisStep = false
-        replicas()
+        replicas(me)
         local c3 = os.clock()
         note("·怪·扫描生成", (c1 - c0) * 1000); note("·怪·采样", (c2 - c1) * 1000); note("·怪·替身", (c3 - c2) * 1000)
         BOX__.perf.scan, BOX__.perf.sample, BOX__.perf.rep = BOX__.perf.scan + (c1 - c0) * 1000, BOX__.perf.sample + (c2 - c1) * 1000, BOX__.perf.rep + (c3 - c2) * 1000

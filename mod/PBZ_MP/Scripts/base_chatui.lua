@@ -147,11 +147,12 @@ function CHAT.recvn(rest)
     if not rest or rest == "" then return end
     local who, text = rest:match("^([^|]+)|(.*)$")
     if not who then who, text = "", rest end
+    who = WORDS and WORDS.mask(who) or who
     local s = CHAT.clean(text)
     if s == "" then return end
     -- 12-22 双开：房主自己发的会被联机程序广播回来，左下角多一遍、还占掉 2 秒限流，对方紧接着发的那句就丢了
     local e = CHAT.echo
-    if e and e.text == s and now() - e.at < 5 and who == ((netuiRead(now()) or {}).name or "") then CHAT.echo = nil; return end
+    if e and e.text == s and now() - e.at < 5 and who == (WORDS and WORDS.mask((netuiRead(now()) or {}).name or "") or (netuiRead(now()) or {}).name or "") then CHAT.echo = nil; return end
     -- 联机程序还不知道昵称时写"玩家2"：换成状态包里带来的昵称
     local gid = tonumber(who:match("^玩家(%d+)$"))
     local mp = BASEHOOK.mp
@@ -159,7 +160,7 @@ function CHAT.recvn(rest)
         for _, m in ipairs(mp.members()) do if m.pid == gid and m.name and m.name ~= "" and not m.isMe then who = m.name end end
     end
     local id
-    for i = 1, 64 do local ph = CHAT.phrase(i); if not ph then break end; if ph == s then id = i; break end end
+    for i, p in ipairs(CHAT.PHRASES) do if p[1] == s or p[2] == s then id, s = i, CHAT.phrase(i); break end end      -- 12-24 两边语言不一样也认，按自己的语言显示
     if not id then return CHAT.recvText(rest) end
     if CHAT.muted() then return end
     -- 11-17 排查补齐：房间聊天也按黑名单滤（1v1 那条看 op1；房里看发言人的名字在不在黑名单 blN 里）

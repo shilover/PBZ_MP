@@ -33,6 +33,7 @@ function ROY.onChat(rest)
         if isHost() and from ~= myPid() and member(from) and ROY.active()
             and data:match("^%d+$") and #data <= 10 then
             ROY.lockTier("客机请求规则")
+            rel(ROY.easeWire())      -- 要在难度之前：他一知道难度就开始刷怪了
             rel("ry|cfgreply|" .. from .. "|" .. data .. "|" .. ROY.configWire())
             rel("ry|lt|" .. (ROY.lootRandom() and "1" or "0"))
         end
@@ -54,7 +55,7 @@ function ROY.onChat(rest)
         if from == hostPid() and tr then
             local previousMinutes = ROY.runMin()
             ROY.cfg.transfer, ROY.configMid = tr == "1", rule().mid
-            if from ~= myPid() then ROY.hostMobFight = mf ~= "0" end
+            if from ~= myPid() then ROY.hostMobFight, ROY.hostMobFightMid = mf ~= "0", rule().mid end
             if from ~= myPid() then
                 local m = ROY.validMin(mins) and tonumber(mins) or ROY.RUN_MIN_DEFAULT
                 if m ~= ROY.hostMin then out("庞镇生存（时长）：房主定的对局时长 %s", ROY.lengthText(m)) end
@@ -83,6 +84,14 @@ function ROY.onChat(rest)
         end
         return true
     end
+    if op == "hd" then      -- 12-24 房主的挑战难度
+        local v = tonumber(tostring(data):match("^(%d+)"))
+        if from == hostPid() and from ~= myPid() and v and TIER and TIER.EASE and TIER.EASE[v] then
+            if v ~= ROY.hostEase or ROY.hostEaseMid ~= rule().mid then out("庞镇生存（挑战难度）：房主定的 %s，怪物血量 %d%%", TIER.easeName(v), TIER.EASE[v][1]) end
+            ROY.hostEase, ROY.hostEaseMid = v, rule().mid
+        end
+        return true
+    end
     if op == "hs" then      -- 11-29 主机同步：已过秒数（"-" = 主机还没开始计时）| 铃铛分配
         if from == hostPid() and from ~= myPid() then ROY.onHostSync(data, now()) end
         return true
@@ -94,6 +103,9 @@ function ROY.onChat(rest)
         return true
     elseif op == "win" then
         if from == hostPid() and from ~= myPid() then ROY.onWin(data) end
+        return true
+    elseif op == "seat" then      -- 12-23 退出的人回来了：编号换了，房主说他接着打哪一份
+        if from == hostPid() and from ~= myPid() then ROY.onSeatMsg(data) end
         return true
     elseif op == "cpn" or op == "cp" or op == "cpt" or op == "cpg" then      -- 12-21 倒下留遗物
         if ROY.CORPSE then ROY.CORPSE.onOp(from, op, data) end
@@ -303,11 +315,14 @@ local function statusTick(tn)
     if isHost() then
         ROY.configMid = rule().mid
         if ROY.active() then ROY.lockTier("主机发规则") end      -- 换了房主：新房主接着用这局收到的；没收到才用自己面板的
+        rel(ROY.easeWire())      -- 12-24 挑战难度（单独一条，同下）
         rel("ry|cfg|" .. ROY.configWire())
         rel("ry|lt|" .. (ROY.lootRandom() and "1" or "0"))      -- 12-15 掉落方式（单独一条：加进 cfg 旧版整条认不出）
         if ROY.chalOn and ROY.chalOn() and #(ROY.chalDrops or {}) > 0 then rel("ry|wl|" .. ROY.chalDropWire()) end      -- 12-11 中途进来的也拿到
         if rule().st == "fight" then rel(string.format("ry|sc|%d|%s", ROY.scoreSeq or 0, scoreWire())) end      -- 分数整表重发（丢包 / 中途进）
     end
+    ROY.seatTick()
+    ROY.chalNote()
     if ROY.chalOn and ROY.chalOn() and (ROY.chalTeam() or 1) >= 2 and participant(myPid()) and rule().st == "fight" then
         rel("ry|ck|" .. ROY.chalKillsWire())      -- 12-11 双人挑战：击杀共享（内容一样的会被去重，不费流量）
     end

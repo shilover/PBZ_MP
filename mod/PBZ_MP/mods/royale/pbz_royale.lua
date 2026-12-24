@@ -114,7 +114,7 @@ PART("pbz_royale_dev", {
 PART("pbz_royale_corpse", {
     ctx = ctx, mp = mp, out = out, T = T, now = now, G = G, ROY = ROY, valid = valid,
     myPid = myPid, rule = rule, rel = rel, isHost = isHost, hostPid = hostPid,
-    participant = participant, pidName = pidName, KIT = KIT, COL_ORANGE = COL_ORANGE,
+    participant = participant, pidName = pidName, KIT = KIT, SAVE = SAVE, COL_ORANGE = COL_ORANGE,
 })
 return ROY
 end

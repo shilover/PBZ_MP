@@ -65,7 +65,7 @@ function NET.bestOf()
     return NET.boCfg
 end
 function NET.toWin(bo) return math.floor((bo or NET.bestOf()) / 2) + 1 end
--- §86 全局伤害倍率（房间设置，docs/PVP_RULES_DESIGN.md §1）：10 / 20 / 30 / 40 / 50 / 75 / 100 / 150 / 200 / 300%，默认 100（10–40 是 §209 加的）。
+-- §86 全局伤害倍率（房间设置，docs/PVP_RULES_DESIGN.md §1）：10 / 20 / 30 / 40 / 50 / 75 / 100 / 150 / 200 / 300%，默认按盟主规则（12-23 起，以前 100；10–40 是 §209 加的）。
 -- 伤害由挨打一方的游戏按"替身攻击属性 × 我的防御"算（§30 对 Attack 线性），所以倍率乘在本机替身的 Attack / ShachiAttack 上，
 -- 两边各乘各的，对称。同局数：主机定，客机按主机状态包里的 dm= 走（旧版主机没有 dm= → 100）；对局中改设置下一局生效。
 -- 存在 net/rules.txt 的 dm= 键；这个文件还放别的规则（ab= 等），读写只动 dm=，别的行原样留着
@@ -205,7 +205,7 @@ NET.FLAG_NAME = { ctr = { "红蓝光反击", "RED/BLUE COUNTERS" }, bal = { "武
 NET.FLAG_RKFIX = {}     -- 武林盟主固定的房间设置（键 → 0/1）；0.34 起暂时没有，机制留着
 -- §216 三个原来挂在"武器平衡"下面的限制拆成单独的房间设置（用户 11-10"火枪cd，回避减杀气，瞬影cd 都增加到设置里。普通房间默认关闭"）：
 --   gcd = 紫冥剑火枪冷却（§184，秒数 cooldown.ZiMingJian_HuoQiang）、dgc = 闪避扣杀气（§200.10，cost.Dodge / SnakeDodge）、
---   sycd = 瞬影冷却（§200 / §200.13，cooldown.ShunYingDodge）。普通房间默认关；武林盟主默认开（NET.RK_DEF，服务器 rkrules 可以写 0 关）。
+--   sycd = 瞬影冷却（§200 / §200.13，cooldown.ShunYingDodge）。默认按盟主规则（NET.RK_DEF，服务器 rkrules 可以写 0 关）。
 --   不再看武器平衡开关（数值还是取平衡表 / 下发的 cd= / co=）；火枪每发点数（§212）仍归武器平衡；切武器保持杀气（§200.11）11-16 也拆出去了（swk）
 for _, k in ipairs({ "gcd", "dgc", "sycd" }) do
     NET.FLAG_KEYS[#NET.FLAG_KEYS + 1] = k
@@ -220,14 +220,14 @@ NET.FLAG_KEYS[#NET.FLAG_KEYS + 1] = "stg"
 NET.FLAG_DEF.stg, NET.flagCfg.stg = 0, 0
 NET.FLAG_NAME.stg = { "精防硬直（连续被精防后短时间不能操作）", "DEFLECT STAGGER (LOCKED AFTER REPEATED PERFECT DEFLECTS)" }
 -- 11-16 swk = 切武器保持杀气（§200.11：切武器不回满杀气、保持切之前的值）。以前跟着"武器平衡"，用户"切换武器是否回复杀气是否有开关""加一下"，
---   照 §216 拆成单独的房间设置：普通房间默认关（= 原版切武器回满）；武林盟主默认开（NET.RK_DEF）。
+--   照 §216 拆成单独的房间设置：关 = 原版切武器回满；默认按盟主规则（NET.RK_DEF，11-16 起是关）。
 --   对方旧版没发 swk= / 规则串里没有 swk= 时按它的 bal（旧版就是跟着武器平衡走），NET.FLAG_OLD / NET.rkParse
 NET.FLAG_KEYS[#NET.FLAG_KEYS + 1] = "swk"
 NET.FLAG_DEF.swk, NET.flagCfg.swk = 0, 0
 NET.FLAG_NAME.swk = { "切武器保持杀气（关 = 原版切武器回满）", "KEEP SHACHI ON WEAPON SWITCH (OFF = REFILL AS VANILLA)" }
 -- §423 pdsh = 精防掉对面杀气（用户 11-23"精防防住攻击都可以掉对面杀气 加一个房间设置，默认关，每次掉100杀气"）：
 --   我的招被对方精防 → 我自己扣 pdshv 点杀气（§423.1 房间设置档位，见 RES 段 dif 后面）；对手是本地 AI（杀气按替身，§353）时我精防它 → 扣替身的。
---   普通房间默认关；武林盟主规则串没写 pdsh= 时也关（base_dif 的 RK_DEF 兜底 0）。PDSH 段在 STG 段后面
+--   默认关：武林盟主规则串没写 pdsh= 时也关（base_dif 的 RK_DEF 兜底 0）。PDSH 段在 STG 段后面
 NET.FLAG_KEYS[#NET.FLAG_KEYS + 1] = "pdsh"
 NET.FLAG_DEF.pdsh, NET.flagCfg.pdsh = 0, 0
 NET.FLAG_NAME.pdsh = { "精防掉对面杀气", "PERFECT DEFLECT DRAINS SHACHI" }
@@ -464,11 +464,11 @@ function NET.accBanOf()
     end
     return NET.accBanCfg
 end
--- 普通服务器大厅房间未手动改过的规则：默认按当前排位标准，不写盘；切回别的联机方式还原
+-- 没手动改过的房间设置，默认 = 武林盟主规则，不写盘。12-23 用户"都改成盟主规则"：所有联机方式（局域网 / 本地 AI / 桥接 / 服务器大厅）都一样，
+-- 以前只有服务器大厅这样、切方式时来回换。NET.FLAG_DEF / RES_DEF 不动：那是"主机旧版没发这个键"时的旧行为，不是房间设置的默认
 -- §408 不再在这里抄一份值：dm / flag / res 全部从 NET.RK_RULES → NET.RK_DEF 派生（base_dif.lua 是唯一真源）。
 -- base_dif 在本文件后面 §266 那段才加载，所以 NET.SV_DEF 也在加载完之后填（见那段末尾）；这里只先建表。
 NET.SV_DEF = { dm = nil, flag = {}, res = {} }
-NET.svOn, NET.svMode = false, nil
 function NET.accBanDefNow()     -- §408 正常路径是加载完填好的 NET.ACCBAN_DEF；抽段测试 / 加载顺序异常时回落到 RK_DEF / 字面量
     return NET.ACCBAN_DEF or (NET.RK_DEF and NET.RK_DEF.accban) or "BreakRegen,HealthResistance,MagicWeapon,SwitchEndure"
 end
@@ -482,25 +482,14 @@ function NET.rulesUnset(k)
     for _, key in ipairs(keys) do lines[#lines + 1] = key .. "=" .. t[key] end
     fileWrite(f, #lines > 0 and (table.concat(lines, "\n") .. "\n") or "")
 end
-function NET.svDefApply(on)
-    NET.svOn = on == true
-    if not (NET.RULES_FILE and NET.FLAG_KEYS and NET.RES_KEYS) then return end
-    local t = fileReadKV(NET.RULES_FILE) or {}
-    local dm = tonumber(t.dm)
-    NET.dmCfg = (dm and NET.dmOk and NET.dmOk(dm)) and dm or (NET.svOn and NET.SV_DEF.dm or 100)
-    for _, k in ipairs(NET.FLAG_KEYS) do
-        local n = tonumber(t[k])
-        if n == 0 or n == 1 then NET.flagCfg[k] = n
-        else NET.flagCfg[k] = (NET.svOn and NET.SV_DEF.flag[k] ~= nil) and NET.SV_DEF.flag[k] or NET.FLAG_DEF[k] end
-        if NET.FLAG_LOCKED and NET.FLAG_LOCKED[k] then NET.flagCfg[k] = 0 end
-    end
-    if NET.flagFix then NET.flagFix() end
-    for _, k in ipairs(NET.RES_KEYS) do
-        local n = tonumber(t[k])
-        if n and NET.resValid and NET.resValid(k, n) then NET.resCfg[k] = n
-        else NET.resCfg[k] = (NET.svOn and NET.SV_DEF.res[k] ~= nil) and NET.SV_DEF.res[k] or NET.RES_DEF[k] end
-    end
-    NET.accBanCfg = t.accban and NET.accBanNorm(t.accban) or NET.accBanDefNow()
+-- 房间设置先全填成默认（盟主规则），再由 dmLoad / flagLoad / resLoad… 盖上 rules.txt 里自己改过的
+function NET.defFill()
+    local d = NET.SV_DEF
+    if NET.dmOk(d.dm) then NET.dmCfg = d.dm end
+    if NET.boValid(d.bo) then NET.boCfg = d.bo end
+    if d.ab then NET.abCfg = d.ab end
+    for k, v in pairs(d.flag) do NET.flagCfg[k] = v end
+    for k, v in pairs(d.res) do NET.resCfg[k] = v end
 end
 -- ---- §180 禁用武器（房间设置 wpnban=）/ 禁用影之武装（edgeban=）。用户定的方案："装着禁用武器就不能开局，最安全"：
 -- 不在对局中强制换装、不改装备、不写存档，装着禁用的就不让准备 / 开局。名单的存法照 §176 accban：存 rules.txt、主机定、

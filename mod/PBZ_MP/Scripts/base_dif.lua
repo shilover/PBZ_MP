@@ -526,7 +526,7 @@ CFG.init()
 -- （F1 / startMatchNow），那时各取值函数照旧。rkrules 里缺的键按 NET.RK_RULES 里的值（= 盟主默认），坏值不认。
 -- lobby.txt 在 NETUI 段才读得到（netuiRead），这里先放个空的，那边换掉
 -- §408 单一真源：盟主默认规则只写下面 NET.RK_RULES 这一份，客户端三处默认都从它派生——
---   NET.RK_DEF（rkrules 缺键兜底）、NET.SV_DEF（服务器大厅房间默认）、NET.RK_PRESET（一键套用）。
+--   NET.RK_DEF（rkrules 缺键兜底）、NET.SV_DEF（房间设置默认，所有联机方式）、NET.RK_PRESET（一键套用）。
 -- 改盟主规则时同步这几份副本（值必须一致，tests/test_ranked_defaults.py 会核对）：
 --   排位服务端（不公开）的 RULES；fornet/lobby/Program.cs 的 FormatRoomRules 兜底；
 --   fornet/server/fornet-lobby-server.mjs 的 ROOM_RULES。

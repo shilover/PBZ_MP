@@ -40,6 +40,11 @@ function J.set(o, k, v)
     if o._v[k] == nil then o._k[#o._k + 1] = k end
     o._v[k] = v
 end
+function J.del(o, k)
+    if o._v[k] == nil then return end
+    o._v[k] = nil
+    for i, x in ipairs(o._k) do if x == k then table.remove(o._k, i); break end end
+end
 function J.keys(o) return o._k end
 function J.push(a, v) a.n = a.n + 1; a[a.n] = v end
 
@@ -588,6 +593,19 @@ function M.newCharacterString(realStr, now, pos)
     local roy, st = M.newCharacter(real, now)
     if pos then st.posSet, st.posWhy = M.setPos(roy, pos) end
     return J.encode(roy), st
+end
+
+-- 12-23 登楼（mods/tower）的临时存档：真实进度原样一份（装备 / 等级 / 剧情都不动），只把关卡和落点改成 pos
+function M.trialCopyString(realStr, pos, mutate)      -- mutate(存档, J)：调用方再改（登楼：等级 / 饰品 / 天赋统一）
+    local save = J.decode(realStr)
+    local gs = J.isObj(save) and J.get(save, "PBZGameSystem")
+    if not J.isObj(gs) then error("存档没有 PBZGameSystem", 0) end
+    J.set(gs, "CurrentLevelName", pos.level)
+    J.set(gs, "LastSaveActorID", "None")
+    local ok, why = M.setPos(save, pos)
+    if not ok then error("出生点写不进：" .. tostring(why), 0) end
+    if mutate then mutate(save, J) end
+    return J.encode(save)
 end
 
 function M.describe(st)

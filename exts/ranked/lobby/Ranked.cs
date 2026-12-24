@@ -152,7 +152,7 @@ namespace ForNet
         }
     }
 
-    class RankClient
+    partial class RankClient
     {
         const double HelloEvery = 20, HelloFast = 3, AfterMatchFast = 240;   // 秒：平时 / 还没拿到分数时 / 打完后几分钟内（等结算）
         const double RetryEvery = 3, GiveUpAfter = 600, AliveEvery = 2, LostAfter = 6;
@@ -211,6 +211,7 @@ namespace ForNet
 
         public RankClient(string dir)
         {
+            dirNet = dir;
             keyPath = Path.Combine(dir, "rank_key.txt");
             LoadKey();
         }
@@ -345,6 +346,8 @@ namespace ForNet
             if (active && !blocked && askedAt > lastFromServer && (now - askedAt).TotalSeconds > 6)
                 Error = NoAnswer();
             Track(s, now);
+            TowerTick();
+            LevelTick(now);
             foreach (var p in pend.ToArray())
             {
                 if (now > p.Until && p.Kind == "fp") { pend.Remove(p); continue; }     // §210 旧服务端不认 RFP：不吵
@@ -380,6 +383,7 @@ namespace ForNet
                 var lines = text.Split('\n');
                 var f = lines[0].Split('|');
                 if (f.Length < 2 || f[0] != "PBZS") continue;
+                if (f[1].StartsWith("RV") && LevelReceive(f, lines, text)) continue;      // 登楼自定义关卡（Levels.cs）
                 switch (f[1])
                 {
                     case "RME":       // RME|pid|分数|名次|胜|负|称号|赛季
@@ -478,9 +482,12 @@ namespace ForNet
                         for (int i = 1; i < lines.Length; i++)
                         {
                             var p = lines[i].Split('\t');
-                            if (p.Length >= 9) ChalRows.Add(p);
+                            if (p.Length >= 9) ChalRows.Add(p);     // 登楼的榜 12-24 起 11 列：束缚编号、折算分 × 100
                         }
+                        chalMine = f.Length >= 13 && f[10] == "b1" ? f[11] + "|" + f[12] : "";
+                        if (f.Length >= 11 && f[10] == "b1") bindOkFor = serverText ?? "";     // 12-24 这台认登楼的束缚
                         PublishChal();
+                        TowerReply(f.Length >= 10 ? f[9] : "");
                         break;
                     case "RWHOIS":    // RWHOIS|pid|昵称|分数|名次|称号
                         if (f.Length >= 7) { who[f[2]] = new[] { f[3], f[4], f[5], f[6] }; Host.Reply("_who_" + f[2], f[6]); }
@@ -513,14 +520,28 @@ namespace ForNet
         }
 
         // 12-11 里武林挑战：交一局的战绩（签名、收到 RACK 前每 3 秒重发，最多 10 分钟）
-        public void SubmitChallenge(string sc, string b, string e, string m, string sec, string lv, string k = "1", string mate = "", string mateNick = "", string rid = "")
+        public void SubmitChallenge(string sc, string b, string e, string m, string sec, string lv, string k = "1", string mate = "", string mateNick = "", string rid = "", string bind = "")
         {
             Func<string, string> num = x => { long v; return long.TryParse((x ?? "").Trim(), out v) && v >= 0 ? v.ToString() : "0"; };
             var rb = new byte[6];
             RandomNumberGenerator.Fill(rb);
             var run = Hex(rb);
             var kk = (k ?? "").Trim();
-            var board = kk == "2" ? "c2" : kk == "3" ? "c66" : "c";     // 12-11 双人榜 = c2；12-21 六十六天榜 = c66（旧服务器不看这一项，照旧进单人榜）     // 12-11 双人榜 = c2（旧服务器不看这一项，照旧进单人榜）
+            // 12-23 登楼：k=4 单人 tw / 5 双人 tw2（挑战）/ 6 br / 7 br2（Boss Rush）。旧服务器不认，会当成里武林挑战单人榜记下来 → 先问一次榜，服务器回的榜号对得上才交
+            bool rush = kk == "6" || kk == "7";
+            // 12-24 带束缚的（bind = 编号）：服务器回过 b1 才交，不认束缚的服务器会把它当没带的记下来
+            int bd; if (!int.TryParse((bind ?? "").Trim(), out bd) || bd < 0 || bd > 511 || !(kk == "4" || kk == "5" || rush)) bd = 0;
+            if ((kk == "4" || kk == "5" || rush) && (!TowerOk(rush) || bd > 0 && !BindOk()))
+            {
+                towerPend = () => SubmitChallenge(sc, b, e, m, sec, lv, k, mate, mateNick, rid, bind);
+                towerBind = bd > 0;
+                towerAsk = int.Parse(kk);
+                RequestChalTop(1, towerAsk);
+                towerTry = 1; towerAt = DateTime.UtcNow;
+                return;
+            }
+            var board = kk == "4" ? "tw" : kk == "5" ? "tw2" : kk == "6" ? "br" : kk == "7" ? "br2" : kk == "2" ? "c2" : kk == "3" ? "c66" : "c";     // 12-11 双人榜 = c2；12-21 六十六天榜 = c66（旧服务器不看这一项，照旧进单人榜）     // 12-11 双人榜 = c2（旧服务器不看这一项，照旧进单人榜）
+            if (bd > 0) board += ":" + bd;
             // 12-11 用户"双人榜一队一行"：双人榜多带一项队友 = <排位身份>~<昵称>（服务器按两人记一行；新服务器按字段数认，旧客户端照旧 12 项）
             var mp = System.Text.RegularExpressions.Regex.IsMatch(mate ?? "", "^[0-9a-fA-F]{1,16}$") ? mate : "";
             var mn = System.Text.RegularExpressions.Regex.Replace(mateNick ?? "", "[|~\t\r\n]", " ").Trim();
@@ -528,17 +549,54 @@ namespace ForNet
             var rd = System.Text.RegularExpressions.Regex.IsMatch(rid ?? "", "^[0-9a-fA-F]{1,16}$") ? rid : "";
             if (board == "c66" && rd.Length > 0)      // 12-21 六十六天一局会交好几次（倒下 / 弃权 / 离开）：带这局的编号，服务器按它数局数
                 Queue("chal", run, "c", "RCHAL", Pid, "", run, board, num(sc), num(b), num(e), num(m), num(sec), num(lv), "r~" + rd);
-            else if (board == "c2" && (mp.Length > 0 || mn.Length > 0))
+            else if ((board == "c2" || kk == "5" || kk == "7") && (mp.Length > 0 || mn.Length > 0))
                 Queue("chal", run, "c", "RCHAL", Pid, "", run, board, num(sc), num(b), num(e), num(m), num(sec), num(lv), mp + "~" + mn);
             else
                 Queue("chal", run, "c", "RCHAL", Pid, "", run, board, num(sc), num(b), num(e), num(m), num(sec), num(lv));
-            Log(L.T("里武林挑战战绩已提交：", "Challenge result submitted: ") + num(sc) + " / " + num(b) + " / " + num(e) + " / " + num(m));
+            Log((board.StartsWith("tw") || rush ? L.T("登楼战绩已提交：", "Tower result submitted: ") : L.T("里武林挑战战绩已提交：", "Challenge result submitted: ")) + num(sc) + " / " + num(b) + " / " + num(e) + " / " + num(m));
+        }
+
+        // 12-23 登楼的榜：服务器认不认（回话第 8 项 = 榜号），没确认前战绩先压着；5 秒没回再问，最多 24 次
+        string towerOkFor = "", rushOkFor = "";      // 换了服务器要重新问；Boss Rush 的榜（6 / 7）比挑战的晚加，分开认
+        bool TowerOk(bool rush) { var x = rush ? rushOkFor : towerOkFor; return x.Length > 0 && x == (serverText ?? ""); }
+        string bindOkFor = "", chalMine = "";
+        bool BindOk() { return bindOkFor.Length > 0 && bindOkFor == (serverText ?? ""); }
+        bool towerBind;      // 压着的那局带了束缚
+        Action towerPend;
+        int towerAsk = 4, towerTry, bindNo;
+        DateTime towerAt;
+        void TowerReply(string board)
+        {
+            if (board == "4" || board == "5") towerOkFor = serverText ?? "";
+            if (board == "6" || board == "7") towerOkFor = rushOkFor = serverText ?? "";
+            var p = towerPend;
+            if (p == null) return;
+            if (TowerOk(towerAsk >= 6) && (!towerBind || BindOk())) { towerPend = null; p(); }
+            else if (TowerOk(towerAsk >= 6))
+            {
+                towerPend = null;
+                Log(L.T("这台服务器版本旧，不认登楼的束缚，战绩没交", "This server is too old for Tower vows; result not submitted"));
+                Host.Reply("cbno", (++bindNo).ToString());
+            }
+            else if (board == "" || board == "1")
+            {
+                if ((DateTime.UtcNow - towerAt).TotalSeconds > 5) return;
+                towerPend = null;
+                Log(L.T("这台服务器版本旧，没有登楼的榜，战绩没交", "This server is too old for the Tower board; result not submitted"));
+            }
+        }
+        void TowerTick()
+        {
+            if (towerPend == null || (DateTime.UtcNow - towerAt).TotalSeconds < 5) return;
+            if (towerTry >= 24) { towerPend = null; Log(L.T("服务器一直没回应，登楼战绩没交", "No reply from the server; Tower result not submitted")); return; }
+            towerTry++; towerAt = DateTime.UtcNow;
+            RequestChalTop(1, towerAsk);
         }
 
         public void RequestChalTop(int page, int board = 1)
         {
             if (page < 1) page = 1;
-            Raw("PBZS|RCTOP|" + page + "|" + Pid + "|" + (board == 2 ? "2" : board == 3 ? "3" : "1"));
+            Raw("PBZS|RCTOP|" + page + "|" + Pid + "|" + (board >= 2 && board <= 7 ? board.ToString() : "1"));
         }
 
         // 挑战排行榜走普通回话键（不带 _，基底原样写进 lobby.txt 的 x.ranked.<键>），不经基底的排位 API
@@ -546,9 +604,10 @@ namespace ForNet
         {
             Action<string, string> put = (k, v) => Host.Reply(k, (v ?? "").Replace("\r", " ").Replace("\n", " "));
             put("ctop", ChalHead);
+            put("ctbd", chalMine);      // 12-24 我那条的 束缚|折算分×100；空 = 这台服务器不认束缚
             put("ctn", ChalRows.Count.ToString());
             for (int i = 0; i < 10; i++)
-                put("ct" + (i + 1), i < ChalRows.Count ? string.Join("|", ChalRows[i], 0, 9).Replace("\t", " ") : "");
+                put("ct" + (i + 1), i < ChalRows.Count ? string.Join("|", ChalRows[i], 0, Math.Min(11, ChalRows[i].Length)).Replace("\t", " ") : "");
         }
 
         public void RequestTop(int page)
@@ -683,6 +742,7 @@ namespace ForNet
             Action<string, string> raw = (k, v) => Host.Reply("_" + k, (v ?? "").Replace("\r", " ").Replace("\n", " "));
             Host.Reply("_sup", Support.ToString());
             raw("rkpid", Pid);
+            Host.Reply("pid", Pid ?? "");      // 12-23 不带 _ = 任何联机方式都进 lobby.txt（x.ranked.pid）：rkpid 只有武林盟主方式才写，双人榜在服务器大厅拿不到身份 → 一队记成两行
             raw("rkrules", Rules);
             raw("rkme", Me);
             raw("rkvoid", Voids);

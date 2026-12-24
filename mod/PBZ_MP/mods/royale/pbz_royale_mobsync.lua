@@ -297,7 +297,19 @@ local function dropLocal(id, retire, park)
     if not l then return end
     if l.addr then BOX__.byAddr[l.addr] = nil end
     BOX__.locals[id] = nil
+    if l.follow and env.engine.followEnd then pcall(env.engine.followEnd, l.a, l) end      -- 12-23 替身每帧跟着走的：先把根运动还回去再藏 / 判死
     if l.h and env.bossEngine then      -- Boss：引擎句柄（占用表 / 锁血 GE 由它清）
+        if retire and env.bossEngine.die and l.a and alive(l.a) then      -- 12-23：先走游戏自己的死法，尸体和小怪一样过 CORPSE_SEC 秒收
+            local fn = l.fname or fnameOf(l.a)
+            local okC, okD, why = pcall(env.bossEngine.die, l.h)
+            if okC and okD then
+                BOX__.corpses[#BOX__.corpses + 1] = { a = l.a, at = t(), addr = l.addr, fname = fn }
+                if l.addr then BOX__.corpseAddr[l.addr] = true end
+                log("庞镇生存（怪物）：#%d Boss 走游戏自己的死亡（尸体 %.0f 秒后收）", id, MS.CORPSE_SEC)
+                return
+            end
+            log("庞镇生存（怪物）：#%d Boss 没走游戏的死亡（%s），照旧当场收掉", id, tostring(okC and why or okD))
+        end
         if retire and env.bossEngine.retire then pcall(env.bossEngine.retire, l.h)
         elseif park and env.bossEngine.park and not l.h.guardPending then pcall(env.bossEngine.park, l.h)
         else pcall(env.bossEngine.despawn, l.h) end
@@ -338,6 +350,11 @@ local function claim(d, why)      -- 我来当主人：下一代
     d.gen, d.owner, d.heardAt = d.gen + 1, pid(), t()
     BOX__.ownQ[#BOX__.ownQ + 1] = ownString(d)
 end
+function MS.resync()      -- 12-23 换了房主：编号换了，中间那一下发的认领可能被丢 → 我管着的怪再报一遍（同一代，重复无害）
+    for _, d in pairs(BOX__.defs) do
+        if d.owner == pid() and not d.dead and not d.placeholder then BOX__.ownQ[#BOX__.ownQ + 1] = ownString(d) end
+    end
+end
 local function release(id, why)      -- 我是主人：交还（同一代、带最后位置）
     local d, l = BOX__.defs[id], BOX__.locals[id]
     if not d or d.owner ~= pid() then return end
@@ -357,13 +374,14 @@ local function addDef(d)
     local old = BOX__.defs[d.id]
     if old and old.placeholder then      -- 死讯先到（消息乱序）：补上名单内容，但不复活
         for k, v in pairs(d) do if k ~= "frac" and k ~= "owner" and k ~= "gen" then old[k] = v end end
-        old.placeholder = nil
+        old.placeholder, old.knownAt = nil, t()
         if old.boss or old.comp then MS.bossVer = MS.bossVer + 1 end      -- 12-21 Boss 名单 / 生死变了的计数（里武林状态行按它重算）
         if old.dead and old.comp and MS.groupSettle then MS.groupSettle(old) end      -- 主 Boss 的在补完同伴后（addCompanions）结算
         return old
     end
     if old then return old end
     d.frac, d.owner, d.gen = MS.FRAC, 0, 0
+    d.knownAt = t()      -- 我这台什么时候知道有它的（MS.groupSettle：补名单补来的死 Boss 不给奖励）
     d.hx, d.hy, d.hz = d.x, d.y, d.z      -- 出生点（脱战没人接手时回这里）
     BOX__.defs[d.id] = d
     if d.boss or d.comp then MS.bossVer = MS.bossVer + 1 end
@@ -602,6 +620,7 @@ function MS.groupDead(main)
     return true
 end
 -- 一个成员倒了：全倒了才结算一次。掉落给打倒主 Boss 的人（各台都知道、和消息先后无关，不会两台都给或都不给）
+MS.DOWN_KNOWN = 5.0
 function MS.groupSettle(d)
     local main = d.comp and BOX__.defs[d.parent] or d
     if not main or main.placeholder or main.comp then return end
@@ -616,6 +635,11 @@ function MS.groupSettle(d)
     end
     if main.groupDone then return end
     main.groupDone = true
+    -- 12-23 每台都知道一次"这个 Boss 打完了"（不管谁打死的）。中途进来 / 回来的人一次补来的旧死讯不算：那种是刚知道有它就已经死了
+    if env.onBossDown and t() - (main.knownAt or t()) >= MS.DOWN_KNOWN then
+        local ok, err = pcall(env.onBossDown, { id = main.id, stage = main.stage, name = nameOf(main), killer = main.killer })
+        if not ok then log("!! 庞镇生存（Boss）：打完的通知出错 %s", tostring(err)) end
+    end
     if #members > 0 then
         log("庞镇生存（Boss）：#%d %s 和 %d 个同伴都倒了，掉落给打倒主 Boss 的 %s 号", main.id, nameOf(main), #members, tostring(main.killer))
     end

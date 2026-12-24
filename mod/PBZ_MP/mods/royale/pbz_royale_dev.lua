@@ -589,6 +589,9 @@ function ROY.makeMobSync(engine)
         spawnChance = function() return ROY.chanceP() end,      -- 12-03 每个点刷几成（%，各台一样）
         level = function(sec) return ROY.mobLevel(sec) end,
         bossLevel = function(stage) return ROY.bossStageLevel(stage) end,
+        bossHpMul = function() return ROY.bossHpMul and ROY.bossHpMul() or nil end,      -- 12-23 挑战的 Boss 等级血量倍数；nil = 照旧
+        ease = function() return ROY.easeMul and ROY.easeMul() or nil end,      -- 12-24 挑战难度：小怪 / 精英的血乘多少（Boss 的已经算在 bossHpMul 里）；nil = 不动
+        bossLv1 = TIER and TIER.bossLv1 or nil,      -- 12-23 个别 Boss 压 1 级攻击底数（竹林左殇）
         onBossLoad = function(rec, ms) ROY.noteBossLoad(rec, ms) end,      -- 12-03 记 Boss 读一次多久（最慢的先读）
         spreadOk = function(name) return heavyOk(name) end,      -- 12-03 定时活儿一帧一项（和门 / 钟 / 自带怪扫描共用名额）
         note = function(k, ms) if mp and mp.profNote then mp.profNote(k, ms) end end,      -- 12-03 慢帧统计子项
@@ -622,6 +625,7 @@ function ROY.makeMobSync(engine)
             return okL and v or nil
         end,
         onKill = function(info) return ROY.onMobKill(info) end,
+        onBossDown = function(info) if ROY.CORPSE and ROY.CORPSE.bossDown then ROY.CORPSE.bossDown(info) end end,      -- 12-23 挑战：兵器 +1 / +2
     })
 end
 -- §492 打怪补回（12-01 用户选方案 B）：§492 交手中直接改子弹数据的扣血倍率（BDSEG），改的是本机共用的资产——对手替身打我用它，

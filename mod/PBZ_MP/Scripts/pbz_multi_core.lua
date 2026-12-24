@@ -35,16 +35,19 @@ BOX__.DUEL = nil
 -- 停用 / 没装那个 mod 时 MODEX.defs 里没有它，下面每个挂接点都退回内置玩法的老路。
 -- ext = def.make(ctx, mpBase) 的返回值，下面的字段 / 函数都可选：
 --   标志（ext.flags 表里，免得和玩法自己的字段撞名）  detached      换图 / 没有同图替身时也自己推进（发包循环里跑规则、换图不收场、别的图也收房主状态）
---         epoch         每局一个局级 epoch（mry= / pidepoch=）：同 mid 换房 / 换房主不继承旧局
+--         epoch         每局一个局级 epoch（mry= / pidepoch=）：同 mid 换房不继承旧局；换房主换成 <原 epoch>__h…，玩法按 mpBase.baseEpoch 认同一局、接着打
 --         personalClock 没有公共倒计时 / 拉回 / 按规则收场，玩法自己结算（ext 调 mpBase.finishMatch）
 --         selfPlace     开局不按场地站位（玩法自己放人）；noRank 结束不弹排名；noAi 不带本地 AI；noTeams 固定各自为战
 --         noField       不要场地增益 / 围攻保护（noTeams 也带这个效果；要分队但不要场地增益的玩法用它）
 --         midJoin       对局中房主批准新进房的非观众参加（名额 capacity()）
+--         rejoin        对局中退出的人再进房，还他原来的名额（MP.seatOf）；玩法另给 canReturn(老编号) / onSeat(新编号, 老编号)，只在房主那台调
 --         solo          上场 1 人也能开局（默认至少 2 人）
 --   数值  lives / tl（开局固定值）、title = { zh, en }（玩法名）、label = { zh, en }（"玩法设置…"那行的摘要）
 --   函数  active() canStart() capacity() spawnPlan(pids) onFight(tn) step(tn) onStop(why) onMapLoad()
 --         onSelfDeath(killer) onSurrender() onChat(rest) uiWant() fighting() travelF1() holdTravel()
 --         hudRows(tn) panel(items, T)
+--         onF1(tn)      对局中按 F1 先问它，返回 true = 它用掉了（登楼：休息层准备）；noQuit() = 这时小界面不画"弃权"按钮；
+--         selfLock()    返回 false = 这时不给自己挂锁血（12-23）
 --         tagRange(pid) 别人头顶名字 / 血条在多少米内才显示（nil = 不限；12-01 庞镇：非榜首 10 米）
 --         teamMode()    开局（房主 F1）时问分队方式："all" 全员一队（RULE.teams = 1、每人 teamOf = 1、RULE.teamAll = true，
 --                       同队阵营 = 互相打不到）/ "none" 各自为战 / nil 按房间的分队设置（noTeams 时一律各自为战）

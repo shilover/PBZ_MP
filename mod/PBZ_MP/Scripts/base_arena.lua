@@ -348,7 +348,7 @@ end
 -- 正在传送只看 ST.travel（到了 / 超时由冻结那边清）。12-22 以前另外按"同一张图 120 秒内"挡：同图来回（联机大厅 ↔ 悲泣溪谷、
 -- 房间里同图追房主）到了以后 2 分钟里再点都是"已经在前往了"（用户截图）
 MAPGO.DIRTY_EN = {      -- MAPGO.dirty 的原因给玩家看的英文
-    ["对局中"] = "YOU ARE IN A MATCH", ["标准数值的临时配装 / 属性还没还原"] = "TEMPORARY STATS ARE NOT RESTORED YET",
+    ["对局中"] = "YOU ARE IN A MATCH", ["正在切回你的存档"] = "YOUR SAVE IS STILL BEING RESTORED", ["标准数值的临时配装 / 属性还没还原"] = "TEMPORARY STATS ARE NOT RESTORED YET",
     ["对局难度还没还原"] = "MATCH DIFFICULTY IS NOT RESTORED YET", ["饰品的临时改动还没还原"] = "TEMPORARY ACCESSORY CHANGES ARE NOT RESTORED YET",
     ["开局精纯杀气 / 暗源还没还原"] = "MATCH RESOURCES ARE NOT RESTORED YET", ["锁血还挂着"] = "HEALTH IS STILL LOCKED",
     ["游戏正在强制配装中"] = "THE GAME IS FORCING A LOADOUT",
@@ -480,6 +480,7 @@ end
 -- 锁血、观战中、游戏自己在强制配装中。返回原因；nil = 干净
 function MAPGO.dirty()
     if MATCH.role then return "对局中" end
+    if BASEHOOK.mp and BASEHOOK.mp.busy and BASEHOOK.mp.busy() then return "正在切回你的存档" end      -- 12-24 扩展玩法收尾时还在写存档
     if STD.saved or STD.veto then return "标准数值的临时配装 / 属性还没还原" end
     -- §266 原来只要进了整场否决存档（DIF.veto）或记过难度（DIF.saved，哪怕一项没改）就算没还原。12-02 用户截图：里武林
     -- 庞镇存档被拒 → 这局观战的人留在真实存档里，否决存档整场挂着，"前往房主所在地图" / F1 两次全被拦（日志一直
@@ -974,13 +975,6 @@ local netModeName, netRouteName, clipText, lobbyAlive = UI.netModeName, UI.netRo
 local netuiRead, netuiCmd, netuiLaunch, netuiStarting, netuiEnsure, netuiMode = UI.netuiRead, UI.netuiCmd, UI.netuiLaunch, UI.netuiStarting, UI.netuiEnsure, UI.netuiMode
 -- M2 段的解说房间规则（NET.roomRules）从这里拿 lobby.txt：照 netuiRead 的节流（面板关着 1 秒读一次），不额外读盘。排位的在 pbz_ranked.lua 自己读
 NET.lobby = function() return netuiRead(now()) end
-UI.onLobby = function(kv)
-    local m = kv and kv.mode
-    if m and m ~= "" and m ~= NET.svMode and NET.svDefApply then
-        NET.svMode = m
-        NET.svDefApply(m == "server")
-    end
-end
 
 -- ---- v0.18.6 游戏内输入框（用户 2026-11-04："所有操作都可以在游戏内实现"）：输入地址 / 昵称 / 端口不再弹联机窗口。
 -- F3b-2（docs/FORNET_SPLIT.md）：输入框整段搬到 fornet_ui.lua（和鼠标面板 GUI 一起）；这里只取别名，行为一字不差

@@ -387,7 +387,7 @@ function DUEL.onPacket(t, tn)
             hp = tonumber(t.hp),
             hpm = tonumber(t.hpm),
             mpd = t.mpd,
-            nm = t.nm,
+            nm = t.nm and WORDS and WORDS.mask(t.nm) or t.nm,
         }
         -- §307 D5：对手本回合掉的血（旧版没有 dtk= → 这个表里就没有）
         if t.dtk and t.dtk ~= "" then

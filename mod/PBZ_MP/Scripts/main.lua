@@ -21,7 +21,7 @@
 
 local UEHelpers = require("UEHelpers")
 
-local VERSION = "0.36.02"
+local VERSION = "0.36.03"
 local TAG = "[PBZ_MP] "
 -- v0.14.0：所有文件都放在模组自己的目录（…/Mods/PBZ_MP/），不再写死本机的游戏路径，别人的电脑上也能用。
 -- 从本脚本的路径推出模组目录（脚本在 PBZ_MP/Scripts/main.lua）；拿不到时退回 UE4SS 的工作目录（游戏 exe 所在的 platform/steam）下的相对路径
@@ -310,6 +310,8 @@ BASEPARTS.part("base_world", { out = out, ST = ST, G = G, now = function(...) re
 BASEPARTS.part("base_cam", { out = out, ST = ST, G = G, LO = G.LO, getP1 = getP1, valid = valid, now = function(...) return now(...) end })
 -- 12-08 §522 包 3：替身池 / Boss 血条认领 / 头顶条 / 低血补满 / 连按两次 / 跟到房主 / 名单（PUPPOOL / BARCLAIM / OHTAG / ROOMKEEP / PRESS2 / FOLLOWHOST / ROSTER，base_room.lua）
 BASEPARTS.part("base_room", { out = out, G = G, valid = valid, now = function(...) return now(...) end })
+-- 12-24 名字屏蔽词（WORDS，base_words.lua）：别人起的名字显示前过一遍
+BASEPARTS.part("base_words", { out = out, data = function() return BASEPARTS.file("base_words_data") end })
 -- 12-08 §523 包 4：剩余时间 m:ss / 角度折算、脱困"恢复操作"（TOOLS / CTRLFIX，base_tools.lua）
 BASEPARTS.part("base_tools", { G = G, getP1 = function(...) return getP1(...) end, valid = valid })
 
@@ -441,6 +443,7 @@ local netuiStatus, netuiRows, BG_DOWN, BG_HOVER, BG_NONE, BG_OFF, BG_ROW, BG_SEL
     netuiFlash = netuiFlash, netuiTargets = netuiTargets, perPage = perPage, roomOpen = roomOpen,
     roomPages = roomPages,
 })
+UI.onLobby = WORDS and WORDS.lobby      -- 12-24 屏蔽词：联机程序给的对手名 / 房间名 / 最近 / 好友 / 黑名单，读进来就换
 -- ↓ §112 快捷语 / 面板拖动条 / §85 AI 开房等真人 / 探针 搬到 base_chatui.lua（拆分大文件，docs/SPLIT_FILES.md）
 local netuiKey, matchStep, saveArena, medProbe, shareProbe, swapTest, respawnRecover, medProbe2, uiWord = BASEPARTS.part("base_chatui", {
     VERSION = VERSION, NET_DIR = NET_DIR, ST = ST, NET = NET,
@@ -1188,6 +1191,8 @@ if FORNET then
             addConsent = function(d, owner) return BASEUI.addConsent(owner or "?", d) end,  -- 11-14：玩法 mod 自己的同意项（manifest 也写 consent=@<键>）
             addRoomTag = function(m, zh, en) return BASEUI.addRoomTag(m, zh, en) end,       -- 往多人房加玩法的 mod：房间列表里的玩法标签 [xx]
             go = function(pageId) return BASEUI.go(pageId) end,                            -- 翻到某页（加在首页 / 系统设置的行用它进自己的页）
+            ask = function(...) return BASEUI.ask(...) end,                                -- 弹输入框：ask(kind, 提示, 预填, 灰字, fn)
+            host = function(mode, preset, size) return BASEUI.host(mode, preset, size) end,      -- 按这个玩法开房
             T = function(zh, en) local X = EXTCTX; return (X and X.T) and X.T(zh, en) or zh end,
             cmd = function(c, extra) local X = EXTCTX; if X and X.netuiCmd then return X.netuiCmd(c, extra) end end,
             flash = function(s) local X = EXTCTX; if X and X.netuiFlash then return X.netuiFlash(s) end end,

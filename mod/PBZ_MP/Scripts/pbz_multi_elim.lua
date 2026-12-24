@@ -103,7 +103,73 @@ function MODEX.freshEpoch()
     return string.format("%x_%x_%x_%x", os.time(), math.floor((now() % 1000000) * 1000000),
         MODEX.seq, math.random(0, 2147483647))
 end
+-- 12-23 用户"里武林房主退出也改成接着打"：接任的房主还是换一个新 epoch（联机程序 / 大厅服务器要看到新的才肯再放人进房，
+-- 旧房主的迟到包也照旧作废），但前半段沿用原来的：<原 epoch>__h<接任者>x<第几个>。玩法按前半段（MODEX.baseEpoch）认是不是同一局
+function MODEX.baseEpoch(epoch)
+    if type(epoch) ~= "string" then return nil end
+    return epoch:match("^(.-)__h%d+x%d+$") or epoch
+end
+function MODEX.handEpoch(old)
+    local base = MODEX.validEpoch(old) and MODEX.baseEpoch(old) or nil
+    if not base then return MODEX.freshEpoch() end
+    MODEX.seq = MODEX.seq + 1
+    local e = string.format("%s__h%dx%d", base, tonumber(myPid()) or 0, MODEX.seq)
+    return MODEX.validEpoch(e) and e ~= old and e or MODEX.freshEpoch()
+end
+-- 12-23 用户"退出的人能回来接着打"：玩法带 flags.rejoin 时，退出（或掉线、重开游戏）的人再进房，房主认出是同一个人就把他原来的名额还给他。
+-- 认人：状态包 mtk= 安装号（net\uid.txt，联机程序本来就发给房里的人）的摘要；每台都记着谁是哪个，换了房主也认得
+local seatMine
+function MODEX.seatKey()
+    if seatMine then return seatMine end
+    local id
+    pcall(function()
+        local f = io.open((ctx.mpFile:gsub("mp%.txt$", "uid.txt")), "r")
+        if f then id = f:read("l"); f:close() end
+    end)
+    if type(id) ~= "string" or #id < 8 then id = string.format("%x:%x", os.time(), math.random(0, 2147483647)) end      -- 读不到：这次开着游戏期间照样认得
+    local a, b = 7, 13
+    for i = 1, #id do a, b = (a * 31 + id:byte(i)) % 4294967296, (b * 131 + id:byte(i)) % 65536 end
+    seatMine = string.format("%08x%04x", a, b)
+    return seatMine
+end
+-- 房主：新来的 pid 是不是这一局里谁回来了。返回 老编号, "back" 可以还他 / "wait" 老编号还没从房间里消失 / "out" 他这局已经出局
+function MP.seatOf(pid, tn)
+    local keys = RULE.seatKey or {}
+    local key = keys[pid]
+    if not key or RULE.parts[pid] then return nil end
+    local here = {}
+    for _, m in ipairs(MP.members()) do here[m.pid] = true end
+    for old in pairs(RULE.parts) do
+        if old ~= pid and keys[old] == key then
+            if here[old] then
+                RULE.seatWait = RULE.seatWait or {}
+                RULE.seatWait[pid] = RULE.seatWait[pid] or tn
+                if tn - RULE.seatWait[pid] < 20.0 then return old, "wait" end
+                return nil      -- 两台机器的安装号一样（整个文件夹拷过去的）：当两个人
+            end
+            local x = MODEX.of()
+            local ok, can = pcall(function() return not (x and x.canReturn) or x.canReturn(old) end)
+            return old, ok and can and "back" or "out"
+        end
+    end
+end
+function MP.seatSwap(new, old)
+    RULE.parts[old], RULE.parts[new] = nil, true
+    RULE.stats = RULE.stats or {}
+    RULE.stats[new], RULE.stats[old] = RULE.stats[old] or { k = 0, d = 0 }, nil
+    if RULE.teamOf then RULE.teamOf[new], RULE.teamOf[old] = RULE.teamOf[old], nil end
+    if RULE.leftSet then RULE.leftSet[old] = nil end
+    for i = #(RULE.outOrder or {}), 1, -1 do if RULE.outOrder[i] == old then table.remove(RULE.outOrder, i) end end
+    updatePuppetFactions()
+    out("%s：%d 号就是刚才退出的 %d 号，名额还给他，接着打", MP.modeTitle(RULE.mode), new, old)
+    local x = MODEX.of()
+    if x and x.onSeat then
+        local ok, err = pcall(x.onSeat, new, old)
+        if not ok then out("!! 多人：接回名额后玩法出错 %s", tostring(err)) end
+    end
+end
 function MODEX.setEpoch(epoch)
+    if epoch then RULE.epochBase = MODEX.baseEpoch(epoch) end      -- 换房主中间那一下 epoch 是 nil，这个留着认"还是同一局"；回自由活动才清
     if RULE.modeEpoch and RULE.modeEpoch ~= epoch then MODEX.retired[RULE.modeEpoch] = true end
     if RULE.modeEpoch ~= epoch then RULE.fullNotified = {} end
     RULE.modeEpoch = epoch
@@ -149,6 +215,8 @@ function MP.quitKind()
         return isHost() and "cancel" or nil
     end
     if RULE.st == "idle" or RULE.st == "end" then return nil end
+    local xq = MODEX.cur()
+    if xq and xq.noQuit and xq.noQuit() then return nil end      -- 12-23 这时 F1 归玩法自己用（登楼的休息层）
     local R = MP.RDY
     if isHost() and not (R and R.active() and R.live()) then return "cancel" end
     return RULE.st == "fight" and part(me) and RULE.mode ~= "score" and RULE.my ~= 2 and "forfeit" or nil
@@ -282,8 +350,31 @@ local function syncAiCmd(forceN)
     ctx.cmd("mpai", "n=" .. tostring(n) .. "\n")
 end
 
+-- 12-11 玩法固定房间人数（里武林挑战 / 登楼 = 2）：房主改成这个数并通知联机程序（只改内存），切走时换回原来的。
+-- 12-23 以前只在打开"玩法设置"那页时做 → 新图形界面开的房一直是原来的人数；现在发房间标签时（当上房主 / 换玩法）也做
+function MP.applyFixedSize()
+    local xf = MODEX.of(MP.cfg.mode)
+    local okf, n = pcall(function() return xf and xf.fixedSize and xf.fixedSize() end)
+    local fixedN = okf and tonumber(n) or nil
+    -- 12-23 对局中只改成固定人数、不换回：房主在对局中退出，接任的人自己存的是 4 / 6 人，房间会变成 1/4，外人能挤进来
+    if isHost() and (fixedN or not inMatch()) then
+        if fixedN and MP.cfg.size ~= fixedN then
+            MP.sizeBeforeFixed = MP.sizeBeforeFixed or MP.cfg.size
+            MP.cfg.size = fixedN
+            if ctx.cmd then ctx.cmd("mpsize", "n=" .. tostring(fixedN) .. "\n") end
+            out("多人房：玩法固定房间人数 %d", fixedN)
+        elseif not fixedN and MP.sizeBeforeFixed then
+            MP.cfg.size, MP.sizeBeforeFixed = MP.sizeBeforeFixed, nil
+            if ctx.cmd then ctx.cmd("mpsize", "n=" .. tostring(MP.cfg.size) .. "\n") end
+            out("多人房：房间人数换回 %d", MP.cfg.size)
+        end
+    end
+    return fixedN
+end
+
 local function notifyMpTag()
     if ctx.cmd and isHost() then
+        MP.applyFixedSize()
         -- 对局中按这局的规则；没开打时按面板当前设置（RULE.mode / teams 开局才写）
         local isD = BOX__.DUEL and BOX__.DUEL.isDuel()
         local live = inMatch() or (isD and BOX__.DUEL.inMatch())
@@ -345,7 +436,7 @@ end
 function MP.roomSize() return MP.cfg.size end
 -- 12-02 用户"点创建房间先弹出模式，排序 1v1 / 里武林 / 淘汰 / 积分，选哪个开的房就默认是哪个"：
 -- 开房前的玩法选择页（main.lua NETUI.page = "hostmode"）用这两个。没装 / 停用的扩展玩法不列；别的扩展玩法排在最后
-MP.HOST_ORDER = { "duel", "royale", "elim", "score" }
+MP.HOST_ORDER = { "duel", "tower", "royale", "elim", "score" }      -- 12-23 用户：登楼放 1v1 后面、里武林前面
 function MP.hostModes(T_)
     T_ = T_ or T
     local list, seen = {}, {}
@@ -421,11 +512,14 @@ function MP.quickEntries(T_)
     return list
 end
 -- 12-11 房间列表标题栏的按钮（面板 nav = "head"）：第一个提供钩子 headButton(T) → { label, act } 的玩法给（里武林 = 排行榜）
-function MP.headButton(T_)
+function MP.headButton(T_, only)      -- only = 只要这个玩法的（12-23 对战页每张玩法卡用自己的）
     T_ = T_ or T
     local order = {}
-    for _, m in ipairs(MP.HOST_ORDER) do order[#order + 1] = m end
-    for _, m in ipairs(MP.MODES_GAME) do order[#order + 1] = m end
+    if only then order[1] = only
+    else
+        for _, m in ipairs(MP.HOST_ORDER) do order[#order + 1] = m end
+        for _, m in ipairs(MP.MODES_GAME) do order[#order + 1] = m end
+    end
     for _, m in ipairs(order) do
         local x = MP.modeKnown(m) and MODEX.of(m) or nil
         local hf = x and type(x.hooks) == "table" and x.hooks.headButton or nil

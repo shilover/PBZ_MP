@@ -197,13 +197,15 @@ DIFM = BASEPARTS.load("dif", { NET = NET, MATCH = MATCH, NET_DIR = NET_DIR, G = 
     out = function(...) return out(...) end, fileReadKV = function(...) return fileReadKV(...) end })
 
 -- §408 base_dif 已加载：盟主默认值（唯一真源 NET.RK_RULES → NET.RK_DEF）现在填进本文件前面占位的两处。
--- 服务器大厅房间默认（NET.SV_DEF）和禁用饰品默认名单（NET.ACCBAN_DEF / NET.ACCBAN_RK）都从同一份派生。
+-- 房间设置默认（NET.SV_DEF，所有联机方式）和禁用饰品默认名单（NET.ACCBAN_DEF / NET.ACCBAN_RK）都从同一份派生。
 NET.ACCBAN_DEF = NET.RK_DEF.accban or "BreakRegen,HealthResistance,MagicWeapon,SwitchEndure"
 NET.ACCBAN_RK = NET.ACCBAN_DEF
 NET.accBanCfg = NET.ACCBAN_DEF
 NET.SV_DEF.dm = NET.RK_DEF.dm
+NET.SV_DEF.bo, NET.SV_DEF.ab = NET.RK_DEF.bo, NET.RK_DEF.ab
 for _, k in ipairs(NET.FLAG_KEYS) do if NET.RK_DEF[k] ~= nil then NET.SV_DEF.flag[k] = NET.RK_DEF[k] end end
 for _, k in ipairs(NET.RES_KEYS) do if NET.RK_DEF[k] ~= nil then NET.SV_DEF.res[k] = NET.RK_DEF[k] end end
+NET.defFill()
 
 -- ============================================================ M3：判定结果回传
 -- 防守方判定（交接文档 §2 方案 C）：对方每出一招，本机开一个 JUDGE_WIN 秒的窗口看结果：

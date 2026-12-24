@@ -12,7 +12,7 @@ function MP.travelOnHostPkt(tn)
     local s = ses()
     local key = tostring(s and s.mpid) .. "|" .. tostring(s and s.mphost)
     if MP.travelKey ~= key then
-        MP.travelKey, MP.travelDone, MP.travelNagAt, MP.travelHostMap = key, nil, nil, nil
+        MP.travelKey, MP.travelDone, MP.travelNagAt, MP.travelHostMap, MP.travelNewAt = key, nil, nil, nil, tn
     end
     -- 12-02 用户："开战了应该要自动传的，观战也应该传"：以前只在进房后第一次收到房主包时自动传一次，之后（比如房主
     -- 去了庞镇开里武林）只挂"连按两次 F1"提示。现在每开一局（局号变了、倒计时 / 交手中）再自动传一次；
@@ -26,6 +26,14 @@ function MP.travelOnHostPkt(tn)
     end
     local tt = MP.travelTarget()
     if not tt then return end
+    -- 刚进房的第一包比"对局正在打"先处理到：还不知道在不在打（房主对局外才发 mpmo=）时先等 1 秒（12-23 17:23 双开：白传了一趟，多等一分钟）
+    if not inMatch() and not MP.hostIdleMode and not MP.myWatch and #MODEX.list > 0 and tn - (MP.travelNewAt or -1e9) < 1.0 then return end
+    -- 12-23 正等着房主接纳 / 还名额的人先等几秒再自动传：接纳了由玩法自己放人，不用先白传一趟
+    if inMatch() and not MP.myWatch and (MODEX.flag("midJoin") or MODEX.flag("rejoin")) and not part(myPid()) then
+        local hk = key .. "|" .. tostring(RULE.mid)
+        if MP.joinHoldKey ~= hk then MP.joinHoldKey, MP.joinHoldAt = hk, tn end
+        if tn - MP.joinHoldAt < 5.0 then return end
+    end
     local hostChangedMap = MP.travelHostMap ~= nil and MP.travelHostMap ~= tt.map
     MP.travelHostMap = tt.map
     local watchOnly = MP.myWatch
@@ -294,6 +302,8 @@ do
     -- 里武林拿的 mp 用到的字段一个没少（tests/test_share1208_p3.py 核对）
     local mpBase = {
         rule = RULE,
+        peerCap = function(pid, cap) return MP.peerCap(pid, cap) end,
+        traveling = function() return ctx.ST ~= nil and ctx.ST.travel ~= nil end,      -- 12-24 游戏传送 / 切图还没完：这时别存档、别读档
         tagRefresh = function() notifyMpTag() end,      -- 12-06 玩法设置变了（里武林 合作 / 时长 / 难度）重发房间标签
         -- 12-03 慢帧统计子项 / 发包帧（以前 royale 读 mp.ohPerf 这类读的是 mpBase，一直是 nil）
         profNote = ctx.profNote, isSendFrame = ctx.isSendFrame, ohPerf = MP.ohPerf,
@@ -406,6 +416,7 @@ do
             local s = NETP.side[pid]
             return s and tonumber(s.pst) or nil
         end,
+        baseEpoch = MODEX.baseEpoch,      -- 12-23 换房主后还是同一局：玩法按它认
         finishMatch = function(why)
             if not MP.inMp() or not isHost() or not MODEX.flag("personalClock") or RULE.st ~= "fight" then return false end
             RULE.rank = {}    -- 扩展玩法自己结算：没有击杀数 / 血量淘汰排名
@@ -622,6 +633,7 @@ do
         toast = function(zh, en) if ctx.notice then ctx.notice(T(zh, en), "", 2.5) end end,
         uiSync = function(why) mpUiSync(why) end,      -- §260 对决 / 多人的状态事件调
         uiWant = function() return MP.uiWant() end,
+        busy = function() return MP.modeBusy() end,      -- 12-24 扩展玩法还在收尾（切回存档）
     }
     MP.base = mpBase
     local mkDuel = ctx.loadDuel
@@ -667,6 +679,7 @@ end
 function MP.modeNames()
     local names = {}
     for _, x in ipairs(MODEX.list) do names[#names + 1] = x.name end
+    for _, x in ipairs(MODEX.list) do if x.caps then names[#names + 1] = x.caps end end      -- 12-24 玩法的新规则（MP.peerCap）；旧版当成没听过的玩法名，不碍事
     return table.concat(names, ",")
 end
 function MP.modeTitle(m, T_)
@@ -675,6 +688,11 @@ function MP.modeTitle(m, T_)
     local t = x and x.title
     if type(t) == "table" then return T_(t[1], t[2] or t[1]) end
     return tostring(m)
+end
+-- 对方那版玩法认不认某条新规则（玩法自己报的 caps，和 mxm= 一起发）
+function MP.peerCap(pid, cap)
+    local set = RULE.peerModes and RULE.peerModes[pid]
+    return MP.isAiPid(pid) or set ~= nil and set[cap] == true
 end
 -- 对方装没装这个扩展玩法（mxm=）；内置玩法 / AI 编号都算装了
 function MP.peerHasMode(pid, m)

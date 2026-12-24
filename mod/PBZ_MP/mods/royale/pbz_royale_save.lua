@@ -584,14 +584,18 @@ end
 
 S.ROYALE_LEVELS = { PBZ_Pangzhen_WP = true, PBZ_Houjie_WP = true }      -- 庞镇存档只会存在这两张图
 S.STAMP_TOL = 600      -- 庞镇存档比模组记下的新出多少秒以内照样认（12-01 用户"差距 10 分钟之类都可以接受"）
-function S.setChallenge(on)
+-- 12-23 登楼（mods/tower）：trial = { slot, level, pos = { level, X, Y, Z, yaw }, name, onLoaded } —— 和挑战模式同一条一次性流程
+-- （不保存、不备份、不碰庞镇存档，中途退出下次进游戏自动读回真实进度），只是槽里写的不是新号，而是真实进度的一份拷贝，出生点改成 pos
+function S.setChallenge(on, trial)
     S.challenge = on == true
-    S.ROYALE = S.challenge and S.CHALLENGE or S.ROYALE_MAIN
+    S.trial = S.challenge and type(trial) == "table" and trial or nil
+    S.ROYALE = S.trial and S.trial.slot or S.challenge and S.CHALLENGE or S.ROYALE_MAIN
 end
-function S.enter(why, challenge)
+function S.enter(why, challenge, trial)
+    if trial ~= nil then challenge = true end
     if S.busy then return false, T("正在切换存档", "Switching saves") end
     if S.state == "royale" then return false, T("已经是庞镇存档", "Already on the royale save") end
-    S.setChallenge(challenge)
+    S.setChallenge(challenge, trial)
     -- 12-11 挑战模式：不读旧的，每次都拼一个全新角色写进 S.CHALLENGE；庞镇存档的核对 / 备份恢复全跳过
     local roy = (not S.challenge) and S.summary(S.ROYALE) or nil
     if S.forceNew then roy = nil end      -- 玩家选了"重置庞镇存档"：不读旧的，开一个新号（存好后覆盖旧槽）
@@ -637,6 +641,7 @@ function S.enter(why, challenge)
         -- 连着 S.REAL_FALLBACK 次没存上：拿最新的自动存档当真实进度（state = real 时自动存档就是真实角色；对局里没有新进度可丢）
         S.realFails = (S.realFails or 0) + 1
         if S.realFails < S.REAL_FALLBACK or not S.realFromAutosave() then
+            if S.trial then S.setChallenge(false) end
             return false, T("存真实进度失败，没切换", "Could not save your progress; not switched")
         end
     end
@@ -655,11 +660,40 @@ function S.enter(why, challenge)
     writeState("royale")
     S.busy, S.busyAt, S.entered = "enter", os.time(), true
     S.prep = { roy = roy ~= nil, why = why, tries = 0, restore = restore }
-    if S.challenge then out("庞镇存档：挑战模式（%s），这局用一次性的新角色 %s，不保存", tostring(why), S.CHALLENGE) end
+    if S.trial then out("庞镇存档：临时存档（%s），用真实进度的拷贝 %s，不保存", tostring(why), S.ROYALE)
+    elseif S.challenge then out("庞镇存档：挑战模式（%s），这局用一次性的新角色 %s，不保存", tostring(why), S.CHALLENGE) end
     if o.notice then
-        if S.challenge then o.notice(T("挑战模式：全新角色", "CHALLENGE: FRESH CHARACTER"), T("不保存；你的进度已另存，结束自动换回", "Not saved; your progress is restored after"), 3.0)
+        if S.trial then o.notice(tostring(S.trial.name or T("临时存档", "TEMPORARY SAVE")), T("切到临时存档，你的进度已另存，结束自动换回", "Temporary save; your progress is restored after"), 3.0)
+        elseif S.challenge then o.notice(T("挑战模式：全新角色", "CHALLENGE: FRESH CHARACTER"), T("不保存；你的进度已另存，结束自动换回", "Not saved; your progress is restored after"), 3.0)
         else o.notice(T("切换到庞镇存档", "SWITCHING TO ROYALE SAVE"), T("你的进度已另存，这局结束自动换回", "Your progress is saved and restored after the match"), 3.0) end
     end
+    return true
+end
+-- 登楼的临时存档：真实进度原样拷一份，只改关卡和出生点
+function S.writeTrialCopy(why)
+    local tr = S.trial
+    local okW, err = pcall(function()
+        local str = STORY.trialCopyString(jsonOf(S.REAL), tr.pos, tr.mutate)
+        local r = UE.sub():ReplaceSaveString({ SaveSlotName = S.ROYALE, bSaveAdvanced = false, bShowSaveTip = false, Reason = 4 }, {}, str)
+        local rt
+        pcall(function() rt = r.ResultType end)
+        pcall(function() if rt == nil then rt = r:get().ResultType end end)
+        if rt ~= nil and rt ~= 0 then error("ReplaceSaveString " .. tostring(rt), 0) end
+        out("庞镇存档：真实进度拷进临时槽 %s（%s），出生点 %s（%.0f, %.0f, %.0f），%d 字节", S.ROYALE, tostring(why), tostring(tr.pos.level), tr.pos.X, tr.pos.Y, tr.pos.Z, #str)
+    end)
+    if not okW then
+        if S.busyErr(err) then out("庞镇存档：存档系统正忙（上一次还在写盘），1 秒后再写临时槽")
+        else out("!! 庞镇存档：临时槽没写成（%s）：%s", tostring(why), tostring(err)) end
+    end
+    return okW, nil, tr.pos
+end
+-- 还没开始读档就放弃：人一直在真实存档里，状态改回去就行
+function S.abortTrial(why)
+    out("!! 庞镇存档：%s，不切换，还在原来的存档", tostring(why))
+    S.prep, S.busy, S.pendingCreate, S.entered = nil, nil, false, false
+    S.setChallenge(false)
+    writeState("real")
+    if o.notice then o.notice(T("没能切到临时存档", "COULD NOT SWITCH"), T("还在原来的存档", "Still on your save"), 4.0) end
     return true
 end
 -- 进入的第二步（1 秒一次）：存可见保险档（没存上就再试，最多 5 次）→ 读庞镇存档 / 造空白新号
@@ -706,17 +740,21 @@ function S.step()
     end
     if json and not p.newDone then
         p.new = p.new or {}
-        local r = S.storyStep(p.new, "新号", S.writeNewCharacter)
+        local r = S.storyStep(p.new, S.trial and "临时存档" or "新号", S.trial and S.writeTrialCopy or S.writeNewCharacter)
         if r == "wait" then return true end
         p.newDone = true
+        if S.trial and r == "fail" then return S.abortTrial("临时存档没写上") end
         if r == "fail" then
             p.jsonFailed, json = true, false
             out("!! 庞镇存档：直接拼新号没成，退回老办法（回主菜单开新游戏，多两次加载）")
         end
     end
+    if S.trial and not json then return S.abortTrial("剧情模块读不到，拼不出临时存档") end
     S.prep = nil
     local okL
-    if p.roy and p.slot then
+    if S.trial then
+        okL = S.loadSlot(S.ROYALE, S.trial.level)
+    elseif p.roy and p.slot then
         okL = S.loadSlot(p.slot, p.level)
     elseif p.roy then
         okL = S.load(S.ROYALE)
@@ -761,7 +799,7 @@ function S.leave(why)
     -- 只有这次游戏里由模组切进来的才存（S.entered）；重进游戏时状态还是 royale = 上次没正常切回（崩溃 / 中途退出），
     -- 这时游戏读进来的不一定是庞镇角色，存了可能把真实进度写进庞镇存档 → 不存，直接读回真实进度（那局的进度不算）
     if S.challenge then
-        out("庞镇存档：挑战模式不保存，直接读回真实进度（%s）", tostring(why))
+        out("庞镇存档：%s不保存，直接读回真实进度（%s）", S.trial and "临时存档" or "挑战模式", tostring(why))
     elseif S.entered and S.state == "royale" then
         local before = S.summary(S.ROYALE)
         local beforeGt = before and before.gt or S.stamp

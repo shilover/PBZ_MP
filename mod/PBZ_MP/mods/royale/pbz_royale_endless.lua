@@ -316,6 +316,7 @@ stepInner = function(tn)
         PERF.t0 = os.clock(); ROY.onFight(tn); PERF.add("onFight")
     end
     if not ROY.on then return end
+    if ROY.back then ROY.seatGear(tn) end      -- 12-23 接回来的人：挑战把离开时的装备还上
     local left = ROY.runSec() - (tn - ROY.startAt)
     -- 11-30：时间到不再各自出局，等房主结算（ry|win + 收场）；房主 30 秒还没结算（掉线 / 旧版）才按老办法出局
     if left <= -30 then ROY.out("time"); return end
@@ -478,7 +479,10 @@ function ROY.onStop(why)
     if ROY.testBuffOff then pcall(ROY.testBuffOff, why or "结束") end      -- 12-22 测试临时属性
     -- Match ids are host-local counters. A new room may start at the same id.
     -- Preserve end-screen state, but force a fresh lifecycle after returning idle.
-    if rule().st == "idle" then ROY.mid = nil end
+    if rule().st == "idle" then
+        pcall(ROY.seatKeep, why)      -- 12-23 退出房间：记住这局打到哪了，马上回来能接上
+        ROY.mid = nil
+    end
     if BOX__.services then BOX__.services.boss.stop() end
     HIDE.restore(why or "结束")
     if BOX__.services and BOX__.services.mobs then BOX__.services.mobs.stop() end
@@ -639,8 +643,9 @@ function ROY.hudRows(tn)
                             col = COL_WHITE, size = 0.8, center = true }
     end
     if ROY.active() and (r.st == "fight" or r.st == "cd") then      -- 12-01 难度
-        rows[#rows + 1] = { c = string.format(T("难度 %s", "DIFFICULTY %s"), T(ROY.tierName(ROY.tier()), ROY.tierName(ROY.tier(), true))),
+        rows[#rows + 1] = { c = string.format(T("模式 %s", "%s"), T(ROY.tierName(ROY.tier()), ROY.tierName(ROY.tier(), true))),
                             col = COL_WHITE, size = 0.6, nolog = true }
+        if ROY.ease() > 1 then rows[#rows + 1] = { c = TIER.easeText(ROY.ease(), T), col = COL_ORANGE, size = 0.65, nolog = true } end
         if ROY.chalOn and ROY.chalOn() and playing() then      -- 12-11 挑战：命 + 击杀（排行榜按这个；双人 = 两人合计）
             local k = ROY.chalTotals and ROY.chalTotals() or ROY.myKills or {}
             local duo = (ROY.chalTeam and ROY.chalTeam() or 1) >= 2
@@ -660,7 +665,8 @@ function ROY.hudRows(tn)
         end
     end
     -- 12-01 用户："boss 信息已经在地图上显示了"：Boss 方向距离不再列在屏幕上（头顶文字 / 光柱 / 地图标记照旧，ROY.bossMarkRows 留着）
-    if KIT and KIT.live and playing() and not ROY.isOut then
+    -- 12-24 用户：挑战上面那行已经有 Boss / 精英 / 小怪，不再单独写击杀
+    if KIT and KIT.live and playing() and not ROY.isOut and not (KIT.NATIVE and ROY.chalOn and ROY.chalOn()) then
         for _, line in ipairs(KIT.hudRows(T)) do
             rows[#rows + 1] = { c = line, col = COL_WHITE, size = 0.7, nolog = true }
         end
@@ -780,7 +786,15 @@ function ROY.saveTick()
                 rawset(_G, "PBZ_TRAVEL_UNTIL", nil)
                 out("庞镇存档：读档加载完，清掉传送加载标记（F1 可以用了）")
             end
-            if SAVE.afterLoad() == "enter" then ROY.onRoyaleSaveLoaded() end
+            if SAVE.afterLoad() == "enter" then
+                if SAVE.trial then      -- 12-23 登楼的临时存档：不是庞镇，不清庞镇的世界、不送木剑
+                    ROY.unfreeze("临时存档读完")
+                    if SAVE.trial.onLoaded then
+                        local okT, errT = pcall(SAVE.trial.onLoaded)
+                        if not okT then out("!! 庞镇存档：临时存档读完后的回调出错：%s", tostring(errT)) end
+                    end
+                else ROY.onRoyaleSaveLoaded() end
+            end
         end
         return
     end
@@ -789,6 +803,10 @@ function ROY.saveTick()
     if SAVE.storyReload then SAVE.stepStory(); return end      -- 新号建好：剧情设成已完成、重读一次
     if not ROY.SAVE_REQUIRED then return end
     local st = rule().st
+    if SAVE.trial and SAVE.inRoyale() then      -- 12-23 登楼的临时存档：由登楼自己决定什么时候切回；这时开了里武林就先切回真实进度
+        if ROY.active() and (st == "cd" or st == "fight") then SAVE.leave("临时存档里开了里武林") end
+        return
+    end
     if ROY.active() and (st == "cd" or st == "fight") then
         ROY.saveIdleSince = nil
         if SAVE.inRoyale() then ROY.saveWasLive = true end      -- 看到过这局在打：结束 / 取消时马上切回（ROY.SAVE_IDLE_LIVE）
@@ -802,7 +820,7 @@ function ROY.saveTick()
         if tierKnown then ROY.tierWaitAt = nil else ROY.tierWaitAt = ROY.tierWaitAt or now() end
         if not tierKnown and now() - ROY.tierWaitAt >= ROY.TIER_WAIT_SEC then tierKnown = true end
         if not SAVE.inRoyale() and (chal or not SAVE.refused) and participant(me) and not (mp.watchOnly and mp.watchOnly(me)) and not ROY.isOut
-            and tierKnown then
+            and tierKnown and not (mp.traveling and mp.traveling()) then
             SAVE.enter("开局", chal)      -- 12-11 挑战模式：单独的一次性存档
         end
         -- 12-02 用户"改成自动观战"：庞镇存档被拒时以前人留在真实存档里原地能动、不传不计时不刷怪，看着像上场了其实什么都没有。
@@ -997,6 +1015,7 @@ function ROY.freezeTick()
         return
     end
     if ROY.placed then return ROY.unfreeze("到了出生点") end
+    if SAVE and SAVE.trial and SAVE.busy == "enter" then return ROY.freeze(p1, addr) end      -- 12-23 登楼的临时存档还没读完：继续冻着，读完那一刻放开
     if ROY.isOut or not ROY.active() then return ROY.unfreeze("不在对局里 / 已出局") end
     if ROY.tp and ROY.tp.ok then
         -- 游戏传送接下了：加载完会换新角色；万一同图传送没换角色，人已经在出生点附近也放开
@@ -1085,7 +1104,7 @@ function ROY.rulesPages()
     local waveMin = math.floor(ROY.waveSec() / 60)
     return {
         { title = L("开局与流程", "SETUP & FLOW"), lines = {
-            L("房主在玩法设置里定 模式 / 难度 / 对局时长", "THE HOST SETS MODE / DIFFICULTY / LENGTH"),
+            L("房主在玩法设置里定 模式 / 合作或对抗 / 对局时长", "THE HOST SETS MODE / CO-OP OR VERSUS / LENGTH"),
             L(string.format("这一局：%s，%s", ROY.tierName(), ROY.lengthText()),
               string.format("THIS MATCH: %s, %s", ROY.tierName(nil, true), ROY.lengthText(nil, true))),
             L("上场的人都按 F1 准备才开局；没准备的只观战", "EVERYONE PLAYING PRESSES F1 TO READY; OTHERS WATCH"),
@@ -1121,8 +1140,10 @@ function ROY.rulesPages()
                 or L(string.format("六十六天：同挑战（三档小怪 + 全部 Boss，%d→%d，不限时），固定对抗", lv66[1], lv66[2]),
                      string.format("66 DAYS: AS CHALLENGE (LV %d->%d, ENDLESS), ALWAYS VERSUS", lv66[1], lv66[2])),
             L("右侧最下面显示世界等级（新刷的怪用这个等级）", "WORLD LEVEL (FOR NEW SPAWNS) SHOWN AT RIGHT"),
-            L("怪物互殴掉血（房主开关，六十六天 / 挑战强制关）：", "MOB INFIGHTING (HOST; OFF ON 66 DAYS / CHALLENGE):"),
-            L("  怪打怪会掉血，你补最后一击拿奖励，怪打死的没人拿", "  LAST HIT BY YOU = YOUR LOOT; MOB KILLS GIVE NOTHING"),
+            chal and L("难度（房主选）：正常 / 简单 / 极易 / Baby，", "ENEMIES (HOST): NORMAL / EASY / VERY EASY / BABY,")
+                or L("怪物互殴掉血（房主开关，六十六天 / 挑战强制关）：", "MOB INFIGHTING (HOST; OFF ON 66 DAYS / CHALLENGE):"),
+            chal and L("  怪物血量 100% / 75% / 50% / 25%，只有正常上榜", "  ENEMY HP 100% / 75% / 50% / 25%; ONLY NORMAL IS RANKED")
+                or L("  怪打怪会掉血，你补最后一击拿奖励，怪打死的没人拿", "  LAST HIT BY YOU = YOUR LOOT; MOB KILLS GIVE NOTHING"),
         } },
         { title = L("分数、倒下、获胜", "SCORE, DEATH, WINNING"), lines = {
             L(string.format("精英 +%d，普通 Boss +%d，湮灭 Boss +%d", ROY.SCORE_ELITE, ROY.SCORE_BOSS, ROY.SCORE_FINAL),
@@ -1154,7 +1175,8 @@ function ROY.rulesPages()
             L("  六十六天 / 挑战：铸魂 湮灭 Boss 必掉、中途 Boss 20%", "  66 DAYS / CHALLENGE: SOUL MAT: FINAL 1, MID BOSS 20%"),
             ROY.chalRules() and L("Boss 10%（湮灭 50%）掉榕树之心；精英 / 宝箱各 5% 掉两种逆炼符", "BANYAN'S HEART: BOSS 10% (FINAL 50%); REFORGES: ELITE 5% EACH")
                 or L("Boss 1%（湮灭 3%）掉榕树之心；精英 / 宝箱各 5% 掉两种逆炼符", "BANYAN'S HEART: BOSS 1% (FINAL 3%); REFORGES: ELITE 5% EACH"),
-            L("以上为固定掉落；房主可选全随机（兵器等全部里随机）", "ABOVE = FIXED LOOT; HOST MAY PICK FULLY RANDOM"),
+            chal and L("挑战：每打死一只 Boss，装着的兵器和影武 +1 级（湮灭 +2）", "CHALLENGE: EACH BOSS = EQUIPPED WEAPONS +1 LV (FINAL +2)")
+                or L("以上为固定掉落；房主可选全随机（兵器等全部里随机）", "ABOVE = FIXED LOOT; HOST MAY PICK FULLY RANDOM"),
             L(string.format("对抗击败玩家：药 / 暗源回满、尘埃 +%d，", ROY.KILL_DUST),
               string.format("VERSUS KILL: POTIONS / CHARGES FULL, DUST +%d,", ROY.KILL_DUST)),
             L("  另得他身上的兵器 / 影武里你没有的（他不损失）", "  PLUS HIS EQUIPPED WEAPONS YOU LACK (HE KEEPS THEM)"),
@@ -1188,7 +1210,8 @@ ROY.SAVE_REQUIRED = true      -- 上场要用庞镇存档（离线测试关掉�
 function ROY.tools(items, T_, roomMode)
     T_ = T_ or T
     local mine = roomMode == "royale" or ROY.active() or (SAVE and (SAVE.inRoyale() or SAVE.refused))
-    if not mine then return end
+    -- 12-23 登楼也借这套临时存档（SAVE.inRoyale 为真），登楼房里不出这一行（脱困 / 重置庞镇存档在那里没意义）
+    if not mine or roomMode == "tower" then return end
     if not ROY.openTools then ROY.toolsItems(items, T_); return end
     items[#items + 1] = { label = T_("里武林…（规则 / 脱困 / 庞镇存档）", "HIDDEN WULIN... (RULES / UNSTUCK / SAVE)"),
                           act = function() ROY.openTools() end }
@@ -1467,7 +1490,7 @@ function ROY.hostSubs(T_)
     if not (TIER and TIER.CATS) then return nil end
     local list, cur = {}, TIER.cat(ROY.cfg.tier or TIER.DEFAULT)
     for _, c in ipairs(TIER.CATS) do
-        local sub = c == "chal" and T_("排行榜 · 3 条命 · 合作（单人 / 双人进房后可改）", "LEADERBOARD · 3 LIVES · CO-OP")
+        local sub = c == "chal" and T_("排行榜 · 3 条命 · 合作（人数和难度进房后可改）", "LEADERBOARD · 3 LIVES · CO-OP")
                     or c == "d66" and T_("不限复活 · 对抗 · 1→50 级", "ENDLESS RESPAWN · VERSUS · LV 1→50")
                     or T_("可在六十六天模式使用", "GEAR CARRIES INTO 66 DAYS")      -- 12-21 用户"收集那行改为 收集装备（可在六十六天模式使用）"
         local title = c == "col" and T_("收集装备", "GEAR COLLECTING") or T_(TIER.catName(c), TIER.catName(c, true))
@@ -1492,7 +1515,7 @@ function ROY.panel(items, T_)
         if chalFix and items[first] then
             local coopF = ROY.fixedCoop()
             -- 对抗的分队行照常显示（房主在房间设置里定）；合作说明行 / 模式行按固定模式写
-            items[first].label = string.format(T_("模式：< %s >", "MODE: < %s >"), coopF and T_("合作", "CO-OP") or T_("对抗", "VERSUS")) .. fixTag
+            items[first].label = string.format(T_("合作 / 对抗：< %s >", "CO-OP / VERSUS: < %s >"), coopF and T_("合作", "CO-OP") or T_("对抗", "VERSUS")) .. fixTag
             items[first].act = nil
         end
     end
@@ -1506,7 +1529,7 @@ function ROY.panel(items, T_)
         local clickTag = T_("（点击切换）", " (CLICK TO CHANGE)")
         if TIER and TIER.cat then
             local c = n and TIER.cat(n) or nil
-            local lbl = string.format(T_("难度：< %s >", "DIFFICULTY: < %s >"),
+            local lbl = string.format(T_("模式：< %s >", "MODE: < %s >"),
                                       c and T_(TIER.catName(c), TIER.catName(c, true)) or T_("等房主", "?"))
             items[#items + 1] = { label = lbl .. (can and clickTag or hostTag),
                                   act = can and function() ROY.stepTierCat() end or nil }
@@ -1515,13 +1538,15 @@ function ROY.panel(items, T_)
                 items[#items + 1] = { label = string.format(T_("    挑战人数：< %s >", "    CHALLENGE: < %s >"),
                                           duo and T_("双人", "DUO") or T_("单人", "SOLO")) .. (can and clickTag or hostTag),
                                       act = can and function() ROY.setTier(duo and TIER.CHALLENGE or TIER.CHALLENGE2) end or nil }
+                items[#items + 1] = { label = string.format(T_("    难度：< %s >", "    DIFFICULTY: < %s >"), TIER.easeText(ROY.ease(), T_)) .. (can and clickTag or hostTag),
+                                      act = can and function() ROY.setEase(TIER.easeOk(ROY.cfg.ease) % #TIER.EASE + 1) end or nil }
             elseif c == "col" then
                 items[#items + 1] = { label = string.format(T_("    收集：< %s >", "    COLLECT: < %s >"),
                                           T_(TIER.colName(n), TIER.colName(n, true))) .. (can and clickTag or hostTag),
                                       act = can and function() ROY.setTier(n % 3 + 1) end or nil }
             end
         else
-            items[#items + 1] = { label = string.format(T_("难度：%s", "DIFFICULTY: %s"), T_(ROY.tierName(n), ROY.tierName(n, true))) .. hostTag }
+            items[#items + 1] = { label = string.format(T_("模式：%s", "MODE: %s"), T_(ROY.tierName(n), ROY.tierName(n, true))) .. hostTag }
         end
     end
     do      -- 12-01 对局时长：10 分钟一档，最多 60；房主在对局外点着换（10 → 20 → … → 60 → 无限 → 10，12-03 加无限）
@@ -1672,8 +1697,9 @@ ROY.installBell()
 
 -- 多人模块的玩法扩展接口（pbz_multi.lua 开头 MODEX 的字段说明）
 -- 11-29 合作 / 对抗：不再 noTeams（对抗可以分队），noField 照旧不要场地增益 / 围攻保护；分队方式由 teamMode 定
+ROY.caps = "royale_ease"      -- 12-24 告诉房主我认挑战难度（ROY.canStart）
 ROY.flags = { detached = true, epoch = true, personalClock = true, selfPlace = true, ownGear = true,
-              noRank = true, noAi = true, noField = true, midJoin = true, solo = true,
+              noRank = true, noAi = true, noField = true, midJoin = true, rejoin = true, solo = true,
               readyCheck = true }      -- 12-01 用户：准备开局 / 取消对局要全员确认（pbz_multi RDY）
 function ROY.teamMode()
     if ROY.isChallenge() then return "all" end      -- 12-11 挑战一律合作（全员一队）
@@ -1723,15 +1749,19 @@ function ROY.tagX()
     local tier = (ROY.active() and ROY.tier()) or ROY.cfg.tier or (TIER and TIER.DEFAULT) or 1
     if not ROY.active() and ROY.fixedCoop(tier) ~= nil then coop = ROY.fixedCoop(tier) end      -- 12-21 挑战 / 六十六天模式固定
     -- 12-15 全随机掉落的房多带一段 .r（旧版认不出这种标签 = 旧版快捷入口不会进它，正好）；固定掉落照旧三段
-    return string.format("%s.%d.%d%s", coop and "c" or "v", tonumber(ROY.runMin()) or 0, tonumber(tier) or 1, ROY.lootRandom() and ".r" or "")
+    -- 12-24 挑战的非正常难度多带 .h2–.h4，同样旧版认不出、不会误进
+    local e = ROY.isChallenge(tier) and ROY.ease() or 1
+    return string.format("%s.%d.%d%s", coop and "c" or "v", tonumber(ROY.runMin()) or 0, tonumber(tier) or 1, e > 1 and ".h" .. e or ROY.lootRandom() and ".r" or "")
 end
 function ROY.parseTagX(x)
     local s = tostring(x or "")
     local c, m, t = s:match("^([cv])%.(%d+)%.(%d+)$")
     local r
     if not c then c, m, t, r = s:match("^([cv])%.(%d+)%.(%d+)%.(r)$") end
+    local h
+    if not c then c, m, t, h = s:match("^([cv])%.(%d+)%.(%d+)%.h(%d)$") end
     if not c then return nil end
-    return { coop = c == "c", minutes = tonumber(m), tier = tonumber(t), randomLoot = r == "r" }
+    return { coop = c == "c", minutes = tonumber(m), tier = tonumber(t), randomLoot = r == "r", ease = tonumber(h) or 1 }
 end
 -- 12-06 快捷入口（12-21 起：挑战单人 / 双人 + 六十六天对抗 6 人房）
 ROY.QUICK_SIZE = 6
@@ -1752,11 +1782,12 @@ function ROY.quickEntries(T_)
             match = function(tg)
                 if team == 1 or not tg or tg.m ~= "royale" then return false end
                 local x = ROY.parseTagX(tg.x)
-                return x ~= nil and tonumber(x.tier) == cn and not x.randomLoot
+                return x ~= nil and tonumber(x.tier) == cn and not x.randomLoot and x.ease == 1
             end,
             preset = function()
                 if TEAMS and TEAMS.setCoop then TEAMS.setCoop(true) end
                 ROY.cfg.tier = cn
+                ROY.cfg.ease = 1      -- 12-24 这两个入口叫"排行榜挑战"：一律从正常难度开始，进房后可改
                 ROY.cfg.lootRandom = false      -- 12-15 快捷入口一律固定掉落
                 ROY.tl = ROY.INF_RUN_SEC
                 out("庞镇生存：快捷入口开房预设 %s", team == 1 and "排行榜挑战 单人" or "排行榜挑战 双人")
@@ -1823,7 +1854,14 @@ function ROY.tagRange(pid)
     for _, id in ipairs((ROY.leaders())) do if id == tonumber(pid) then return nil end end
     return ROY.TAG_RANGE
 end
-function ROY.holdTravel() return ROY.placed end        -- 已归位：不往房主那传
+-- 已归位：不往房主那传。12-24 上场的人（含退出后又回来的）马上要读庞镇 / 挑战存档，也不传：
+-- 传送和存档撞在一起，存下来的真实进度会是"新地图 + 旧坐标"，读出来掉进虚空。存档被拒、改当观众的照常传
+function ROY.holdTravel()
+    if ROY.placed then return true end
+    local st = rule().st
+    return (st == "cd" or st == "fight") and SAVE ~= nil and ROY.SAVE_REQUIRED == true and participant(myPid()) and not ROY.isOut
+        and (not SAVE.refused or ROY.isChallenge(ROY.tierShown())) or false
+end
 function ROY.onSurrender() return ROY.out("surrender") end
 
 end

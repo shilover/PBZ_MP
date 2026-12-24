@@ -39,6 +39,8 @@ C.accLeft = 0      -- 这一次拾取 / 补给还能自动装几件饰品（= C.
 -- 这一局要不要掉：挑战或六十六天
 function C.enabled()
     if not C.ON then return false end
+    -- 12-24 双开测出来：退出后回来接着打、还没切到庞镇 / 挑战存档就倒下，掉的（复活时自动装上的）是真实角色身上的装备
+    if ROY.SAVE_REQUIRED and P.SAVE and not P.SAVE.inRoyale() then return false end
     local ok = (ROY.chalOn and ROY.chalOn()) or (ROY.d66On and ROY.d66On())
     return ok and true or false
 end
@@ -152,6 +154,7 @@ function C.add(k, id, f)
     end
     if not entry(k, id) then error("加了没有") end
     if f then writeFields(k, id, f) end
+    if k == "w" then C.gb = { t0 = os.clock(), at = -1e9 } end      -- 等级是直接写的，游戏不会挂特殊技解锁，自己补
     if k == "m" and ROY.medFill then pcall(ROY.medFill, id) end      -- 药次数补满（MaxTime 可能变了）
 end
 -- 装上（只填空格，不顶掉别的）
@@ -238,6 +241,107 @@ function C.handStep()
     out("里武林（遗物）：手上是第 %d 格 %s、当前格是第 %d 格 %s，换成当前格：%s，读回 手上第 %s 格 / 当前第 %s 格", held + 1, tostring(slots[held + 1]), cur + 1, tostring(slots[cur + 1]),
         ok and "成功" or ("!! " .. tostring(err)), tostring((LO.curIndex(p1, LO.slot()) or -2) + 1), tostring((rcur or -2) + 1))
 end
+-- 12-23 捡回 10 级以上的黑伤 / 双刃 / 长形黑伤后，防御 + B 特殊技放不出来（登楼里先发现的同一个问题）。拾取后补，补齐就停
+function C.gbStep()
+    local g = C.gb
+    if not g or os.clock() - g.at < 1.0 then return end
+    g.at = os.clock()
+    local p1 = ROY.here()
+    if not G.guardBFix or os.clock() - g.t0 > 30 then
+        if G.guardBFix then out("!! 里武林（遗物）：防御 + B 特殊技的解锁 30 秒没补上") end
+        C.gb = nil; return
+    end
+    if ROY.dead or not p1 then return end
+    local new, miss = G.guardBFix(p1, function(id) local f = C.readMine("w", id); return f and f[1] end)
+    if new and new > 0 then out("里武林（遗物）：补上防御 + B 特殊技的解锁 %d 个", new) end
+    if miss == 0 then C.gb = nil end
+end
+-- ---------------------------------------------------------------- 12-23 挑战：打死一只 Boss，装着的兵器升级
+-- 普通 Boss +1、湮灭 Boss / 隐藏左殇二阶段 +2；装着的主武器和影武都升，30 级封顶；双人谁打死都算，各升自己的
+C.UP_MAX = 30
+C.UP_DELAY = 3.2      -- 等掉落提示（3 秒）过去再升，不然两条提示互相盖
+C.UP_POP = 0.7        -- 没有快照时：原样 Push 一次、隔这么久 Pop，游戏按新等级重挂效果（登楼同一做法，游戏里实测过）
+C.owe = {}            -- 倒下期间打死的：欠着那几件的等级，["种类:id"] = 级数，从墓里捡回来时补
+local function hasSnap(b) local ok, v = pcall(function() return b:HasEquippedWeaponsSnapshot() end); return ok and v == true end
+function C.bossDown(info)
+    if not (ROY.chalOn and ROY.chalOn()) or ROY.isOut or not participant(myPid()) then return end
+    local ph = ROY.hiddenPhase and ROY.hiddenPhase(info.stage)
+    if ph == 1 then return end      -- 隐藏 Boss 一阶段不算，二阶段一起给
+    local n = (ph == 2 or (ROY.isFinalStage and ROY.isFinalStage(info.stage))) and 2 or 1
+    C.up = { n = (C.up and C.up.n or 0) + n, at = os.clock() + C.UP_DELAY }
+end
+local function raise(k, id, n)      -- 返回升到几级（没升 = nil）
+    local f = C.readMine(k, id)
+    if not f or f[1] >= C.UP_MAX then return nil end
+    f[1] = math.min(C.UP_MAX, f[1] + n)
+    writeFields(k, id, { f[1] })
+    return f[1]
+end
+-- 等级写进去了，手上那把的伤害 / 解锁还是旧的：把现在这套原样重装一遍
+local function rearm()
+    local b = bp()
+    if C.pend then return end      -- 正要换配装，换的时候就按新等级挂
+    local base = { m = rawSlots(b.MainWeapons), s = rawSlots(b.ShaqiWeapons), at = os.clock() }
+    if hasSnap(b) then
+        pcall(function() b:PopEquippedWeapons() end)
+        base.at = os.clock() + C.PUSH_GAP
+        C.pend = base
+    else
+        C.pushNow(base)
+        C.upPop = { at = os.clock() + C.UP_POP, m = table.concat(base.m, ","), s = table.concat(base.s, ",") }
+    end
+end
+function C.upStep()
+    local b = bp()
+    if C.upPop and os.clock() >= C.upPop.at then
+        local q = C.upPop
+        C.upPop = nil
+        -- 这会儿换过装备就不 Pop（Pop 会退回去）
+        if not C.pend and hasSnap(b) and table.concat(rawSlots(b.MainWeapons), ",") == q.m and table.concat(rawSlots(b.ShaqiWeapons), ",") == q.s then
+            pcall(function() b:PopEquippedWeapons() end)
+        end
+    end
+    local u = C.up
+    if not u or os.clock() < u.at then return end
+    if ROY.isOut then C.up = nil; return end
+    if not ROY.arrived or not (ROY.here()) or (ROY.back and ROY.back.gear) then return end      -- 还在换存档 / 传送 / 装备没还上：等到了再给，别写进别的存档
+    if ROY.dead then      -- 倒着：装备在墓里，记在那几件头上
+        C.up = nil
+        for _, key in ipairs(C.downIds or {}) do C.owe[key] = (C.owe[key] or 0) + u.n end
+        if C.downIds then out("里武林（兵器升级）：倒下期间打死 Boss，墓里 %d 件先记着 +%d", #C.downIds, u.n) end
+        return
+    end
+    if C.pend or C.upPop then return end
+    C.up = nil
+    local done, names = 0, {}
+    for _, it in ipairs(C.equipped()) do
+        if it.k == "w" or it.k == "s" then
+            local ok, lv = pcall(raise, it.k, it.id, u.n)
+            if ok and lv then
+                done = done + 1
+                local okN, name = pcall(function() return ROY.itemName and ROY.itemName(it.k == "w" and "weapon" or "shachi", it.id) end)
+                names[#names + 1] = string.format(T("%s %d 级", "%s LV %d"), okN and name or it.id, lv)
+            elseif not ok then out("!! 里武林（兵器升级）：%s 没升上：%s", it.id, tostring(lv)) end
+        end
+    end
+    out("里武林（兵器升级）：+%d，升了 %d 件：%s", u.n, done, table.concat(names, "、"))
+    if done == 0 then return end
+    C.invalidate("兵器升级")
+    C.gb = { t0 = os.clock(), at = -1e9 }      -- 10 / 20 / 30 级的防御 + B 特殊技
+    rearm()
+    if ctx.notice then ctx.notice(string.format(T("兵器 +%d 级", "WEAPONS +%d LV"), u.n), table.concat(names, "、"), 3.0) end
+end
+-- 从墓里捡回来的：把倒下期间欠的补上（返回补完的字段）
+local function payOwe(it)
+    local key = it.k .. ":" .. it.id
+    local n = C.owe[key]
+    if not n then return it.f end
+    C.owe[key] = nil
+    local f = { table.unpack(it.f or {}) }
+    f[1] = math.max(tonumber(f[1]) or 0, math.min(C.UP_MAX, (tonumber(f[1]) or 0) + n))
+    out("里武林（兵器升级）：捡回 %s，补上倒下期间的 +%d，现在 %d 级", it.id, n, f[1])
+    return f
+end
 function C.pendStep()
     local pd = C.pend
     if not pd or os.clock() < pd.at then return end
@@ -268,6 +372,7 @@ local function weaponEquip(k, id)
     pcall(function() snap = b:HasEquippedWeaponsSnapshot() == true end)
     -- 一次拾取多件也只换一次配装：先记在 C.pend，下一帧（有快照时先 Pop、隔 C.PUSH_GAP）一起 Push
     -- （12-21 23:06 日志：主武器先 Push、影武再 Pop + Push，一次拾取换了三次配装）
+    C.upPop = nil      -- 接下来自己会换配装，别再退回去
     if C.pend then base.at = C.pend.at
     elseif snap then
         local ok = pcall(function() b:PopEquippedWeapons() end)
@@ -357,8 +462,9 @@ local function encList(items) local t = {}; for _, it in ipairs(items) do t[#t +
 local function clearAll(why)
     for key in pairs(C.actors) do C.unshow(key) end
     for key in pairs(C.tags) do C.unshow(key) end      -- 自己的远处标记没有石碑
-    C.list, C.askAt, C.wantAt = {}, {}, {}
-    C.accCap, C.pend, C.hand, C.filler = nil, nil, nil, {}
+    C.list, C.askAt, C.wantAt, C.unacked = {}, {}, {}, {}
+    C.accCap, C.pend, C.hand, C.gb, C.filler = nil, nil, nil, nil, {}
+    C.up, C.upPop, C.downIds, C.owe = nil, nil, nil, {}
     if why then out("里武林（遗物）：清空（%s）", why) end
 end
 function C.checkMid()
@@ -369,6 +475,19 @@ function C.checkMid()
     end
 end
 
+-- 12-23 报给房主；房主记上账（ry|cp）之前先自己留着：他要是正好走了，换了房主再报一次，不然这些装备就没了
+function C.report(key, pos, items)
+    C.unacked = C.unacked or {}
+    C.unacked[key] = { pos = pos, items = items }
+    rel(string.format("ry|cpn|%s|%s|%s", key, pos, encList(items)))
+end
+function C.handover()
+    for key, q in pairs(C.unacked or {}) do
+        if isHost() then C.hostNew(myPid(), key, q.pos, q.items); C.unacked[key] = nil
+        else rel(string.format("ry|cpn|%s|%s|%s", key, q.pos, encList(q.items))) end
+        out("里武林（遗物）：%s 旧房主没来得及记账，重新报一次", key)
+    end
+end
 -- ---------------------------------------------------------------- 倒下：拿掉身上的、报给房主
 function C.onDeath(why)
     if not C.enabled() then return false end
@@ -395,6 +514,8 @@ function C.onDeath(why)
             if ok then items[#items + 1] = { k = it.k, id = it.id, f = f } else fails[#fails + 1] = it.id .. "（" .. tostring(err) .. "）" end
         end
     end
+    C.upPop, C.downIds = nil, {}
+    for _, it in ipairs(items) do if it.k == "w" or it.k == "s" then C.downIds[#C.downIds + 1] = it.k .. ":" .. it.id end end
     C.invalidate("倒下")
     C.handFix("倒下")
     local na = 0
@@ -407,7 +528,7 @@ function C.onDeath(why)
     local pos = string.format("%.0f,%.0f,%.0f", l.X, l.Y, l.Z)
     out("里武林（遗物）：倒下（%s），掉 %d 件：%s @ %s", tostring(why), #items, encList(items), pos)
     if isHost() then C.hostNew(myPid(), key, pos, items)
-    else rel(string.format("ry|cpn|%s|%s|%s", key, pos, encList(items))) end
+    else C.report(key, pos, items) end
     if ctx.notice then ctx.notice(T("装备掉在了倒下的地方", "YOUR GEAR DROPPED WHERE YOU FELL"),
         string.format(T("%d 件 · 回到石碑按 E 拾取（别人也能捡）；有空格自动装上", "%d ITEMS · GO BACK TO THE STELE AND PRESS E (OTHERS CAN TAKE THEM); GEAR RE-EQUIPS INTO EMPTY SLOTS"), #items), 4.0) end
     return true
@@ -488,6 +609,7 @@ function C.apply(key, give)
         for _, it in ipairs((C.list[key] or {}).items or {}) do C.filler[it.k .. ":" .. it.id] = nil end
     end
     for _, it in ipairs(give) do
+        if mineGrave then it.f = payOwe(it) end
         local ok, err = pcall(C.add, it.k, it.id, it.f)
         if ok then
             got[#got + 1] = C.name(it.k, it.id)
@@ -524,6 +646,7 @@ function C.onOp(from, op, data)
         local key, ver, owner, pos, items = tostring(data):match("^([%d]+_[%d]+)|(%d+)|(%d+)|([%-%d,]+)|(.*)$")
         ver = tonumber(ver)
         if not key then return end
+        if C.unacked then C.unacked[key] = nil end
         local old = C.list[key]
         if old and old.ver >= ver then return end
         local list = decItems(items)
@@ -703,6 +826,8 @@ function C.step(tn)
     C.pendStep()
     if not (ROY.active and ROY.active()) then return end
     if C.hand then C.handStep() end
+    if C.gb then C.gbStep() end
+    if C.up or C.upPop then C.upStep() end
     if rule().st == "end" then return end      -- 12-22 打完了：C.finish 已经撤掉，等切回存档这两秒别又摆出来
     if isHost() and tn - C.sentAt >= C.RESEND then
         C.sentAt = tn
@@ -770,7 +895,7 @@ function C.testGrave(why)
     local pos = string.format("%.0f,%.0f,%.0f", l.X + fx * 400, l.Y + fy * 400, l.Z)
     local items = decItems(C.TEST_ITEMS)
     out("里武林（遗物）：测试墓碑 %s（%s）%s @ %s", key, tostring(why), C.TEST_ITEMS, pos)
-    if isHost() then C.hostNew(myPid(), key, pos, items) else rel(string.format("ry|cpn|%s|%s|%s", key, pos, encList(items))) end
+    if isHost() then C.hostNew(myPid(), key, pos, items) else C.report(key, pos, items) end
     if ctx.notice then ctx.notice(T("测试墓碑", "TEST GRAVE"), T("面前 4 米 · 满级木剑", "4 M AHEAD · MAX WOODEN SWORD"), 2.5) end
     return true
 end
@@ -798,6 +923,42 @@ local function bagList(k)
     end
     table.sort(list, function(a, b) if a.r ~= b.r then return a.r > b.r end; return a.id < b.id end)
     return list
+end
+-- 12-23 挑战里退出又回来：角色是重新拼的新号，把离开时背包里的兵器 / 影武 / 饰品 / 药还上（遗物里的不在背包里，不会变成两份）
+function C.bagWire()
+    local t = {}
+    for _, k in ipairs({ "w", "s", "a", "m" }) do
+        for _, it in ipairs(bagList(k)) do t[#t + 1] = encItem({ k = k, id = it.id, f = it.f }) end
+    end
+    return table.concat(t, ",")
+end
+function C.bagBack(wire, worn)
+    local n, bad, on = 0, 0, {}
+    for w in tostring(worn or ""):gmatch("[^,]+") do on[w] = true end
+    local list = decItems(wire)
+    for _, it in ipairs(list) do
+        local mine = C.readMine(it.k, it.id)
+        if not mine or C.rank(it.k, it.f) > C.rank(it.k, mine) then
+            local ok, err = pcall(C.add, it.k, it.id, it.f)
+            if ok then n = n + 1 else bad = bad + 1; out("!! 里武林（接回）：%s 没还上 %s", it.id, tostring(err)) end
+        end
+    end
+    local mark = {}      -- 新号开局送的那几件只是垫着，让位给离开时装着的
+    for _, it in ipairs(C.equipped()) do
+        local key = it.k .. ":" .. it.id
+        if not on[key] and not C.filler[key] then C.filler[key] = true; mark[#mark + 1] = key end
+    end
+    C.accLeft, C.swapFill = 6, true
+    for pass = 1, 2 do      -- 先装离开时装着的，再拿别的填空格
+        for _, it in ipairs(list) do
+            if (on[it.k .. ":" .. it.id] or false) == (pass == 1) and (pass == 1 or it.k ~= "a") then pcall(C.equip, it.k, it.id, it.f) end
+        end
+    end
+    C.accLeft, C.swapFill = 0, false
+    for _, key in ipairs(mark) do C.filler[key] = nil end
+    C.invalidate("接回")
+    out("里武林（接回）：离开时的装备还上 %d 件%s", n, bad > 0 and ("，" .. bad .. " 件没成") or "")
+    return n
 end
 local function freeSlots()
     local b, n = bp(), 0

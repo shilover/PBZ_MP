@@ -545,6 +545,7 @@ do
         end
         local cause
         pcall(function() cause = pl.DamageCause.TagName:ToString() end)
+        if TK.onCause then TK.onCause(tgt, src, cause) end
         local hp
         pcall(function() hp = tgt.AttributeSetBase.Health.CurrentValue end)
         local bdn
@@ -621,6 +622,54 @@ do
             end
         end
         return res
+    end
+    -- 12-23 游戏自己判的精防次数（登楼"精防回血"）。人人有的天赋技能 GA_Talent_PerfectDeflectRecoveryShachi 等 GameplayEvent.Damage.Pretake，
+    -- 载荷 DamageCause = Damage.Cause.Deflect.Perfect 就回杀气；同一类蓝图事件，挂它的回调只读标签。动作名不可靠：
+    -- 精防多数放 DF_ / DB_ / DH_ / Deflect_*，和普防同名，AM_Hun_PD_* 只是带反击的那几下（12-23 用户那局 100 多次格挡只认出 5 次）。
+    -- OnTaken 那边记的 DamageCause 也一起看（天赋没点 / 函数名变了时靠它）；两条都没有 = nil
+    -- 【适配】RegisterHook(GA_Talent_PerfectDeflectRecoveryShachi_C:EventReceived_…)；DamagePreTakePayload.TargetActor / DamageCause / DamageSource
+    local PD = { installed = false, tryAt = -100, by = {}, errs = 0, PATH =
+        "/PBZCombatAsset/Prototypes/Abilities/Talent/GA_Talent_PerfectDeflectRecoveryShachi.GA_Talent_PerfectDeflectRecoveryShachi_C:EventReceived_DFC95E4B4DC663AEB9E9359B90DF5689" }
+    E.PD = PD
+    local PERFECT = "Damage.Cause.Deflect.Perfect"
+    local function pdCount(tgt, src, cause, from)
+        if type(cause) ~= "string" or cause:sub(1, #PERFECT) ~= PERFECT then return end
+        local va = addrOf(tgt)
+        if not va then return end
+        local r = PD.by[va] or { n = 0, t = -1e9 }
+        PD.by[va] = r
+        local t, sa = os.clock(), addrOf(src)
+        -- 每一下回调两次；两条来源都看到同一下时只算一次
+        if (t - r.t < 0.05 and sa == r.src) or (t - r.t < 0.1 and r.from ~= nil and r.from ~= from) then return end
+        r.n, r.t, r.src, r.from = r.n + 1, t, sa, from
+    end
+    TK.onCause = function(tgt, src, cause) pdCount(tgt, src, cause, "taken") end
+    function E.deflectInstall()
+        if PD.installed then return true end
+        local t = os.clock()
+        if t - PD.tryAt < 5 or type(RegisterHook) ~= "function" then return false end
+        PD.tryAt = t
+        local okF, fnObj = pcall(StaticFindObject, PD.PATH)
+        if not (okF and valid(fnObj)) then return false end
+        local ok, err = pcall(RegisterHook, PD.PATH, function(_, p)
+            local okC, e = pcall(function()
+                local pl = p:get().OptionalObject
+                if not valid(pl) then return end
+                local cause = pl.DamageCause.TagName:ToString()
+                if cause:sub(1, #PERFECT) == PERFECT then pdCount(rawProp(pl, "TargetActor"), rawProp(pl, "DamageSource"), cause, "pretake") end
+            end)
+            if not okC and PD.errs < 5 then PD.errs = PD.errs + 1; out("!! 精防计数回调出错：%s", tostring(e)) end
+        end)
+        PD.installed = ok
+        out("%s精防计数：%s", ok and "" or "!! ", ok and "挂上游戏的精防判定" or ("挂不上 " .. tostring(err):sub(1, 80)))
+        return ok
+    end
+    -- 这个角色到现在被游戏判了几次精防；两条路都没有 = nil
+    function E.deflectCount(actor)
+        if not PD.installed and not TK.installed then return nil end
+        local va = addrOf(actor)
+        local r = va and PD.by[va]
+        return r and r.n or 0, r and r.from
     end
     function E.takenInfo()
         return { installed = TK.installed, off = TK.off, why = TK.why, n = TK.n, dup = TK.dup, errs = TK.errs }

@@ -612,11 +612,13 @@ local api = {
     bossBarVd = bossBarVd, hpBarVirtual = hpBarVirtual,                                          -- §489 虚血：对手 Boss 血条 / 自己血条
     bossBarShachiShow = bossBarShachiShow, bossBarListed = E.bossBarListed, bossBarSweep = E.bossBarSweep, bossBarChar = E.bossBarChar, weaponUiRefresh = E.weaponUiRefresh, attrModProbe = E.attrModProbe, attrModSet = attrModSet, attrDiff = E.attrDiff,
     weaponLevel = E.weaponLevel, saveVeto = E.saveVeto, difficultyMode = E.difficultyMode, combatConfig = E.combatConfig, configCopy = E.configCopy, configRestore = E.configRestore, geSet = E.geSet, geCounts = E.geCounts, geTags = E.geTags, arrCounts = E.arrCounts, geMods = geMods, cleanse = cleanse,
-    geFind = E.geFind, geRemoveCls = E.geRemoveCls, geApplyCls = E.geApplyCls,
+    guardBFix = E.guardBFix, GUARD_B = E.GUARD_B,
+    geFind = E.geFind, geRemoveCls = E.geRemoveCls, geDropHealthLocks = E.geDropHealthLocks, geApplyCls = E.geApplyCls,
     forcedApply = E.forcedApply, forcedRestore = E.forcedRestore, forcedActive = forcedActive, weaponSnapped = E.weaponSnapped,
     loadoutLists = E.loadoutLists, loadoutPush = E.loadoutPush, loadoutPop = E.loadoutPop, loadoutSnapshot = E.loadoutSnapshot,
     hookSaveFns = E.hookSaveFns, unhookAll = E.unhookAll,
     hitsrcInstall = E.hitsrcInstall, hitsrcInfo = E.hitsrcInfo, hitsrcDrain = E.hitsrcDrain,     -- §386 伤害真实出手者（钩子）
+    deflectInstall = E.deflectInstall, deflectCount = E.deflectCount,
     takenInstall = E.takenInstall, takenOn = E.takenOn, takenLast = E.takenLast, takenSince = E.takenSince, takenInfo = E.takenInfo,     -- §499 OnTaken
     accEquipped = accEquipped, accAssemble = E.accAssemble, accSlots = accSlots, objCounts = E.objCounts,
     findOrLoad = E.findOrLoad,
@@ -638,6 +640,7 @@ local api = {
     -- 加载中·过场 / 冻住新角色 / 钩子只挂一次
     backoff = function(...) return LO.backoff(...) end, backoffWait = function(...) return LO.backoffWait(...) end,
     backoffReset = function(...) return LO.backoffReset(...) end,
+    mountOf = function(...) return LO.mountOf(...) end,
     snapToFloor = function(...) return LO.snapToFloor(...) end, pathLen = function(...) return LO.pathLen(...) end,
     aiStop = function(...) return LO.aiStop(...) end, aiWake = function(...) return LO.aiWake(...) end,
     compTick = function(...) return LO.compTick(...) end, notResident = function(...) return LO.notResident(...) end,

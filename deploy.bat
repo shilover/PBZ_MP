@@ -45,8 +45,8 @@ if not exist "%DST%\rec" mkdir "%DST%\rec"
 rem Layout (docs/FORNET_LAYERS.md): Scripts\ = 4net, games\pbz\ = adapter, mods\<name>\ = gameplay mods.
 rem First install of a mod (no manifest yet) gets on.txt = enabled; later deploys never touch on.txt.
 if not exist "%DST%\games\pbz" mkdir "%DST%\games\pbz"
-for %%M in (base spec multi ranked royale) do if not exist "%DST%\mods\%%M" mkdir "%DST%\mods\%%M"
-for %%M in (base spec multi royale ranked) do if not exist "%DST%\mods\%%M\manifest.txt" type nul > "%DST%\mods\%%M\on.txt"
+for %%M in (base spec multi ranked royale tower) do if not exist "%DST%\mods\%%M" mkdir "%DST%\mods\%%M"
+for %%M in (base spec multi royale tower ranked) do if not exist "%DST%\mods\%%M\manifest.txt" type nul > "%DST%\mods\%%M\on.txt"
 rem Ranked used to be ext\ranked: keep its enabled state when migrating to mods\ranked.
 if exist "%DST%\ext\ranked\on.txt" if not exist "%DST%\mods\ranked\manifest.txt" type nul > "%DST%\mods\ranked\on.txt"
 
@@ -141,6 +141,10 @@ copy /y "mod\PBZ_MP\mods\royale\PRIVACY.md" "%DST%\mods\royale\PRIVACY.md" >nul 
 copy /y "mod\PBZ_MP\mods\royale\PRIVACY.en.md" "%DST%\mods\royale\PRIVACY.en.md" >nul || goto :copyfail
 rem Royale used to ride inside mods\multi (never released): remove stale copies
 for %%F in (pbz_royale pbz_royale_data pbz_royale_journal pbz_royale_engine pbz_royale_transfer pbz_royale_boss) do if exist "%DST%\mods\multi\%%F.lua" del /f /q "%DST%\mods\multi\%%F.lua" >nul 2>&1
+
+rem Tower (mods\tower): 51-floor climb, needs royale; no consent item of its own
+copy /y "mod\PBZ_MP\mods\tower\manifest.txt" "%DST%\mods\tower\manifest.txt" >nul || goto :copyfail
+for %%F in (mod\PBZ_MP\mods\tower\*.lua) do copy /y "%%F" "%DST%\mods\tower\%%~nxF" >nul || goto :copyfail
 
 rem Ranked mod (formerly ext\ranked)
 copy /y "mod\PBZ_MP\mods\ranked\manifest.txt" "%DST%\mods\ranked\manifest.txt" >nul || goto :copyfail

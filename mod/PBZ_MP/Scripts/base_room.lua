@@ -183,7 +183,7 @@ end
 -- pid 在名单串里的昵称（第一个不空的；没有 = nil）
 function ROSTER.nick(mpl, pid)
     for idStr, n in (mpl or ""):gmatch("(%d+):([^,]*)") do
-        if tonumber(idStr) == pid and n ~= "" then return n end
+        if tonumber(idStr) == pid and n ~= "" then return WORDS and WORDS.mask(n) or n end
     end
     return nil
 end

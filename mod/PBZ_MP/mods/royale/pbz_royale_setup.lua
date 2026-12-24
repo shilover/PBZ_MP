@@ -579,12 +579,21 @@ end
 function ROY.canStart(parts)
     local lh = ROY.leavingHint()
     if lh then return false, lh end
+    if SAVE and SAVE.trial then return false, T("登楼测试中，先在登楼页里回到你的存档", "TOWER TEST RUNNING: GO BACK TO YOUR SAVE FIRST") end
     -- 12-11 用户"双人挑战要 2 人才开局"：人不够不开（全员确认那边也按 ROY.minPlayers 等人）
     local minN = ROY.minPlayers and ROY.minPlayers()
     if minN and type(parts) == "table" then
         local n = 0
         for _ in pairs(parts) do n = n + 1 end
         if n < minN then return false, string.format(T("双人挑战要 %d 人才能开局", "DUO CHALLENGE NEEDS %d PLAYERS"), minN) end
+    end
+    -- 12-24 队友是旧版：他那边不认难度，还会把成绩当正常档交上去
+    if ROY.isChallenge() and TIER.easeOk(ROY.cfg.ease) > 1 and mp.peerCap and type(parts) == "table" then
+        for pid in pairs(parts) do
+            if pid ~= myPid() and not mp.peerCap(pid, "royale_ease") then
+                return false, string.format(T("%s 的模组版本不认挑战难度：改回正常，或者请他更新", "%s'S MOD IS TOO OLD FOR DIFFICULTIES: USE NORMAL OR ASK FOR AN UPDATE"), mp.nameOf and mp.nameOf(pid) or tostring(pid))
+            end
+        end
     end
     if #DATA.SPAWNS == 0 or #DATA.BOSSES == 0 then
         return false, T("生存数据缺失，不能开局", "ROYALE DATA MISSING")

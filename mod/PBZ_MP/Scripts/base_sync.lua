@@ -1060,7 +1060,7 @@ function NET.recvOne(p1, tn, t)
     if swap then
         out("对手从 AI 换成真人（%s），按新连接处理", tostring(t.nm))
         NET.lastSeq, NET.aiSwap = -1, "real"
-        NET.swapName = (t.nm and t.nm ~= "") and t.nm or nil
+        NET.swapName = (t.nm and t.nm ~= "") and (WORDS and WORDS.mask(t.nm) or t.nm) or nil
         -- §116 我是客机 = 是我从 AI 对战里去加入了别人的房间（16:36 实测：点了大厅里 Q317 的房间，却提示"Q317 加入了你的房间"）
         NET.swapAsClient = MATCH.role == "client" or (MATCH.session and MATCH.session.role) == "client"
     elseif not PEER.on and not NET.rai and t.ai == "1" and (t.aiback or "") ~= "" then

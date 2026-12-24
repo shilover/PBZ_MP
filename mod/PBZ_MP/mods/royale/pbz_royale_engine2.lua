@@ -753,7 +753,9 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
     -- 写法：游戏自己的改属性函数（G.attrModSet = AttributeUtils.ModifyCharacterAttributeValue，走 GE_MA_Level_*_Override，资源里有这个 GE），
     -- 没成再直接写基础值 + 当前值。血 / 攻跟不跟着重算由游戏决定，调用方过一会读回来对（pbz_royale_mobsync.lua MS.checkLevel）。
     -- 返回 { lv0 = 原等级, lv = 读回, hm0 = 原血上限, at0 = 原攻击, how = 写法 } / nil, 原因（"not_ready" = 属性集还没初始化）
-    function E.mobLevel(a,lv)
+    -- lv1Of(属性, 1 级底数) → 用哪个底数（可不给；个别 Boss 压攻击，TIER.bossLv1）
+    -- hard = { hp = 血量倍数 }（Boss）：走游戏自己的改属性函数、挨打不会掉回 1 级；写进去的数放在 hard.want 里给调用方核对
+    function E.mobLevel(a,lv,lv1Of,hard)
         if not valid(a) then return nil,"mob gone" end
         lv=tonumber(lv)
         if not lv or lv<1 then return nil,"bad level "..tostring(lv) end
@@ -774,7 +776,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
         info.lv=G.attrOf(a,"Level")
         if not (info.lv and math.abs(info.lv-lv)<0.01) then return nil,string.format("Level 写不进去（读回 %s，%s）",tostring(info.lv),info.how) end
         -- 12-01 实测写 Level 后游戏不重算血 / 攻（只在初始化 / 怪物组里算一次）→ 按原版算法自己算（docs/ROYALE_TIERS.md §6.1）
-        local ok,r=pcall(E.levelStats,a,lv)
+        local ok,r=pcall(E.levelStats,a,lv,lv1Of,hard)
         info.recalc=ok and r or ("!! 自己算失败："..tostring(r))
         return info
     end
@@ -796,7 +798,83 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
         return t[i]
     end
     -- 按等级写血上限 / 攻击 / 杀气上限 / 杀气攻击（基础值 + 当前值），血 / 杀气补满。返回日志用的说明
-    function E.levelStats(a,lv)
+    -- [等级属性 开始] 12-23 用户"合成一份"：登楼、登楼场地测试、里武林挑战的 Boss 都用这一段（离线测试也直接取这一段跑）。
+    -- 直接写内存的血上限，怪第一次挨打就被游戏按自己的底数重算回 1 级（清道夫 30350 → 10000）；走改属性函数才保得住
+    function E.hardAttr(a,k,v)
+        local ok,r=pcall(function() return G.attrModSet(a,k,v) end)
+        if ok and r then return true end
+        if G.setAttrBase and k~="Health" and k~="Shachi" then pcall(G.setAttrBase,a,k,v) end
+        pcall(G.setAttrCur,a,k,v)
+        return false
+    end
+    -- 血上限分几步挪、每步把血跟上：骑手的脚本（AIScript_Rider）在血量变化那一刻比"血 < 上限 × 0.5"，成立就落马、马跟着死。
+    -- 往上一次最多抬到现在血的 1.9 倍；往下一次最多降到 0.55 倍（第 2 层马匪 1700 → 828 一步降也会落马）
+    function E.raiseHealth(a,max,frac)
+        local function at(k) return tonumber((G.attrOf(a,k))) or 0 end
+        for _=1,12 do
+            local mx=at("Health_Max")
+            if mx*0.55<=max then break end
+            E.hardAttr(a,"Health_Max",mx*0.55); E.hardAttr(a,"Health",mx*0.55)
+            if at("Health_Max")>=mx-0.01 then break end
+        end
+        for _=1,12 do
+            local hp=at("Health")
+            if hp<=0 or hp*1.9>=max then break end
+            E.hardAttr(a,"Health_Max",hp*1.9); E.hardAttr(a,"Health",hp*1.9)
+            if at("Health")<=hp+0.01 then break end      -- 写不动：别空转
+        end
+        E.hardAttr(a,"Health_Max",max); E.hardAttr(a,"Health",max*(frac or 1))
+    end
+    -- 按等级把血上限 / 攻击 / 杀气上限 / 杀气攻击写上并保住。opt：hp = 血再乘多少，frac = 现在剩几成血，lv1Of(属性, 1 级底数) → 用哪个底数。
+    -- 返回 { 属性 = 该有的数 }（E.levelHold 拿去核对）, 日志用的说明
+    function E.levelKeep(a,lv,opt)
+        opt=opt or {}
+        local want,parts={},{}
+        for _,row in ipairs(E.LEVEL_STATS) do
+            local k,ck=row[1],row[2]
+            local cur,base=G.attrOf(a,k)
+            local lv1,src=tonumber((G.attrOf(a,k.."_Lv1"))),"Lv1"
+            if not (lv1 and lv1>0) then lv1,src=tonumber(base) or tonumber(cur),"当前" end      -- 属性集没有 / 是 0：按现在的值当 1 级
+            if lv1 and lv1>0 then
+                if opt.lv1Of then lv1=opt.lv1Of(k,lv1) or lv1 end
+                local m=1+E.levelCurve(ck,lv)
+                if k=="Health_Max" then m=m*(opt.hp or 1) end
+                want[k]=lv1*m
+                if k=="Health_Max" then E.raiseHealth(a,want[k],opt.frac) else E.hardAttr(a,k,want[k]) end
+                parts[#parts+1]=string.format("%s %.0f→%.0f（%s %.0f ×%.2f）",k,tonumber(cur) or -1,tonumber((G.attrOf(a,k))) or -1,src,lv1,m)
+            else parts[#parts+1]=k.." 读不到" end
+        end
+        -- 杀气本身只写当前值（一挨打回到 1 级的底数，之后自己涨）：写成底数怪更难破防，用户当局就觉得变厚
+        if want.Shachi_Max then pcall(G.setAttrCur,a,"Shachi",want.Shachi_Max) end
+        return want,table.concat(parts,"，")
+    end
+    -- 被游戏改回去了就补写（转阶段之类）。攻击这几项只管掉回去的，高出来的是它自己的招式加成、不动。返回 补了的属性, 当时的数, 该有的数（没补 = nil）
+    function E.levelHold(a,want,frac)
+        local rk,rc,rv
+        for k,v in pairs(want or {}) do
+            local cur=tonumber((G.attrOf(a,k)))
+            if cur and (k=="Health_Max" and math.abs(cur-v) or v-cur)>math.max(1,v*0.01) then
+                if k=="Health_Max" then E.raiseHealth(a,v,math.max(0.001,frac or 1)) else E.hardAttr(a,k,v) end
+                if not rk or k=="Health_Max" then rk,rc,rv=k,cur,v end
+            end
+        end
+        return rk,rc,rv
+    end
+    -- 12-24 挑战难度：小怪 / 精英的血 = 平时实际的血 × mul。平时写上去的等级血量一挨打就掉回 1 级底数，所以按 1 级底数算。返回 { Health_Max = 该有的数 }
+    function E.easeHealth(a,mul,hm0)
+        local lv1=tonumber((G.attrOf(a,"Health_Max_Lv1")))
+        if not (lv1 and lv1>0) then lv1=tonumber(hm0) end
+        if not (lv1 and lv1>0) then return nil end
+        E.raiseHealth(a,lv1*mul)
+        return {Health_Max=lv1*mul}
+    end
+    -- [等级属性 结束]
+    function E.levelStats(a,lv,lv1Of,hard)
+        if hard then      -- 要保住的（挑战的 Boss）
+            local txt
+            hard.want,txt=E.levelKeep(a,lv,{hp=hard.hp,lv1Of=lv1Of})
+            return txt
+        end
         local parts={}
         for _,row in ipairs(E.LEVEL_STATS) do
             local k,ck=row[1],row[2]
@@ -805,6 +883,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
             local src="Lv1"
             if not (lv1 and lv1>0) then lv1,src=base or cur,"当前" end      -- 属性集没有 / 是 0：按现在的值当 1 级
             if lv1 and lv1>0 then
+                if lv1Of then lv1=lv1Of(k,lv1) or lv1 end
                 local v=lv1*(1+E.levelCurve(ck,lv))
                 if base~=nil and G.setAttrBase then G.setAttrBase(a,k,v) end
                 G.setAttrCur(a,k,v)
@@ -1278,12 +1357,83 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
         return false
     end
     E.repWalk=repWalk
+    -- 12-23 用户双开"客机看怪都是在抖"：逐帧量过，放招时替身自己的根运动往前走、每 0.1 秒又被摆回主人位置，一秒往回跳 5–8 次（主人那台 0）。
+    -- h.follow = true 的替身改成每帧跟：收到新位置就从现在这一点匀速走到新位置（走满约一个包的间隔），根运动位移关掉、动作照播；
+    -- 速度写进移动组件，动画蓝图按它播走路。E.followTo = 收到一包，E.followStep = 每帧，E.followEnd = 不跟了。登楼全用；里武林只有近处的用（MS.FOLLOW_R）
+    E.FOL_JUMP=600.0         -- 一下差这么远直接到位
+    E.FOL_MIN, E.FOL_MAX = 0.15, 0.35
+    local function yawDiff(b,c) return (b-c+180)%360-180 end
+    function E.followTo(h,s)
+        local t=os.clock()
+        local f=h.fol
+        local yaw=s.yaw or 0
+        if not f then h.fol={x=s.x,y=s.y,z=s.z,yaw=yaw,at=t,done=true,fresh=true,b={x=s.x,y=s.y,z=s.z,yaw=yaw}}; return end
+        local gap=t-f.at
+        f.at=t
+        local b=f.b
+        if math.abs(b.x-s.x)+math.abs(b.y-s.y)+math.abs(b.z-s.z)<0.5 and math.abs(yawDiff(b.yaw,yaw))<0.5 then return end
+        f.b={x=s.x,y=s.y,z=s.z,yaw=yaw}
+        if (f.x-s.x)^2+(f.y-s.y)^2+(f.z-s.z)^2>E.FOL_JUMP^2 then
+            f.x,f.y,f.z,f.yaw,f.done,f.fresh=s.x,s.y,s.z,yaw,true,true
+            return
+        end
+        f.a={x=f.x,y=f.y,z=f.z,yaw=f.yaw}
+        f.t0,f.dur,f.done=t,math.max(E.FOL_MIN,math.min(E.FOL_MAX,gap*1.1)),false
+    end
+    function E.followStep(a,h)
+        local f=h.fol
+        if not f or not valid(a) then return end
+        local t=os.clock()
+        if t-(f.chk or -1e9)>=0.5 then      -- 半秒看一次：根运动位移关着没有、骑没骑马
+            f.chk=t
+            local rm=tonumber(p(a,"AnimRootMotionTranslationScale"))
+            if G.rootMotionScale and rm~=0 then f.rm=f.rm or rm or 1.0; G.rootMotionScale(a,0) end
+            f.mount=G.mountOf and G.mountOf(a) or nil
+            f.cm=p(f.mount or a,"CharacterMovement")
+            if f.mount then pcall(stopReplica,f.mount,f) end
+        end
+        local vx,vy=0,0
+        if not f.done then
+            local A,B=f.a,f.b
+            local k=(t-f.t0)/f.dur
+            if k>=1 then k=1; f.done=true else vx,vy=(B.x-A.x)/f.dur,(B.y-A.y)/f.dur end
+            f.x,f.y,f.z=A.x+(B.x-A.x)*k,A.y+(B.y-A.y)*k,A.z+(B.z-A.z)*k
+            f.yaw=A.yaw+yawDiff(B.yaw,A.yaw)*k
+        end
+        local body=valid(f.mount) and f.mount or a
+        local l=a:K2_GetActorLocation()
+        local ox,oy,oz=0,0,0
+        if body~=a then local m=body:K2_GetActorLocation(); ox,oy,oz=m.X-l.X,m.Y-l.Y,m.Z-l.Z end      -- 骑着马：搬马，人跟着
+        local off=math.abs(l.X-f.x)+math.abs(l.Y-f.y)+math.abs(l.Z-f.z)
+        if off>1.0 then body:K2_SetActorLocation({X=f.x+ox,Y=f.y+oy,Z=f.z+oz},false,{},f.fresh==true) end
+        f.fresh=nil
+        if f.sent==nil or math.abs(yawDiff(f.sent,f.yaw))>0.5 or (t-(f.sentAt or 0)>=0.2) then
+            f.sent,f.sentAt=f.yaw,t
+            body:K2_SetActorRotation({Pitch=0,Yaw=f.yaw,Roll=0},false)
+        end
+        local moving=vx*vx+vy*vy>900
+        if (moving or f.moving) and valid(f.cm) then f.cm.Velocity={X=vx,Y=vy,Z=0.0} end      -- 停下来那一帧写一次 0
+        if moving then
+            local sp=math.sqrt(vx*vx+vy*vy)
+            body:AddMovementInput({X=vx/sp,Y=vy/sp,Z=0.0},math.min(1.0,sp/600.0),true)
+        end
+        f.moving=moving
+    end
+    -- 不跟了（走远 / 藏起来 / 换成真怪 / 判死前）：根运动位移还回去——留着 0 的话，这只再当真怪时出招不会往前走
+    function E.followEnd(a,h)
+        local f=h.fol
+        h.fol,h.follow=nil,nil
+        if not f or not valid(a) then return end
+        if f.rm and G.rootMotionScale then G.rootMotionScale(a,f.rm) end
+        if f.moving and valid(f.cm) then f.cm.Velocity={X=0.0,Y=0.0,Z=0.0} end
+    end
     -- 替身：停 AI、摆位置朝向；动作序号变了就放同一个技能（有的话，伤害靠它）或蒙太奇。h = 本机记录（appliedSeq 等）
     function E.mobApply(a,s,h,target)
         if not valid(a) then return false,"mob gone" end
         return run(function()
             stopReplica(a,h)
-            local walked,how=repWalk(a,s,h)
+            local walked,how
+            if h.follow then walked,how=true,"moving" else walked,how=repWalk(a,s,h) end      -- follow：位置朝向归 E.followStep 每帧管
             if not walked then a:K2_SetActorLocation({X=s.x,Y=s.y,Z=s.z},false,{},true) end
             if how~="issued" and how~="moving" then a:K2_SetActorRotation({Pitch=0,Yaw=s.yaw or 0,Roll=0},true) end      -- 走着的时候朝向交给移动
             if valid(target) then pcall(E.mobFocus,a,target) end
@@ -1328,8 +1478,27 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
             if ge and G.geRemoveCls then G.geRemoveCls(a,ge) end
             local ge2=mobGuardClass()
             if ge2 and G.geRemoveCls then G.geRemoveCls(a,ge2) end
-            assert((G.attrOf(a,"Health_Min") or 0)<=0,"Health_Min guard still on")
-            assert(G.attrModSet(a,"Health",0)~=false,"set Health 0 failed")
+            -- 12-23：有些 Boss 自带专用的血量下限效果（转阶段用），以前这里直接报错 → 当场拆掉、没有倒地动作
+            -- 竹林左殇有 80 / 60 / 40 / 4% 好几道，撤一道、血一动又挂下一道 → 撤完再试，最多 6 遍；第 2 遍起先把血直接写到 1，跳过中间几道
+            local why,did="Health_Min guard still on",{}
+            for i=1,6 do
+                if (G.attrOf(a,"Health_Min") or 0)>0 then
+                    for _,n in ipairs(G.geDropHealthLocks and G.geDropHealthLocks(a) or {}) do did[#did+1]=n end
+                    local left=G.attrOf(a,"Health_Min") or 0
+                    if left>0 and G.setAttrCur then G.setAttrCur(a,"Health_Min",0); did[#did+1]=string.format("剩 %.2f 直接压到 0",left) end
+                end
+                if i>1 and G.setAttrCur then
+                    if G.setAttrBase then G.setAttrBase(a,"Health",1) end
+                    G.setAttrCur(a,"Health",1)
+                end
+                if (G.attrOf(a,"Health_Min") or 0)<=0 then
+                    local okH,errH=G.attrModSet(a,"Health",0)
+                    if okH~=false then why=nil; break end
+                    why="set Health 0 failed: "..tostring(errH)
+                end
+            end
+            if #did>0 and env.log then pcall(env.log,"庞镇生存（怪物）：判死时身上还有血量下限，撤了 %s",table.concat(did,"、")) end
+            assert(not why,why)
         end)
         if not ok then return false,tostring(err) end
         BOX__.selectorCache[G.pathOf(a) or ""]=nil

@@ -297,7 +297,7 @@ end
 
 function OPPBAR.name()
     -- §276.8（移植 0.33 分支 §269.9）主机下场（rly=）时对面是第一 / 第二位选手，lobby.txt 的 peername 是主机；用包里的 nm=（对方联机程序加的昵称）
-    if NET.rrly and (NET.rnm or "") ~= "" then return NET.rnm end
+    if NET.rrly and (NET.rnm or "") ~= "" then return WORDS and WORDS.mask(NET.rnm) or NET.rnm end
     return M4.peerName() or M4.T("对手", "OPPONENT")
 end
 

@@ -85,7 +85,19 @@ function ACC.banNow()                    -- 这一局的禁用名单：对局中
     return (MATCH.res and MATCH.res.accban) or NET.accBanOf()
 end
 function ACC.limitNow()                  -- 这一局的生效饰品数量（6 = 不限）
-    return (MATCH.res and MATCH.res.accn) or NET.resOf("accn") or 6
+    return ACC.lim or (MATCH.res and MATCH.res.accn) or NET.resOf("accn") or 6
+end
+-- 12-23 登楼：对局中生效件数会变（每 10 层多 1 件）。n = nil 回到房间设置那个数；变了马上按新的件数重算
+function ACC.setLimit(p1, n)
+    if n == ACC.lim then return false end
+    ACC.lim = n
+    local mine = ACC.mine
+    if mine and n then
+        if n < 6 then mine.ask = ACC.askIds(mine.mode) end      -- 放到 6 件时照旧问全部，不然以前截掉的还不回来
+        mine.askSet, mine.eqSig = nil, "?"
+    end
+    if n and valid(p1) then ACC.apply(p1) end
+    return true
 end
 function ACC.banText(s, lang)            -- 面板 / 日志：名单 → "慈母护符、百相傩面"（lang 1 = 中文、2 = 英文）
     local names, set = {}, ACC.banSet(NET.accBanNorm(s))
@@ -170,17 +182,21 @@ function ACC.apply(p1)
     -- 12-09 用户"剩下那两个复查也优化掉"：对局中每 2 秒这里要把全部技能（约 160 格）+ 全部效果走一遍，一次 30–36 ms。
     -- 上次扫完以后身上效果条数 / 技能格数（只读两个数组长度）没变、装备没变（recheck 没换 off 表）、没有刚装上的 → 不扫；
     -- 每 ACC.SHAPE_FULL 秒照旧整扫一次兜底（条数不变但换了内容这种少见情况）
+    local sig = G.arrCounts and G.arrCounts(p1) or nil
     if not first then
-        local sig = G.arrCounts and G.arrCounts(p1) or nil
         if sig and sig == mine.shape and off == mine.shapeOff and not mine.lateNow
             and os.clock() - (mine.shapeAt or -1e9) < ACC.SHAPE_FULL then return end
     end
     -- ① 技能（先换技能：它自己挂的效果跟着换，下面 ② 再看剩下的）
     local swapped = {}
     local pt = os.clock()
+    -- 12-24 用户"时不时会卡一下"：打的时候效果条数一直变，每次都把约 160 格技能一起重读（一次 25–60 ms）。
+    -- 技能格数没变、要摘的没变、没有刚装上的 → 只看效果；装卸饰品走 recheck（会换 off 表 / 记 lateNow），照样马上重读
+    local ga = sig and sig:match("/(%d+)$")
+    local scanGa = first or mine.lateNow or off ~= mine.shapeOff or not ga or ga ~= mine.shapeGa or os.clock() - (mine.gaAt or -1e9) >= ACC.GA_FULL
     -- 11-09 修：先给目标级、给上了再清原来那格（以前先清后给，给不上时这一局身上就少了这件饰品的技能）；
     -- "只试一次"的记录在 pbz_game 的 LO 里，这边清不到 → 用 again 参数
-    for _, s in ipairs(ACC.specs(asc, function(n) return not mine.gaGiven[n] and ACC.target(n, mode, off) ~= nil end)) do   -- 遍历完再清
+    for _, s in ipairs(scanGa and ACC.specs(asc, function(n) return not mine.gaGiven[n] and ACC.target(n, mode, off) ~= nil end) or {}) do   -- 遍历完再清
         local t = ACC.target(s.n, mode, off)
         local tag = s.n .. "→"
         local cls1 = t and LO.give(p1, t, {}, true)
@@ -234,7 +250,9 @@ function ACC.apply(p1)
     mine.lateNow = nil                                   -- §176.3 刚装上的只在发现后这一次记份数（之后再出现的是触发出来的临时增益）
     mine.shape, mine.shapeOff = G.arrCounts and G.arrCounts(p1) or nil, off      -- 12-09 按改完的样子记（见上面"不扫"那段）
     mine.shapeAt = os.clock()                            -- 走到这里 = 刚整扫过一遍
+    if scanGa then mine.shapeGa, mine.gaAt = mine.shape and mine.shape:match("/(%d+)$"), mine.shapeAt end
 end
+ACC.GA_FULL = 300.0        -- 技能格数一直没变时，隔这么久也整读一次兜底
 ACC.SHAPE_FULL = 30.0      -- 12-09 实测 10 秒那次整扫还是 26–31 ms 的尖峰，拉长到 30 秒
 -- ---- §225 周目饰品加成：GE_Accessory_HighCycle_<类别>_<N>。饰品多周目重复收集后图鉴显示 +N（如慈母护符 +2"受到的伤害减少 3%"），
 -- 存档里没有 +N（饰品只有 CurrentLevel / AcquiredCycle），游戏按周目现算、挂成单独的效果。名字不带 _LvN，ACC.target 认不出，
@@ -565,15 +583,26 @@ end
 -- 扫一遍，都挤在同一帧。现在先只读两个数组的长度（G.arrCounts，不遍历），和上次全量扫完时一样就不扫；
 -- 有替身 / 在观战时（饰品会被游戏多挂一份的场合）再每 SAFE_SEC 秒保底扫一次。数组长度变了（挂上 / 摘掉效果、装卸饰品、替身出来）照旧每秒内就扫
 ACC.SAFE_SEC, ACC.fullAt, ACC.sig = 10, -100, nil
+-- 12-24 用户"时不时会卡一下"：房间里只有自己时 NETP.on 是关的，accSkip 不跳，打怪时身上效果数一直变 → 隔几秒就全扫一遍（一次 20–45 ms）。
+-- 多挂一份只发生在替身生成那一刻：没替身、没在观战、这个角色也没挂回过饰品时，进世界 / 生成过替身 5 秒以后就不扫
+function ACC.soloSkip(tn)
+    if ACC.reapplied or valid(puppet()) or BASEHOOK.otherScene() then return false end
+    local m = BASEHOOK.mp
+    if m and (m.on or m.netp and m.netp.on) then return false end      -- 多人开着：上面 accSkip 已经问过
+    local at, sp = ACC.pawnAt or tn, PUPPOOL and PUPPOOL.spawnAt or -100
+    if at > tn then at = -100 end                                       -- 换世界后游戏时间从头算
+    if sp <= tn and sp > at then at = sp end
+    return tn - at > (PUPPOOL and PUPPOOL.ACC_WIN or 5.0)
+end
 function ACC.dedupe(p1, tn)
-    if not (ACC.base and ACC.base.pp == pathOf(p1)) then ACC.base, ACC.sig = { pp = pathOf(p1), ge = {}, ga = {} }, nil end
+    if not (ACC.base and ACC.base.pp == pathOf(p1)) then ACC.base, ACC.sig, ACC.pawnAt, ACC.reapplied, ACC.dedupAt = { pp = pathOf(p1), ge = {}, ga = {} }, nil, tn, nil, -100 end
     local b = ACC.base
     if (ACC.mine and ACC.mine.mode ~= 0) or tn - ACC.dedupAt < 1 then return end   -- §176 只摘禁用 / 超出数量的（mode 0）时照常去重：两边不碰同一件
     -- 多人联机（没有 1v1 替身）：只在多人替身刚生成后的一阵子去重（pbz_multi MP.accSkip）。11-10 18:08 实测一直按"有替身"每秒全扫 35–58 ms/秒
     -- 12-08 §522 3h 基础包自己记"最后一次生成替身"（PUPPOOL，任何玩法生成都算），不再只问多人；PUPPOOL 也看多人自己记的那份
     local skip
     if PUPPOOL and PUPPOOL.accSkip then skip = PUPPOOL.accSkip(tn) else skip = BASEHOOK.mp and BASEHOOK.mp.accSkip and BASEHOOK.mp.accSkip(tn) end
-    if skip and not valid(puppet()) then return end
+    if skip and not valid(puppet()) or ACC.soloSkip(tn) then return end
     ACC.dedupAt = tn
     local sig = G.arrCounts and G.arrCounts(p1) or nil
     local pawns = valid(puppet()) or BASEHOOK.otherScene() or (BASEHOOK.mp and (BASEHOOK.mp.on or BASEHOOK.mp.netp.on))

@@ -15,7 +15,7 @@ local isAttackAbility, playNamed, staggerNameFor, openJudge = P__.isAttackAbilit
 --   ① 硬直期间直接关输入（不能攻击、不能移动、闪避格挡也不行），硬直动作照播；到时间开回来并清掉按着的键。上面的事后取消留着兜底
 --      （关输入失败、或者关之前已经按下的），兜底拦到了会记"!! 关着输入还是出招了"。
 --   ② 硬直秒数 / 连续精防几次触发 跟着数值表下发（co= 的 StaggerSec / StaggerHits，主机或大厅服务器定，§158）；
---   ③ 房间设置"精防硬直"（stg）：普通房间默认关（关 = 连续精防也不吃硬直，双方都不播）；武林盟主默认开（NET.RK_DEF，服务器 rkrules 可写 0 关）。
+--   ③ 房间设置"精防硬直"（stg）：关 = 连续精防也不吃硬直，双方都不播；默认开（盟主规则 NET.RK_DEF，服务器 rkrules 可写 0 关）。
 --   关输入用 SetInputMode_UIOnlyEx(pc, nil)：引擎 GameViewportClient 不收输入（和鼠标面板不 focusable 时同一个调用，实测角色不动）；
 --   面板 / 输入框开着时本来就是 UIOnly，不碰，开回来时也按面板的状态来（STG.restoreInput 在 inputMode 定义后挂上）
 STG = { DEF = 1.0, untilT = nil, at = 0, dur = nil, name = nil, n = 0, LOGS = 20, locked = false, leak = 0,

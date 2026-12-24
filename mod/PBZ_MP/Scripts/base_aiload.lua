@@ -759,7 +759,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
             for _, m in ipairs(mp.hostModes(T)) do if m.key == mode then entry = m end end
         end
         if not (entry and entry.subs) then NETUI.page = "hostmode"; return UI.netuiItems(lb, tn) end
-        items[#items + 1] = { label = entry.title .. T("：选择难度（进房后房主还能改）", ": CHOOSE (THE HOST CAN CHANGE IT LATER)"), col = COL_LABEL }
+        items[#items + 1] = { label = entry.title .. T("：选择模式（进房后房主还能改）", ": CHOOSE (THE HOST CAN CHANGE IT LATER)"), col = COL_LABEL }
         for _, e in ipairs(entry.subs) do
             items[#items + 1] = { label = tostring(e.title) .. (e.sub and ("（" .. tostring(e.sub) .. "）") or "")
                                           .. (e.last and T("（上次）", " (LAST)") or ""),
@@ -1230,6 +1230,7 @@ function BASEUI.addPage(owner, d)
     end, { "联机 · " .. tostring(d.title or owner), "ONLINE · " .. tostring(d.titleEn or d.title or owner) })
     local l = BASEUI.pages[owner] or {}
     BASEUI.pages[owner] = l
+    if UI.pages and UI.pages[id] then UI.pages[id].draw, UI.pages[id].tab = d.draw, d.tab end      -- 12-23 图形界面里自己画的页（draw(kit, v, lb)）；tab = 算哪个顶栏标签
     -- 11-15 用户："我的队伍设置为什么在（已装的玩法）这里，而不是在联机菜单里"：房间里的页（room = true，或返回首页的）不列进玩法详情页
     l[#l + 1] = { id = id, title = d.title, titleEn = d.titleEn, room = d.room == true or d.back == "main" }
     return id
@@ -1238,6 +1239,30 @@ function BASEUI.go(pageId)
     local X = EXTCTX
     if not (X and X.NETUI) then return false end
     X.NETUI.page, X.NETUI.sel = pageId, 1
+    return true
+end
+-- 12-23 玩法 mod 要玩家输入一段文字（给关卡起名）：fn(输入的字)；取消 / 空着不调
+function BASEUI.ask(kind, prompt, init, hint, fn)
+    if not UI.editStart then return false end
+    UI.editStart(kind or "mod", prompt or "", init or "", hint or "")
+    if not NETUI.edit then return false end
+    NETUI.edit.fn = fn
+    return true
+end
+-- 12-23 玩法 mod 从自己的页开房：先过服务器 / 协议检查，再切玩法、跑 preset、开 size 人的房
+function BASEUI.host(mode, preset, size)
+    local mp = BASEHOOK.mp
+    if not (mp and mp.setMode) then return false end
+    NETUI.ready("mphost", "n=" .. tostring(size or 4) .. "\n", function()
+        if not mp.setMode(mode) then return end
+        if type(preset) == "function" then
+            local ok, err = pcall(preset)
+            if not ok then out("!! 玩法 mod 开房：预设出错 %s", tostring(err)); return end
+        end
+        out("联机面板：从玩法页开房 %s（%s 人）", tostring(mode), tostring(size or mp.cfg.size))
+        NETUI.page, NETUI.sel = "main", 1
+        netuiCmd("mphost", "n=" .. tostring(size or mp.cfg.size) .. "\n")
+    end)
     return true
 end
 -- 启用开关看 on.txt：第一次显示时读一次、点了按点的记，不每次刷新都开文件

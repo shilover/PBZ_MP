@@ -78,7 +78,7 @@ export function parseStat(s) {
     return r;
 }
 
-export function createStats({ data, names = loadNames(), webDir = '', log = () => {}, ranking = () => [], now = Date.now }) {
+export function createStats({ data, names = loadNames(), webDir = '', log = () => {}, ranking = () => [], show = (s) => s, now = Date.now }) {
     // data.stats 跟着排位数据一起存盘：{ season, people, weapons: {名: {n,w}}, edges: {名: {n,w}}, moves: {名: {uses,hit,deflect,miss,dmg}} }
     const fresh = (season) => ({ season, people: 0, weapons: {}, edges: {}, moves: {} });
     if (!data.stats) data.stats = fresh(data.season);
@@ -151,7 +151,7 @@ export function createStats({ data, names = loadNames(), webDir = '', log = () =
         const snap = {
             updated: new Date(now()).toISOString(), season: data.stats.season, people: data.stats.people,
             top: ranking().slice(0, 100), weapons: rows('w'), edges: rows('e'), moves: rows('m').slice(0, 60),
-            champions: (data.champions || []).slice(-12),
+            champions: (data.champions || []).slice(-12).map((c) => ({ ...c, top: (c.top || []).map((t) => ({ ...t, nick: show(t.nick) })) })),
         };
         try {
             fs.mkdirSync(webDir, { recursive: true });

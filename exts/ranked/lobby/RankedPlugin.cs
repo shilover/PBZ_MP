@@ -6,6 +6,7 @@
 //        每轮一次（基底 Tick）：Poll + Track + 回 _rk* 字段
 //   req=top page=N / req=stats kind=w|e|m page=N / req=export / req=import key= / req=who pid=
 //   req=chal sc= b= e= m= sec= lv=（12-11 里武林挑战战绩）/ req=ctop page=N（挑战排行榜；回话键 ctop / ctn / ct1..ct10 / cseq，进 lobby.txt 的 x.ranked.*）
+//   req=vlist page= sort= / vget lid= / vput rev=（内容在 net\tower_up.txt）/ vdel / vrec lid= rev= sc= sec= mate= maten=（12-23 登楼自定义关卡，Levels.cs）
 //   stat=start | stop | local wc= wcs= ev= | peer res=          （§110.11 本机 / 对方包的统计，发包 / 收包线程直接推）
 // 插件 → 基底（ctx.reply，私有键以 _ 开头、不进 lobby.txt）：_ver、_sup、_rk*（见 RankClient.Publish）、_key（export）、_imp（import：ok / err:<原因>）、
 //   _who_<pid>（对方称号）、_log / _logn（给面板的最后一行日志 + 序号）
@@ -209,7 +210,7 @@ namespace ForNet
                 if (d.TryGetValue("req", out v))
                 {
                     if (rk == null) { Host.Reply("_imp", "err:" + L.T("排位还没初始化", "ranked not initialised")); return; }
-                    int pg;
+                    int pg, bd;
                     switch (v)
                     {
                         case "top": rk.RequestTop(int.TryParse(G(d, "page"), out pg) ? pg : 1); break;
@@ -222,8 +223,14 @@ namespace ForNet
                                 rk.Publish();
                             }
                             break;
-                        case "chal": rk.SubmitChallenge(G(d, "sc"), G(d, "b"), G(d, "e"), G(d, "m"), G(d, "sec"), G(d, "lv"), G(d, "k"), G(d, "mate"), G(d, "maten"), G(d, "rid")); break;      // 12-11 里武林挑战
-                        case "ctop": rk.RequestChalTop(int.TryParse(G(d, "page"), out pg) ? pg : 1, G(d, "board") == "2" ? 2 : G(d, "board") == "3" ? 3 : 1); break;
+                        case "chal": rk.SubmitChallenge(G(d, "sc"), G(d, "b"), G(d, "e"), G(d, "m"), G(d, "sec"), G(d, "lv"), G(d, "k"), G(d, "mate"), G(d, "maten"), G(d, "rid"), G(d, "bind")); break;      // 12-11 里武林挑战
+                        case "ctop": rk.RequestChalTop(int.TryParse(G(d, "page"), out pg) ? pg : 1, int.TryParse(G(d, "board"), out bd) ? bd : 1); break;
+                        // 12-23 登楼自定义关卡（Levels.cs）
+                        case "vlist": rk.LevelList(int.TryParse(G(d, "page"), out pg) ? pg : 1, G(d, "sort")); break;
+                        case "vget": rk.LevelGet(G(d, "lid")); break;
+                        case "vput": rk.LevelPut(G(d, "rev")); break;
+                        case "vdel": rk.LevelDel(); break;
+                        case "vrec": rk.LevelRec(G(d, "lid"), G(d, "rev"), G(d, "sc"), G(d, "sec"), G(d, "mate"), G(d, "maten")); break;
                         case "who": { var pid = G(d, "pid"); var t = rk.TitleOf(pid); if (t.Length > 0) Host.Reply("_who_" + pid, t); } break;
                     }
                 }

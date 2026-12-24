@@ -315,7 +315,7 @@ local function sayIn(line)
     local text = ONLINE.phrase(tonumber(id))
     if not text then return true end
     if CHAT and CHAT.muted and CHAT.muted() then return true end
-    local who = (name ~= "" and name) or ("#" .. from)
+    local who = (name ~= "" and (WORDS and WORDS.mask(name) or name)) or ("#" .. from)
     if CHAT and CHAT.add then CHAT.add((CHAT.clean and CHAT.clean(who) or who):sub(1, 48) .. T("（附近）", " (NEARBY)"), text, "peer", tonumber(id)) end
     return true
 end
@@ -615,7 +615,7 @@ local function readIn(tn)
             if x and y and z then
                 local g = ONLINE.ghosts[id] or { id = id }
                 ONLINE.ghosts[id] = g
-                g.nm = t.nm or ""
+                g.nm = WORDS and WORDS.mask(t.nm or "") or t.nm or ""
                 g.seen = tn
                 ONLINE.listed[id] = true
                 g.inRoom = t.r == "1"
@@ -631,7 +631,7 @@ local function readIn(tn)
         end
         if line:sub(1, 1) == "s" then sayIn(line) end
         local from, room, name, at = line:match("^i%d+=(%d+)\t([%w_%-]+)\t([^\t]*)\t(%d+)$")
-        if from then invs[#invs + 1] = { from = from, room = room, name = (name ~= "" and name) or ("#" .. from), stamp = at } end
+        if from then invs[#invs + 1] = { from = from, room = room, name = (name ~= "" and (WORDS and WORDS.mask(name) or name)) or ("#" .. from), stamp = at } end
         local sent, seq = line:match("^inv=(%-?%d+)@(%d+)$")
         if sent and ONLINE.invWait and seq ~= ONLINE.invSeqSeen then
             ONLINE.invSeqSeen = seq

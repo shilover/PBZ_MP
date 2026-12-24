@@ -1308,24 +1308,7 @@ function MP.rulesRows(items, pT)
     -- §306 T7：房间人数在房间里改，并通知联机程序（C# 那边另外做）。11-15 三个玩法同一行同一个数，新版 1v1 写明几人上场几人观战
     -- §316 上限可以比现在的人数少：在的人不赶，走了的回不来（要等人数降到上限以下）——面板写明
     -- 12-11 玩法固定房间人数（里武林挑战 = 2）：房主对局外打开面板时改成这个数并通知联机程序（只改内存）；切走时换回原来的
-    local fixedN
-    do
-        local xf = MODEX.of(MP.cfg.mode)
-        local okf, n = pcall(function() return xf and xf.fixedSize and xf.fixedSize() end)
-        fixedN = okf and tonumber(n) or nil
-    end
-    if isHost() and not inMatch() then
-        if fixedN and MP.cfg.size ~= fixedN then
-            MP.sizeBeforeFixed = MP.sizeBeforeFixed or MP.cfg.size
-            MP.cfg.size = fixedN
-            if ctx.cmd then ctx.cmd("mpsize", "n=" .. tostring(fixedN) .. "\n") end
-            out("多人房：玩法固定房间人数 %d", fixedN)
-        elseif not fixedN and MP.sizeBeforeFixed then
-            MP.cfg.size, MP.sizeBeforeFixed = MP.sizeBeforeFixed, nil
-            if ctx.cmd then ctx.cmd("mpsize", "n=" .. tostring(MP.cfg.size) .. "\n") end
-            out("多人房：房间人数换回 %d", MP.cfg.size)
-        end
-    end
+    local fixedN = MP.applyFixedSize()
     local nowN = MP.members and #MP.members() or 0
     local duelMode = MP.cfg.mode == "duel" or isD
     local sizeLbl = duelMode and string.format(T_("房间人数：< %d >（2 人上场，%d 人观战排队）", "ROOM SIZE: < %d > (2 FIGHT, %d WATCH / QUEUE)"), MP.cfg.size, MP.cfg.size - 2)
@@ -1446,6 +1429,8 @@ end
 MP.TRAVEL_NEAR, MP.TRAVEL_NAG = 50.0, 6.0     -- 11-17 实测：提示 3 秒、15 秒一次太短，改成离远期间一直挂着（每 6 秒续 6 秒）
 function MP.travelTarget()
     local xv = MODEX.cur()
+    -- 12-24 双开测出来：退出后马上再进来，切回存档还在写自动存档，进房自动传送同时开始 → 存档里地图是新的、坐标是旧的，读出来掉进虚空
+    if MODEX.busy() then return nil end
     if xv and xv.holdTravel and xv.holdTravel() then return nil end     -- 扩展玩法自己说不传（比如庞镇生存已经归位）
     if not MP.inMp() or isHost() then return nil end
     -- 11-18 用户："观众也传"：对局中进房的观众以前要等整场打完（回合之间只隔 3 秒）才传送 / 提示，人在别的图什么都看不到。

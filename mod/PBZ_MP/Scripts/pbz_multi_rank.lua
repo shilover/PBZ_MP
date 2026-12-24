@@ -466,7 +466,11 @@ enter = function(st, tn, why)
         local benchedMe = not part(myPid())
         if benchedMe then specStart(MP.myWatch and "watch" or "late") end
         -- 12-01 用户："中途可以直接参战"：可中途加入的玩法里，进来先观战几秒，等房主接纳后自动进场；写明，别让人以为只能看
-        if benchedMe and MODEX.flag("midJoin") and not watchingMe() and ctx.notice then
+        local ls = RULE.lastSeat
+        if benchedMe and MODEX.flag("rejoin") and not watchingMe() and ls and ls.base == RULE.epochBase and ls.mid == RULE.mid then
+            if ctx.notice then ctx.notice(T("正在接回这一局", "RETURNING TO THIS MATCH"), T("房主认出你后自动进场（几秒）", "YOU ENTER AUTOMATICALLY ONCE THE HOST RECOGNIZES YOU"), 5.0) end
+            out("%s：回到刚才退出的那一局，等房主还我名额", MP.modeTitle(RULE.mode))
+        elseif benchedMe and MODEX.flag("midJoin") and not watchingMe() and ctx.notice then
             ctx.notice(T("对局进行中，正在加入", "MATCH IN PROGRESS, JOINING"), T("房主接纳后自动进场（几秒）", "YOU ENTER AUTOMATICALLY ONCE THE HOST ADMITS YOU"), 5.0)
             out("%s：中途进房，先观战，等房主接纳（我发 mwo=0）", MP.modeTitle(RULE.mode))
         end
@@ -504,6 +508,7 @@ enter = function(st, tn, why)
     elseif st == "idle" then
         MODEX.each("onStop", "回自由活动")
         MODEX.setEpoch(nil)
+        RULE.epochBase = nil
         if was ~= "end" and was ~= "idle" then
             if ctx.rulesEnd then ctx.rulesEnd(why or "多人对局取消/回自由活动") end
         end
@@ -593,7 +598,7 @@ checkHostChange = function(tn)
         local prevHost = BOX__.lastHostPid
         BOX__.lastHostPid = curHost
         if MODEX.flag("epoch") and inMatch() then
-            MODEX.setEpoch(isHost() and MODEX.freshEpoch() or nil)
+            MODEX.setEpoch(isHost() and MODEX.handEpoch(RULE.modeEpoch) or nil)
             RULE.detTickAt, RULE.detTickMid = nil, nil
         end
         RULE.aiAutoSynced = curHost
@@ -613,7 +618,8 @@ checkHostChange = function(tn)
 
         if inMatch() then
             local stateAge = RULE.lastHostStateAt and (tn - RULE.lastHostStateAt) or 999.0
-            local canSeamless = (RULE.lastHostStateAt ~= nil) and (stateAge <= 5.0)
+            -- 12-23：各台自己计时的玩法（里武林 / 登楼）不靠房主每秒的状态，房主崩溃 / 断网时两人房要 15 秒才接任，也照样接着打
+            local canSeamless = (RULE.lastHostStateAt ~= nil) and (stateAge <= (MODEX.flag("personalClock") and 60.0 or 5.0))
 
             if isHost() then
                 if not canSeamless then
@@ -849,6 +855,7 @@ function MP.f1(forceParts)
     end
     if BOX__.DUEL and BOX__.DUEL.isDuel() then return BOX__.DUEL.f1() end
     local xt = inMatch() and MODEX.of() or nil
+    if not forceParts and xt and xt.onF1 and xt.onF1(tn) then return end      -- 12-23 玩法自己用 F1（登楼：准备层 / 休息层按 F1 = 准备）
     if xt and xt.travelF1 and xt.travelF1() and MP.travelF1(tn) then return end
     if not forceParts and RDY.active() and not RDY.live() then return RDY.f1(tn) end      -- 12-01 全员确认的房间：对局外 F1 = 准备
     -- 12-01 用户："全员同意取消没意义，还是用个人弃权"/"房主也是弃权"：readyCheck 的房间对局中房主也是 F1 按两次 = 自己弃权，没有取消整局
@@ -1156,6 +1163,12 @@ function MP.wire(tn)
     s = s .. (MP.myWatch and "mwo=1\n" or "mwo=0\n")    -- 明确的非观众标记供生存房主批准中途加入
     if isHost() then local okR, errR = pcall(RDY.step, tn); if not okR then nfErr("全员确认", errR) end end
     s = s .. RDY.wire()                                    -- 12-01 准备 / 同意取消
+    s = s .. "mtk=" .. MODEX.seatKey() .. "\n"             -- 12-23 退出的人回来时认人用（MP.seatOf）
+    if inMatch() and part(myPid()) then      -- 我在打的是哪一局：退出后再进同一局时提示用
+        RULE.seatKey = RULE.seatKey or {}; RULE.seatKey[myPid()] = MODEX.seatKey()
+        local ls = RULE.lastSeat
+        if not ls or ls.base ~= RULE.epochBase or ls.mid ~= RULE.mid then RULE.lastSeat = { base = RULE.epochBase, mid = RULE.mid } end
+    end
     if #MODEX.list > 0 then s = s .. "mxm=" .. MP.modeNames() .. "\n" end     -- 我装了哪些扩展玩法（房主开局 / 中途加入时看）
     s = s .. "mt3=1\n"                                                    -- §317 我认得三队（房主开三队前查）
     if isHost() and not inMatch() then s = s .. string.format("mpo=%d\n", tonumber(MODEX.effTeams(MP.cfg.mode, MP.cfg.teams)) or 0) end    -- §317 对局外的分队设置给客机面板
@@ -1297,6 +1310,9 @@ local function hostState(t, tn)
         if not MODEX.validEpoch(t.mry) or MODEX.retired[t.mry] then return end
         if t.mry == RULE.modeEpoch and mid ~= RULE.mid then return end
         epochChanged = RULE.modeEpoch ~= t.mry
+        if epochChanged and mid == RULE.mid and RULE.st ~= "idle" and RULE.epochBase and MODEX.baseEpoch(t.mry) == RULE.epochBase then
+            epochChanged = false      -- 12-23 房主换人、还是同一局：不重新开场
+        end
         MODEX.setEpoch(t.mry)
         if epochChanged then RULE.detTickAt, RULE.detTickMid = nil, nil end
     end
@@ -1400,7 +1416,7 @@ local function hostState(t, tn)
 
     if st == RULE.st and mid == oldMid and not epochChanged then
         -- 房主后续批准中途加入（midJoin）：先退出临时观战，再让扩展玩法启动个人流程。
-        local xj = MODEX.flag("midJoin") and MODEX.of() or nil
+        local xj = (MODEX.flag("midJoin") or MODEX.flag("rejoin")) and MODEX.of() or nil
         if xj and st == "fight" and not wasPart and part(myPid())
             and not watchingMe() and RULE.my ~= 2 then
             specStop()

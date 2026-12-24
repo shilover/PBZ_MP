@@ -150,7 +150,10 @@ function ROY.mobFightForced()
 end
 function ROY.mobFight()
     if ROY.mobFightForced() then return false end
-    if isHost() then return ROY.cfg.mobFight ~= false end
+    if isHost() then
+        if ROY.hostMobFight ~= nil and ROY.hostMobFightMid == rule().mid and ROY.active() then return ROY.hostMobFight end      -- 12-23 接任的房主：这局照旧房主定的
+        return ROY.cfg.mobFight ~= false
+    end
     if ROY.hostMobFight ~= nil then return ROY.hostMobFight end
     return true
 end
@@ -224,6 +227,27 @@ function ROY.lootRandom()
     if ROY.hostLoot == nil then return ROY.LOOT_RANDOM_DEFAULT end
     return ROY.hostLoot == true
 end
+-- 12-24 挑战的难度（TIER.EASE，1 = 正常）：房主对局外选（ROY.cfg.ease），进局锁定（ROY.roundEase），随 ry|hd|<1-4> 每 2 秒下发。
+--   先看锁定的 / 收到的再看是不是房主：直接退出房间交成绩那一刻已经认不出自己是房主了，不能掉回"正常"
+function ROY.ease()
+    if not (TIER and TIER.EASE and ROY.isChallenge()) then return 1 end
+    if ROY.roundEase and ROY.roundEaseMid == rule().mid then return ROY.roundEase end
+    if ROY.hostEase and ROY.hostEaseMid == rule().mid then return ROY.hostEase end
+    return isHost() and TIER.easeOk(ROY.cfg.ease) or 1
+end
+function ROY.easeWire()      -- 带序号：可靠通道把一字不差的消息当重复丢掉，迟进的人补要设置时就收不到了
+    ROY.easeSerial = (ROY.easeSerial or 0) + 1
+    return "ry|hd|" .. ROY.ease() .. "|" .. ROY.easeSerial
+end
+function ROY.easeMul()      -- 怪物血量乘多少；正常 = nil（什么都不动）
+    local e = ROY.ease()
+    return e > 1 and TIER.EASE[e][1] / 100 or nil
+end
+function ROY.setEase(i)
+    ROY.cfg.ease = TIER.easeOk(i)
+    out("庞镇生存（挑战难度）：房主改成 %s", TIER.easeName(ROY.cfg.ease))
+    if mp.tagRefresh then mp.tagRefresh() end
+end
 function ROY.lootText(rnd, en)
     if rnd == nil then rnd = ROY.lootRandom() end
     if rnd then return en and "FULLY RANDOM" or "全随机掉落" end
@@ -295,6 +319,11 @@ function ROY.lockTier(why)
         else v = ROY.LOOT_RANDOM_DEFAULT end
         ROY.roundLoot, ROY.roundLootMid = v, rule().mid
         out("庞镇生存（掉落方式）：这一局 %s（%s）", ROY.lootText(v), tostring(why))
+    end
+    if not (ROY.roundEase and ROY.roundEaseMid == rule().mid) and TIER and TIER.EASE then      -- 12-24 挑战难度：接任的房主照用这局收到的
+        local v = ROY.hostEase and ROY.hostEaseMid == rule().mid and ROY.hostEase or TIER.easeOk(ROY.cfg.ease)
+        ROY.roundEase, ROY.roundEaseMid = v, rule().mid
+        if ROY.isChallenge(ROY.tier() or ROY.cfg.tier) then out("庞镇生存（挑战难度）：这一局 %s，怪物血量 %d%%（%s）", TIER.easeName(v), TIER.EASE[v][1], tostring(why)) end
     end
     if ROY.tier() then return end
     ROY.roundTier, ROY.roundTierMid = ROY.cfg.tier or (TIER and TIER.DEFAULT) or 1, rule().mid
@@ -511,6 +540,9 @@ ensureServices = function()
     BOX__.services, ROY.services, ROY.serviceError = result, result, nil
     return BOX__.services
 end
+
+-- 12-23 给登楼（mods/tower）用的引擎接口（同一个实例：换世界扔旧引用那套照旧由里武林管）
+function ROY.engineOf() local s = ensureServices(); return s and s.engine or nil end
 
 local function grantTo(pid, kind, id, count)
     -- Local-world drops never authorize a remote peer to write our inventory.
@@ -824,7 +856,7 @@ end
 local function kitKey()
     local epoch, mid = rule().modeEpoch, rule().mid
     if type(epoch) ~= "string" or not epoch:match("^[A-Za-z0-9_]+$") then return nil end
-    return epoch .. ":" .. tostring(mid or 0)
+    return ROY.baseEpoch(epoch) .. ":" .. tostring(mid or 0)
 end
 local function kitBegin(why)
     if not KIT or rule().mode ~= "royale" or not playing() then return false end

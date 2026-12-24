@@ -40,6 +40,15 @@ local FALLBACK = { { "入阵者", "WAYFARER" }, { "破局者", "PATHBREAKER" }, 
                    { "挑战·单人", "CHALLENGE SOLO" }, { "挑战·双人", "CHALLENGE DUO" } }
 R.data = TD
 
+-- 12-24 用户：里武林挑战、登楼的挑战和 Boss Rush 各有四档难度，只改怪物的血；正常 = 原来的样子，其余三档不上榜。登楼也用这张表
+R.EASE = { { 100, "正常", "NORMAL" }, { 75, "简单", "EASY" }, { 50, "极易", "VERY EASY" }, { 25, "Baby", "BABY" } }
+function R.easeOk(i) i = tonumber(i); return i and R.EASE[i] and i or 1 end
+function R.easeName(i, en) return R.EASE[R.easeOk(i)][en and 3 or 2] end
+function R.easeText(i, T)      -- "简单 · 怪物血量 75% · 不上榜"
+    local e = R.EASE[R.easeOk(i)]
+    if e[1] == 100 then return T(e[2] .. " · 上榜", e[3] .. " · RANKED") end
+    return string.format(T("%s · 怪物血量 %d%% · 不上榜", "%s · ENEMY HP %d%% · NOT RANKED"), T(e[2], e[3]), e[1])
+end
 function R.valid(n) n = tonumber(n); return n ~= nil and n % 1 == 0 and n >= 1 and n <= R.N end
 function R.name(n, en)
     if R.native(n) then return R.colName(n, en) end
@@ -76,6 +85,10 @@ local function shortCls(path)
 end
 -- 名单缓存（数据表只读，按档算一次）
 local mobCache, bossCache = {}, {}
+-- 12-23 用户"一起去掉"：机灵鬼（BP_Monster_Vessel_Child）原版只由大娘亲召出来（GA_SummonPassive_Vessel_Giant），
+-- 一出生就挂 GE_Vessel_Child_LockHealth，单独刷出来打不死（游戏里连砍十几刀一滴血不掉）。大娘亲自己召的不受影响。
+-- 刷怪按名单下标抽，同一个房间两边都要新版，不然同一只怪两边种类不一样
+R.MOB_REMOVE = { BP_Monster_Vessel_Child = true }
 function R.mobs(n)
     local all = R.chalRules(n)      -- 12-11 挑战 / 12-21 六十六天：一到三档的小怪 / 精英合起来（按蓝图路径去重）
     local k = all and "all" or R.listTier(n)
@@ -87,7 +100,7 @@ function R.mobs(n)
     for _, field in ipairs({ "mobs", "elites" }) do
         for ri, row in ipairs(rows) do
             for _, m in ipairs(row[field] or {}) do
-                if type(m) == "table" and type(m.path) == "string" and not seen[m.path] then
+                if type(m) == "table" and type(m.path) == "string" and not seen[m.path] and not R.MOB_REMOVE[m.id or shortCls(m.path)] then
                     seen[m.path] = true
                     out[#out + 1] = { tier = field == "elites" and 3 or 1, id = m.id or shortCls(m.path), name = m.name or shortCls(m.path),
                                       path = m.path, map = m.map, lv = m.lv, src = all and ri or nil }      -- 12-21：挑战记来自哪一档（第一批只用前两档）
@@ -130,6 +143,9 @@ R.EXTRA_FINALS = {
           map = "ZhuLinGuWu", world = "PBZ_WP_ZhuLinGuWu", kind = "gate" },
     },
 }
+-- 个别 Boss 的 1 级攻击底数，里武林和登楼共用（12-23 用户：竹林左殇降到和另外两个左殇一样）。原版他攻击 300 / 杀气攻击 150，别的 Boss 都在 130 以内
+R.BOSS_LV1 = { BP_Monster_ZuoShang = { Attack = 120, ShachiAttack = 120 } }      -- 游戏里读到另外两个就是 120 / 120
+function R.bossLv1(id, k, v) local t = R.BOSS_LV1[id]; return t and t[k] and math.min(v, t[k]) or v end
 R.BOSS_ALL66 = true
 -- 12-21 用户"可"：冷荼（BP_Monster_LengTu）是断魂崖剧情车轮战——技能只在刷怪器 InitTags 里解锁、AI 要出场传送技能加"开始战斗"标签才动，
 -- 之后 4 个阶段召别的 Boss、召唤物活着时本体无敌；模组直接生成只会发呆，生成时还把游戏弄崩过一次（12-21 19:24）。从所有名单拿掉，

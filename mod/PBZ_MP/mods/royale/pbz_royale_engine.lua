@@ -901,6 +901,12 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
             if not ok then hatredNote("lock:"..tostring(err),"!! 庞镇生存（Boss 仇恨）：出错 "..tostring(err)) end
         end
     end
+    -- 12-23 登楼：不经过 B.spawn 的怪也用同一套锁目标（仇恨表 + 黑板 + 选目标脚本）。h = 调用方给这只怪留的表 { actor = 怪 }。返回 true / false, 原因
+    function E.mobAggro(h,target)
+        if not (valid(actor(h)) and valid(target)) then return false,"no actor" end
+        local ok,err=pcall(bindTarget,h,target,nil,{[G.pathOf(target)]=true})
+        return ok,not ok and tostring(err) or nil
+    end
     -- 12-22 复活保护：能打的人全在保护中 → 放开目标（从仇恨表删掉、清黑板和选目标脚本），保护结束后下一次 focus 照常指定
     local function releaseTarget(h)
         local a=actor(h)
@@ -1355,6 +1361,19 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
     function B.damage(h,amount)
         if not B.exists(h) or h.replica or type(amount)~="number" or amount<0 or amount~=amount or amount==math.huge then return false end
         return G.setAttr(actor(h),"Health",math.max(1,G.attrOf(actor(h),"Health")-amount))
+    end
+    -- 12-23 用户"里武林也改"：Boss 判死后走游戏自己的死法（E.mobDie，和小怪 / 登楼同一段），句柄放手，尸体由调用方过几秒收。
+    -- 返回 true / false, 原因——借用地图原有那只的（adopted）不能拆，撤不动下限的也算没成，调用方照旧 B.retire
+    function B.die(h)
+        if not B.exists(h) then return false,"boss gone" end
+        if h.adopted then return false,"adopted" end
+        if not E.mobDie then return false,"no mobDie" end
+        local a=actor(h)
+        for path in pairs(h.grantedAbilities or {}) do pcall(clearGrantedAbility,h,path) end
+        local ok,why=E.mobDie(a)
+        if not ok then return false,why end
+        h.guardClass=nil; h.retired=true
+        return B.forget(h)
     end
     function B.retire(h)
         if not h or h.removed then return true end

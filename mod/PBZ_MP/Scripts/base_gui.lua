@@ -42,6 +42,7 @@ local PIC = {
     brush = CH .. "T_SecondTab_SelectedBar", paper = CH .. "T_SelectedBG_Common", frame = CH .. "T_UI_Frame", btn = CH .. "T_ButtonDefault",
     duel = CH .. "T_UI_Weapon_All_Selected", royale = U .. "Hud/Art/ItemIconSource/T_Icon_Oddity", ranked = U .. "Hud/Art/ItemIconSource/T_Icon_Story",
     elim = CH .. "T_SecondTab_TuJian", score = CH .. "T_SecondTab_Quest_All", other = CH .. "T_SecondTab_Quest_Puzzle", classic = CH .. "T_UI_Weapon_Danshou_Selected",
+    tower = CH .. "T_SecondTab_Quest_Collection",
     dummy = CH .. "T_SecondTab_QiMen", ai = CH .. "T_SecondTab__Wuqi_All", gear = CH .. "T_UI_Settings_Selected",
     balance = CH .. "T_SecondTab__Wuqi_Shuangchi", match = CH .. "T_UI_Weapon_All_Selected", combat = CH .. "T_SecondTab__ShaQiWuqi_Pohuai",
     res = CH .. "T_SecondTab_Medicine_All", spec = CH .. "T_SecondTab_Quest_Story", rules = U .. "Settings/Texture/T_SecondTab_Settings_YouXi",
@@ -51,7 +52,7 @@ local PIC = {
     add = CH .. "T_Slot_add", back = U .. "Settings/Texture/T_SettingArrow_White", hook = U .. "Settings/Texture/T_Hook", cross = CH .. "T_Selected_X",
 }
 local CARD = {       -- 玩法卡：图 + 取图的哪一段（0–1）
-    duel = { "65", 0.45 }, royale = { "19", 0.4 }, ranked = { "25", 0.5 }, elim = { "42", 0.5 }, score = { "13", 0.45 }, classic = { "54", 0.5 },
+    duel = { "65", 0.45 }, royale = { "19", 0.4 }, ranked = { "25", 0.5 }, elim = { "42", 0.5 }, score = { "13", 0.45 }, tower = { "31", 0.45 }, classic = { "54", 0.5 },
     dummy = { "02", 0.5 }, ai = { "53", 0.45 },
 }
 local MAPPIC = {     -- 关卡名（小写）→ 地点图
@@ -499,7 +500,8 @@ local TABOF = { rooms = "list", hostmode = "play", hostsub = "play", classic = "
                 online = "folk", online_inv = "folk", online_say = "folk" }
 local function tabOf(page, lb, inRoom)
     if page == "main" then return (lb.mode == "ai") and "train" or "play" end
-    local t = TABOF[page]
+    local own = UI.pages[page] and UI.pages[page].tab
+    local t = own or TABOF[page]
     if t == "rule" then return "play" end
     if t then return t end
     if page:sub(1, 9) == "training:" then return "train" end
@@ -607,6 +609,7 @@ end
 -- ---------------------------------------------------------------- 对战
 local DESC = {
     duel = { "两人对决，其余人观战排队", "Two fight, the rest watch and queue" }, royale = { "庞镇猎 Boss，夺兵器", "Explore Pangzhen, hunt bosses, take gear" },
+    tower = { "一层层往上打：挑战、Boss Rush、玩家自制关卡", "Climb floor by floor: challenge, boss rush, player-made levels" },
     ranked = { "排位积分，规则固定", "Rated matches, fixed rules" }, elim = { "多人混战，命数用完出局", "Free-for-all, out when lives run out" },
     score = { "限时比击败数", "Most defeats before time runs out" },
 }
@@ -619,7 +622,11 @@ local function cardsOf()
         list[#list + 1] = m
     end end
     local m = modeOf(NETUI.lobby or {})     -- 局域网里没有武林盟主（要大厅服务器记分，12-22 用户）
-    if hasMode("ranked") and (m == "ranked" or m ~= "lan" and netMode() ~= "lan") then table.insert(list, math.min(3, #list + 1), { key = "ranked", title = T("武林盟主", "Ranked") }) end
+    if hasMode("ranked") and (m == "ranked" or m ~= "lan" and netMode() ~= "lan") then
+        local at = math.min(3, #list + 1)      -- 跟在里武林后面（没装里武林 = 第 3 个）
+        for i, m in ipairs(list) do if m.key == "royale" then at = i + 1 end end
+        table.insert(list, at, { key = "ranked", title = T("武林盟主", "Ranked") })
+    end
     return list
 end
 local function counts(rooms)
@@ -752,6 +759,7 @@ local function play(v, lb)
         for _, q in ipairs(quick) do      -- 快速开始放第一位（12-22 用户）：有合适的房就进，没有就按预设开
             local keep = true
             if sub and q.quick:find("chal", 1, true) then keep = sub.key == "chal"
+            elseif sub and q.quick:find("rush", 1, true) then keep = sub.key == "rush"
             elseif sub and q.quick:find("66", 1, true) then keep = sub.key == "d66" end
             if sub and sub.key == "col" and q.quick ~= sel.key then keep = false end
             if keep then
@@ -759,6 +767,10 @@ local function play(v, lb)
                 button(xx, y2, 250, 64, ttl, { kind = first and "main" or nil, act = q.act, sub = q.canJoin and T("有房可进", "Join") or T("直接开房", "Host") })
                 xx, first = xx + 266, false
             end
+        end
+        if sub and sub.page then      -- 这一类有自己的页（登楼自定义：关卡列表），开房从那里开
+            button(xx, y2, 270, 64, sub.pageTitle or T("打开", "Open"), { icon = sel.key, kind = "main", act = sub.page })
+            xx, first = xx + 286, false
         end
         button(xx, y2, 270, 64, T("创建房间", "Host a room"), { icon = sel.key, kind = first and "main" or nil, act = function() hostAs(sel, sub) end })
         xx = xx + 286
@@ -770,8 +782,8 @@ local function play(v, lb)
     local xx, y3 = 60, 764
     local rl = byId(v.items, "rules")
     if rl then xx = xx + 12 + chip(xx, y3, T("通用对局规则", "Match rules"), false, { icon = "rules", col = rl.changed and GOLD or nil, act = rl.act }); SK.drawn[rl] = true end
-    if sel.key == "royale" and mp and mp.headButton then
-        local okh, hb = pcall(mp.headButton, T)
+    if (sel.key == "royale" or sel.key == "tower") and mp and mp.headButton then
+        local okh, hb = pcall(mp.headButton, T, sel.key)
         if okh and hb and hb.act then xx = xx + 12 + chip(xx, y3, nice(hb.label), false, { icon = "ranked", act = hb.act }) end
     end
     for _, it in ipairs(v.items) do
@@ -1300,6 +1312,14 @@ local function generic(v)
     backBtn(v, 250, 772)
     if v.paged or v.priv then pager(v, 1008, 772) end
 end
+-- 玩法 mod 自己画的页（ui.addPage 的 draw）：给它这套控件；画崩了退回按行列表
+SK.kit = { K = K, C = C, COL = { INK = INK, PAPER = PAPER, MUTE = MUTE, DIM = DIM, GOLD = GOLD, LINE = LINE, RED = RED, GREEN = GREEN, HAIR = HAIR, HOVER = HOVER, SEL = SEL },
+           text = text, img = img, box = box, button = button, chip = chip, heading = heading, act = doit, scroll = SK.scroll, T = T }
+local function ownPage(p, v, lb)
+    if p.bad then return generic(v) end
+    local ok, err = pcall(p.draw, SK.kit, v, lb)
+    if not ok then p.bad = true; out("!! 图形界面：%s 页自己画出错，改用列表：%s", tostring(NETUI.page), tostring(err)) end
+end
 local function modalCard(w, h, title)
     K.rect(-400, 0, 2400, 900, C("050505", 0.62))
     local x, y = (K.W - w) / 2, (K.H - h) / 2
@@ -1366,7 +1386,7 @@ end
 local function editing(v)
     K.layer = 1; K.modal = 1
     local e = NETUI.edit or {}
-    local TT = { mpjoin = T("加入房间", "Join a room"), join = T("加入房间", "Join a room"), name = T("改昵称", "Your name"), port = T("端口", "Port"), server = T("大厅服务器", "Lobby server"), secret = T("联机密码", "Password") }
+    local TT = { mpjoin = T("加入房间", "Join a room"), join = T("加入房间", "Join a room"), name = T("改昵称", "Your name"), port = T("端口", "Port"), server = T("大厅服务器", "Lobby server"), level = T("关卡名字", "Level name"), secret = T("联机密码", "Password") }
     local x, y = modalCard(860, 320, TT[e.kind or ""] or T("输入", "Enter"))
     for i, l in ipairs(K.wrap(nice(v.prompt or ""), 21, 780, 2)) do text(l, x + 40, y + 88 + (i - 1) * 28, 790, 21, PAPER) end
     editBox(true)
@@ -1543,6 +1563,7 @@ function SK.tick(v)
             elseif page == "room" then rulesPage(v, lb)
             elseif page == "accban" or page == "wpnban" or page == "edgeban" then banPage(v)
             elseif page == "recent" or page == "bfriends" or page == (ONLINE and ONLINE.PAGE) then folk(v, lb)
+            elseif UI.pages[page] and UI.pages[page].draw then ownPage(UI.pages[page], v, lb)
             elseif tabOf(page, lb, inRoom) == "conf" then conf(v, lb)
             else generic(v) end
             footer(v)

@@ -308,7 +308,7 @@ end
 function TM.panel(items, T_, idle)
     T_ = T_ or T
     local act = function(fn) return idle and fn or nil end
-    items[#items + 1] = { label = string.format(T_("模式：< %s >", "MODE: < %s >"), TM.coop and T_("合作", "CO-OP") or T_("对抗", "VERSUS")),
+    items[#items + 1] = { label = string.format(T_("合作 / 对抗：< %s >", "CO-OP / VERSUS: < %s >"), TM.coop and T_("合作", "CO-OP") or T_("对抗", "VERSUS")),
                           act = act(function() TM.setCoop(not TM.coop) end) }
     if TM.coop then
         items[#items + 1] = { label = T_("合作：所有人一队，互相打不到", "CO-OP: EVERYONE ON ONE TEAM, NO FRIENDLY FIRE") }

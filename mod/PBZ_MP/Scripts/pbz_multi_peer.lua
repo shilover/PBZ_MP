@@ -1037,6 +1037,8 @@ local function netFrameLogic(L, tn)
     end
     -- 自己：一直挂锁血（不会真死、不回篝火）；对决模式观众不锁血；没在对局里时低于 40% 补满，对局里不补（倒没倒看 ②d 规则）
     local wantSelfLock = not (BOX__.DUEL and BOX__.DUEL.isDuel()) or BOX__.DUEL.shouldLockSelf()
+    local xk = MODEX.cur()
+    if xk and xk.selfLock and not xk.selfLock() then wantSelfLock = false end      -- 12-23 登楼的休息层：锁血挂着时开不了游戏菜单、没法换装
     if valid(p1) and not wantSelfLock and NETP.locked then
         G.unlockSelf(p1, "对决观众/闲置不锁血")
         NETP.locked = nil
@@ -1157,10 +1159,22 @@ function MP.feed(t, tn)
         RULE.peerModes[pid] = set
     end
     -- 扩展玩法的中途加入（midJoin）：参加名单只由房主维护；明确报告非观众、装了这个玩法且仍在房间的人才可加入。
-    local mjx = isHost() and (RULE.st == "fight" or RULE.st == "cd") and MODEX.flag("midJoin") and MODEX.of() or nil
+    if t.mtk and #t.mtk <= 16 and t.mtk:match("^%x+$") then RULE.seatKey = RULE.seatKey or {}; RULE.seatKey[pid] = t.mtk end
+    local mjx = isHost() and (RULE.st == "fight" or RULE.st == "cd") and (MODEX.flag("midJoin") or MODEX.flag("rejoin")) and MODEX.of() or nil
     if mjx and t.mwo == "0" and not RULE.parts[pid] and not MP.isAiPid(pid) and MP.peerHasMode(pid, RULE.mode) then
         for _, m in ipairs(MP.members()) do
             if m.pid == pid then
+                local old, how
+                if MODEX.flag("rejoin") then old, how = MP.seatOf(pid, tn) end
+                if how == "back" then MP.seatSwap(pid, old); break end
+                if how == "out" then
+                    RULE.fullNotified = RULE.fullNotified or {}
+                    if not RULE.fullNotified[pid] then
+                        RULE.fullNotified[pid] = true
+                        out("%s：%d 号是这局已经出局的 %d 号，只能观战", MP.modeTitle(RULE.mode), pid, old)
+                    end
+                end
+                if how or not MODEX.flag("midJoin") then break end
                 local okCap, cap = pcall(function() return mjx.capacity and mjx.capacity() end)
                 local limit = okCap and tonumber(cap) or 0
                 local count = 0
@@ -1303,7 +1317,8 @@ function MP.feed(t, tn)
     end
     feedNote(pid, "驱动中", t, tn, sess0)
     netEnsureLoop()
-    if t.nm and t.nm ~= "" and not s.nick then s.nick = t.nm end
+    local nm = t.nm and t.nm ~= "" and (WORDS and WORDS.mask(t.nm) or t.nm) or nil      -- 12-24 屏蔽词
+    if nm and not s.nick then s.nick = nm end
     if t.mph and t.mph ~= "" then
         s.lastMph = t.mph
         s.lastMphAt = tn
@@ -1387,8 +1402,8 @@ function MP.feed(t, tn)
     elseif s.idle then
         netIdle(s, false)
     end
-    if t.nm and t.nm ~= "" and t.nm ~= s.nick then
-        s.nick = t.nm; s.name = aiPrefixed(pid, t.nm) .. "（" .. pid .. "号）"; s.nameAt = nil
+    if nm and nm ~= s.nick then
+        s.nick = nm; s.name = aiPrefixed(pid, nm) .. "（" .. pid .. "号）"; s.nameAt = nil
         if MP._rename then MP._rename() end     -- ②d 对局里名字带分数
     end
     local x, y = tonumber(t.x), tonumber(t.y)

@@ -145,6 +145,8 @@ function HIDE.step(tn)
                 pcall(function() cn = ch:GetClass():GetFName():ToString() end)
                 HIDE.byAddr[addr] = "summon"
                 HIDE.summons[addr] = { a = ch, by = by, cn = cn }
+                local ease, eng = ROY.easeMul(), BOX__.services and BOX__.services.engine      -- 12-24 挑战难度：召唤物的血也跟着少（本机自己那份，只写这一次）
+                if ease and eng and eng.easeHealth then pcall(eng.easeHealth, ch, ease) end
                 -- 不算击杀、不给掉落：敌人死亡轮询那边先记成已结算
                 local er = ROY.enemies[addr]
                 if er then er.done, er.native = true, true
@@ -719,6 +721,10 @@ function ROY.scoreEvent(from, op, data)
 end
 local function scoreSend(op, data)
     if isHost() then return ROY.scoreEvent(myPid(), op, data) end
+    local q = ROY.scorePend or {}      -- 12-23 房主可能已经不在了（两人房要 15 秒才接任）：记着，换了房主把他没来得及算的补上
+    q[#q + 1] = { op = op, data = data, at = now() }
+    if #q > 40 then table.remove(q, 1) end
+    ROY.scorePend = q
     return rel("ry|" .. op .. "|" .. data)
 end
 -- 客机：收房主的整表（换房主后新房主的序号可能更小：换了发送人就重新认）
@@ -728,6 +734,7 @@ function ROY.onScore(from, data)
     if not seq then return end
     if from == ROY.scoreFrom and seq < (ROY.scoreSeenSeq or 0) then return end
     ROY.scoreFrom, ROY.scoreSeenSeq = from, seq
+    ROY.scoreRxAt = now()
     ROY.scoreSeq = math.max(ROY.scoreSeq or 0, seq)      -- 以后自己当了房主接着往上编
     local t = {}
     for pid, n in list:gmatch("(%d+):(%d+)") do t[tonumber(pid)] = tonumber(n) end
@@ -775,6 +782,13 @@ end
 ROY.chalDrops, ROY.chalLivesUsed, ROY.myKills = {}, 0, { b = 0, e = 0, m = 0 }
 function ROY.chalOn() return ROY.isChallenge ~= nil and ROY.isChallenge(ROY.tier()) end
 -- 12-11 后来：挑战分单人（第 5 档）/ 双人（第 6 档）。几个人一队：这局锁定的难度（对局外按房主面板选的）；不是挑战 = nil
+-- 12-23 用户：挑战里 Boss 的等级属性修好（以前一挨打血就掉回 1 级）+ 每只 Boss 给兵器升级。血和登楼一样：单人减半、双人不减。
+-- 只在挑战：收集 / 六十六天一开局就十几、二十几级，又没有兵器奖励，照修的话血会一下变成好几倍。nil = 照旧
+ROY.CHAL_BOSS_HP = { 0.5, 1.0 }
+function ROY.bossHpMul()
+    if not ROY.chalOn() then return nil end
+    return (ROY.CHAL_BOSS_HP[ROY.chalTeam() or 1] or 1.0) * (ROY.easeMul() or 1)
+end
 function ROY.chalTeam(n)
     local TR = ROY.TIER
     if n == nil then n = (ROY.active and ROY.active() and ROY.tier()) or ROY.cfg.tier end
@@ -801,12 +815,13 @@ function ROY.onChalKills(from, data)
     if rk ~= "" and #rk <= 16 then ROY.peerRk[from] = rk end
 end
 -- 这局要显示 / 上传的分数和击杀：单人 = 我自己的；双人 = 这局上场的人加起来
-function ROY.chalTotals()
+function ROY.chalTotals(me)
+    me = me or myPid()
     local k = ROY.myKills or {}
-    local t = { sc = scoreOf(myPid()) or 0, b = k.b or 0, e = k.e or 0, m = k.m or 0 }
+    local t = { sc = scoreOf(me) or 0, b = k.b or 0, e = k.e or 0, m = k.m or 0 }
     if (ROY.chalTeam() or 1) >= 2 then
         for pid in pairs(rule().parts or {}) do
-            if pid ~= myPid() then
+            if pid ~= me then
                 local pk = ROY.peerKills[pid] or {}
                 t.sc = t.sc + (scoreOf(pid) or 0)
                 t.b, t.e, t.m = t.b + (pk.b or 0), t.e + (pk.e or 0), t.m + (pk.m or 0)
@@ -872,34 +887,135 @@ end
 -- 用户"无限模式对局结束不好定义，应该是玩家死亡时 / 弃权时 / 离开房间时来做"：六十六天每次倒下 / 弃权 / 离开房间（rulesEnd）都交，
 -- 不限每局一次（数字和上次交的一样就不重发）；带这局编号 rid，服务器按它数局数、每人只留最好的
 function ROY.d66On() local TR = ROY.TIER; return TR ~= nil and TR.SIXTYSIX ~= nil and ROY.tier() == TR.SIXTYSIX end
+-- ---------------------------------------------------------------- 12-23 退出的人回来接着打
+-- 用户："退出的人能回来接着打"。房主认出是同一个人（多人模块 MP.seatOf）→ canReturn 问能不能回 → onSeat 把旧编号名下的东西挪到新编号，
+-- 再告诉所有人（ry|seat，30 秒内每 2 秒发一次，他可能还没收到这局的状态）。倒下次数 / 分数以房主为准；挑战的装备由他自己那台记着
+function ROY.deathsOf(pid)      -- 挑战：这个人倒过几次
+    if pid == myPid() then return ROY.deathN or 0 end
+    local n = 0
+    for k in pairs(ROY.scoreSeen or {}) do
+        local a, b = tostring(k):match("^d(%d+):(%d+)$")
+        if tonumber(a) == pid then n = math.max(n, tonumber(b)) end
+    end
+    -- 原来的房主自己倒下不发消息，接任的人只知道总次数：两个人的局 = 总数减我的
+    if (ROY.chalTeam() or 1) == 2 then n = math.max(n, #(ROY.chalDrops or {}) - (ROY.deathN or 0)) end
+    return n
+end
+function ROY.canReturn(old)
+    if (ROY.outPids or {})[old] then return false end
+    return not (ROY.chalOn() and ROY.deathsOf(old) >= ROY.CHAL_LIVES)
+end
+function ROY.seatMove(new, old)
+    for _, t in ipairs({ ROY.score, ROY.peerKills, ROY.peerRk, ROY.spawnOf }) do
+        if type(t) == "table" and t[old] ~= nil then t[new], t[old] = t[old], nil end
+    end
+    for _, c in pairs(ROY.CORPSE and ROY.CORPSE.list or {}) do if c.owner == old then c.owner = new end end
+end
+function ROY.onSeat(new, old)
+    local k, d = ROY.peerKills[old] or {}, ROY.chalOn() and ROY.deathsOf(old) or 0
+    ROY.seats = ROY.seats or {}
+    ROY.seats[new] = { till = now() + 30, wire = string.format("%d|%d|%d|%d,%d,%d", new, old, d, k.b or 0, k.e or 0, k.m or 0) }
+    ROY.seatMove(new, old)
+    ROY.spawnDirty = true
+    scoreBroadcast(string.format("%d 号回来了（原来 %d 号）", new, old))
+    ROY.seatTick()
+end
+function ROY.seatTick()
+    if not isHost() then return end
+    local tn = now()
+    for pid, s in pairs(ROY.seats or {}) do
+        if tn > s.till then ROY.seats[pid] = nil
+        else ROY.seatSerial = (ROY.seatSerial or 0) + 1; rel(string.format("ry|seat|%d|%s", ROY.seatSerial, s.wire)) end      -- 带序号：一字不差的包会被当重复丢掉
+    end
+end
+local function seatNow() return tostring(ROY.baseEpoch(rule().modeEpoch or ROY.epoch)) .. ":" .. tostring(rule().mid) end
+function ROY.onSeatMsg(data)
+    local new, old, d, b, e, m = tostring(data):match("^%d+|(%d+)|(%d+)|(%d+)|(%d+),(%d+),(%d+)$")
+    new, old, d = tonumber(new), tonumber(old), tonumber(d)
+    if not new then return end
+    if new ~= myPid() then return ROY.seatMove(new, old) end
+    if ROY.back or not ROY.tier() then return end      -- 还没收到这局的难度：等下一次
+    local kp = ROY.keep and ROY.keep.key == seatNow() and ROY.keep or nil
+    local k, mk = kp and kp.kills or {}, ROY.myKills or {}
+    ROY.back = { old = old, gear = ROY.chalOn() and kp and kp.gear or nil, worn = kp and kp.worn }
+    ROY.deathN = math.max(ROY.deathN or 0, d, ROY.chalOn() and 0 or kp and kp.deathN or 0)
+    if ROY.chalOn() then ROY.chalLivesUsed = math.max(ROY.chalLivesUsed or 0, d) end
+    ROY.myKills = { b = math.max(mk.b or 0, k.b or 0, tonumber(b)), e = math.max(mk.e or 0, k.e or 0, tonumber(e)), m = math.max(mk.m or 0, k.m or 0, tonumber(m)) }
+    if kp then ROY.peakScore = math.max(ROY.peakScore or 0, kp.peak or 0) end
+    ROY.seatMove(new, old)
+    out("庞镇生存：接回原来的位置（原来 %d 号）：倒过 %d 次，击杀 %d / %d / %d，%s", old, d, ROY.myKills.b, ROY.myKills.e, ROY.myKills.m,
+        kp and "本机还记着离开时的样子" or "本机没有记录（重开过游戏）")
+    if ctx.notice then
+        ctx.notice(T("欢迎回来，接着打", "WELCOME BACK"), ROY.chalOn() and string.format(T("分数保留 · 还剩 %d 条命", "SCORE KEPT · %d LIVES LEFT"), math.max(0, ROY.CHAL_LIVES - ROY.chalLivesUsed))
+            or T("分数接着算", "YOUR SCORE IS KEPT"), 4.0)
+    end
+end
+function ROY.seatKeep(why)      -- 退出房间那一下（角色还在庞镇存档里）
+    if not (ROY.mid and ROY.epoch and (ROY.myStart or ROY.startAt)) or ROY.isOut then return end
+    local kp = { key = tostring(ROY.baseEpoch(ROY.epoch)) .. ":" .. tostring(rule().mid), kills = ROY.myKills, peak = ROY.peakScore, deathN = ROY.deathN }
+    local C = ROY.CORPSE
+    if ROY.chalOn() and C and C.bagWire and ROY.SAVE and ROY.SAVE.state == "royale" and not ROY.SAVE.busy then
+        local ok, w = pcall(C.bagWire)
+        if ok and w ~= "" then
+            local on = {}
+            for _, it in ipairs(C.equipped()) do on[#on + 1] = it.k .. ":" .. it.id end
+            kp.gear, kp.worn = w, table.concat(on, ",")
+        elseif not ok then out("!! 里武林（接回）：离开时的装备没记下：%s", tostring(w)) end
+        if ROY.back and ROY.back.gear and not kp.gear then kp.gear, kp.worn = ROY.back.gear, ROY.back.worn end
+    end
+    ROY.keep = kp
+end
+function ROY.seatGear(tn)
+    local b = ROY.back
+    if not b.gear or ROY.dead or not (ROY.CORPSE and ROY.arrived) or tn - ROY.arrived < 1.0 then return end
+    local g = b.gear
+    b.gear = nil
+    local ok, err = pcall(ROY.CORPSE.bagBack, g, b.worn)
+    if not ok then out("!! 里武林（接回）：还装备出错 %s", tostring(err)) end
+end
+
 local function midHex(mid)      -- 这局编号 → 8 位十六进制（乘 31 累加取模，只用来分辨局）
     local h, str = 7, tostring(mid or "")
     for i = 1, #str do h = (h * 31 + str:byte(i)) % 4294967296 end
     return string.format("%08x", h)
 end
+-- 12-23 直接退出房间时会话已经没了，编号读回来是 0 → 以前退出房间一次都没交上。改用退出前的编号（ROY.lastMe，chalNote 记）
+function ROY.chalNote()
+    local me = myPid()
+    if me > 0 and participant(me) then ROY.lastMe = me end
+end
 function ROY.chalSubmit(why)
     local d66 = ROY.d66On()
     if not (ROY.chalOn() or d66) then return false end
     if not d66 and ROY.chalSubmitted == rule().mid then return false end
-    if not (participant(myPid()) and (ROY.myStart or ROY.startAt)) then return false end
+    if not d66 and ROY.ease() > 1 then      -- 12-24 用户：正常以外的难度不上榜
+        ROY.chalSubmitted = rule().mid
+        out("庞镇生存（挑战）：难度 %s，成绩不上榜（%s）", ROY.TIER.easeName(ROY.ease()), tostring(why))
+        return false
+    end
+    local me, quit = myPid(), false
+    if me <= 0 then me, quit = ROY.lastMe or 0, true end
+    local inIt = participant(me) or quit and (rule().parts or {})[me] ~= nil      -- participant 要求人还在房间里
+    if not (inIt and (ROY.myStart or ROY.startAt)) then return false end
+    -- 双人退出时也交：队友打完还会再交，服务器一队只留最好的。只让留下的人交的话，两人前后脚退出就谁都没交（12-23 17:31 双开）
     local t
     if d66 then
         notePeak()
         local k = ROY.myKills or {}
-        t = { sc = ROY.peakScore or 0, b = k.b or 0, e = k.e or 0, m = k.m or 0, k = 3, rid = midHex(rule().mid) }
+        t = { sc = ROY.peakScore or 0, b = k.b or 0, e = k.e or 0, m = k.m or 0, k = 3, rid = midHex(tostring(ROY.baseEpoch(ROY.epoch)) .. ":" .. tostring(rule().mid)) }
         local sig = string.format("%s|%d|%d|%d|%d", tostring(rule().mid), t.sc, t.b, t.e, t.m)
         if ROY.d66Sig == sig then return false end
         ROY.d66Sig = sig
     else
         ROY.chalSubmitted = rule().mid
-        t = ROY.chalTotals()      -- 双人 = 两人相加
+        t = ROY.chalTotals(me)      -- 双人 = 两人相加
         t.k = ROY.chalTeam() or 1      -- 上哪个榜：1 单人 / 2 双人
     end
-    t.sec = math.max(0, now() - (ROY.myStart or ROY.startAt))
+    t.sec = math.max(0, now() - (not ROY.back and ROY.myStart or ROY.startAt or ROY.myStart))      -- 接回来的人按整局算
     t.lv = ROY.worldLevel and ROY.worldLevel(now()) or 0
     if t.k == 2 then      -- 12-11 一队一行：报上队友（排位身份 + 昵称；对方没装 / 没启用武林盟主时只有昵称）
         for pid in pairs(rule().parts or {}) do
-            if pid ~= myPid() then
+            if pid ~= me then
                 t.mate = ROY.peerRk[pid] or ""
                 t.mateNick = (mp and mp.nameOf and mp.nameOf(pid)) or (tostring(pid) .. "号")
                 break
@@ -945,7 +1061,8 @@ function ROY.deathBegin(killer, why)
         out("庞镇生存（挑战）：%d 条命用完，这局结束", ROY.CHAL_LIVES)
         ROY.chalSubmit("命用完")
         ROY.out("out", T("挑战结束 · 3 条命用完", "CHALLENGE OVER · NO LIVES LEFT"),
-            T("战绩已交挑战排行榜；你的存档马上切回", "RESULT SENT TO THE CHALLENGE BOARD; BACK TO YOUR SAVE"))
+            ROY.ease() > 1 and T("这个难度不上榜；你的存档马上切回", "THIS DIFFICULTY IS NOT RANKED; BACK TO YOUR SAVE")
+                or T("战绩已交挑战排行榜；你的存档马上切回", "RESULT SENT TO THE CHALLENGE BOARD; BACK TO YOUR SAVE"))
         return true
     elseif chal then
         if ctx.notice then
@@ -1388,10 +1505,37 @@ local function transferBusy()
     return BOX__.services ~= nil and BOX__.services.transfer.busy() == true
 end
 
+-- 12-23 用户"里武林房主退出也改成接着打"：换了房主、还是同一局（epoch 前半段和局号都一样）。
+-- 计时、分数、遗物、死了哪些怪、Boss 排期各台本来就都有一份，不清空；接任的人只补房主才有的那几样
+function ROY.baseEpoch(epoch) return mp.baseEpoch and mp.baseEpoch(epoch) or epoch end
+function ROY.handover(epoch, s)
+    ROY.epoch = epoch
+    s.transfer.reset(epoch, ROY.mid)
+    local host = isHost()
+    if host then
+        ROY.lockTier("接任房主")
+        ROY.configMid, ROY.spawnDirty, ROY.hsAt, ROY.lastBeat = ROY.mid, true, -1e9, -1e9
+    end
+    local n, rx = 0, ROY.scoreRxAt or -1e9
+    local q = ROY.scorePend or {}
+    ROY.scorePend = {}
+    for _, e in ipairs(q) do      -- 旧房主最后一张分数表之后的事件：他没算进去
+        if e.at > rx then n = n + 1; if host then ROY.scoreEvent(myPid(), e.op, e.data) else rel("ry|" .. e.op .. "|" .. e.data) end end
+    end
+    if ROY.CORPSE and ROY.CORPSE.handover then ROY.CORPSE.handover() end
+    if s.mobs and s.mobs.resync then s.mobs.resync() end
+    out("庞镇生存：换了房主（%s），接着打这一局：已进行 %s，难度 %s，补报分数事件 %d 条", host and "我接任" or (tostring(mp.hostPid and mp.hostPid() or "?") .. " 号"),
+        ROY.startAt and string.format("%.0f 秒", now() - ROY.startAt) or "还没开始计时", tostring(ROY.tier()), n)
+end
+
 local function ensureRound()
     local mid, epoch = rule().mid, rule().modeEpoch
     if type(epoch) ~= "string" or #epoch > 48 or not epoch:match("^[A-Za-z0-9_]+$") then return false end
     if ROY.mid == mid and ROY.epoch == epoch then return true end
+    if ROY.mid == mid and ROY.epoch and ROY.baseEpoch(epoch) == ROY.baseEpoch(ROY.epoch) and BOX__.services then
+        ROY.handover(epoch, BOX__.services)
+        return true
+    end
     -- 11-29：第一局倒计时那一下局号还没定（空 / 0）就先发了一次钟，局号一定下来这里清空又发一次 → 一局抽两次。
     -- 同一个 epoch、只是局号从"没定"变成定了：已经发的钟留着
     -- 11-29 复测仍抽两次（倒计时先发、紧接着局号 / epoch 一变又清）：改成"刚发过（5 秒内）就留着"——两局之间至少隔一整局，不会误留
@@ -1407,7 +1551,7 @@ local function ensureRound()
     s.transfer.reset(epoch, mid)
     if not s.boss.reset(epoch, mid) then return false end
     if s.mobs then
-        s.mobs.reset(epoch, mid)
+        s.mobs.reset(ROY.baseEpoch(epoch), mid)      -- 种子按原来的 epoch：换房主以后才进来的人算出同一份名单
         if s.mobs.setRange then pcall(ROY.applyMobRange, s.mobs) end
     end
     ROY.epoch = epoch
@@ -1427,6 +1571,8 @@ local function ensureRound()
     ROY.bellSnap, ROY.statePayload, ROY.configMid, ROY.allOutAt = nil, nil, nil, nil
     ROY.kitLooted, ROY.nearLogged, ROY.kitCheckAt, ROY.tp = {}, false, -1e9, nil
     ROY.score, ROY.scoreSeq, ROY.scoreSeen, ROY.scoreFrom, ROY.scoreSeenSeq = {}, 0, {}, nil, 0      -- 11-30 分数 / 复活
+    ROY.scorePend, ROY.scoreRxAt = {}, nil
+    ROY.back, ROY.seats, ROY.chalSubmitted, ROY.d66Sig = nil, {}, nil, nil      -- 12-23
     ROY.deathN, ROY.dead, ROY.winMid, ROY.prizeMid = 0, nil, nil, nil
     ROY.chalDrops, ROY.chalLivesUsed, ROY.myKills = {}, 0, { b = 0, e = 0, m = 0 }      -- 12-11 挑战：世界等级表 / 命数 / 我的击杀
     ROY.peakScore = 0      -- 12-21 六十六天排行榜：这局最高分
