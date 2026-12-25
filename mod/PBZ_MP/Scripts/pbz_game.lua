@@ -117,6 +117,8 @@ PART("pbz_game_pool", { LO = LO, valid = valid, try = try, rawProp = rawProp, ge
 -- 12-08 §523 包 4：退避重试 / 贴地 / 寻路长度 / 停 AI·叫醒·组件 tick·常驻技能 / 加载中·过场 / 冻住新角色 / 钩子只挂一次
 -- （LO.backoff / snapToFloor / pathLen / aiStop / aiWake / compTick / notResident / gameLoading / inCutscene / freezePawn / unfreezePawn / hookOnce，pbz_game_tools.lua）
 PART("pbz_game_tools", { LO = LO, valid = valid, rawProp = rawProp, E = E, traceHit = traceHit, UEHelpers = UEHelpers })
+-- 12-25 摆静态模型 / 放声音 / 黑屏 / 补跳 / 读按键（躲猫猫用，不认识具体玩法；pbz_game_props.lua）
+PART("pbz_game_props", { out = out, LO = LO, valid = valid, rawProp = rawProp, getP1 = getP1, getP1PC = getP1PC, E = E })
 api.INV_GE = LO.INV_GE
 return api
 end

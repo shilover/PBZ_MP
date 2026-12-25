@@ -836,6 +836,7 @@ local function push(pid, kind, v, atk, note)
     MRES.seq = MRES.seq + 1
     MRES.ev[#MRES.ev + 1] = { seq = MRES.seq, pid = pid, kind = kind, v = v or 0, atk = atk or 0, at = os.clock() }
     while #MRES.ev > MRES.MAX do table.remove(MRES.ev, 1) end
+    if mp and mp.rankHit and kind ~= "zl" and kind ~= "ht" then mp.rankHit(pid, atk, kind == "ms" and "m" or "d", 0) end      -- 12-24 盟主房的招式统计
     if kind ~= "ms" then MRES.lastKind[pid] = kind end     -- §535 落空不改"上一条"（连续精防清零只看中招）
     if kind ~= "ht" then mresLog("挨打方记下：%s 号的招 #%s → %s%s%s", tostring(pid), tostring(atk or "?"),
         ({ zl = "斩马刀吸血招中招", pa = "被我精防", bl = "被我普防", ms = "落空" })[kind] or kind,
@@ -860,6 +861,7 @@ function MRES.mine(p1, hm, prev, tn)
                     if pid then
                         MRES.hitBy[pid] = os.clock()      -- §535 这个人刚打中过我（压住判成落空的那一下）
                         local atk = mp.peerLastEv and mp.peerLastEv(pid)
+                        if mp.rankHit then mp.rankHit(pid, atk, "h", d) end
                         if MRES.isZlBullet(h.bd) then push(pid, "zl", d, atk, "（" .. tostring(h.bd) .. "）")
                         elseif MRES.lastKind[pid] == "pa" then push(pid, "ht", d, atk) end     -- 夹一下中招，对方的"连续精防"清零
                     end

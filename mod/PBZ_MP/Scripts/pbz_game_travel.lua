@@ -733,7 +733,7 @@ end
 -- §238 开战点标记：在世界里某个点放一个 Niagara 特效（默认不挂在角色上、不自动销毁），返回组件 / nil, 错误
 -- §246 autoDestroy=true：一次性特效放完自己销毁（火流星补的场地特效用这个，免得一直留在场上）
 -- 【适配】LoadAsset NiagaraSystem + Default__NiagaraFunctionLibrary:SpawnSystemAtLocation(世界上下文, 特效, 位置, 朝向, 缩放, bAutoDestroy, bAutoActivate, 池化 0, bPreCullCheck)
-function E.spawnFxAt(ctx, path, loc, scale, autoDestroy)
+function E.spawnFxAt(ctx, path, loc, scale, autoDestroy, yaw)
     if not valid(ctx) then return nil, "没有世界上下文" end
     local sys = LO.geClass(path)
     if not sys then return nil, "找不到特效 " .. path end
@@ -741,7 +741,7 @@ function E.spawnFxAt(ctx, path, loc, scale, autoDestroy)
     if not valid(lib) then return nil, "找不到 NiagaraFunctionLibrary" end
     local sc = scale or 1.0
     local ok, r = pcall(function()
-        return lib:SpawnSystemAtLocation(ctx, sys, loc, { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 }, { X = sc, Y = sc, Z = sc }, autoDestroy == true, true, 0, false)
+        return lib:SpawnSystemAtLocation(ctx, sys, loc, { Pitch = 0.0, Yaw = yaw or 0.0, Roll = 0.0 }, { X = sc, Y = sc, Z = sc }, autoDestroy == true, true, 0, false)
     end)
     if not ok then return nil, "SpawnSystemAtLocation 报错：" .. tostring(r) end
     if not valid(r) then return nil, "SpawnSystemAtLocation 没返回组件" end
@@ -965,6 +965,18 @@ end
 -- 【适配】EnhancedInputLocalPlayerSubsystem:RemoveMappingContext(IMC, FModifyContextOptions)，摘完再 HasMappingContext 核对
 -- §461.1 paths 不传 = UICTX（§260 开界面那两组）；观战传 E.COMBAT_CTX
 -- 【适配】摘掉当前启用的输入映射，记录优先级供 uiCtxRestore 恢复；观战传 E.COMBAT_CTX。
+-- 12-24 同一组可能有好几处同时要摘（对局中不能开界面 / 观战 / 手柄面板）：E.ctxOut[路径] = 正摘着它的那些条目（弱引用，
+-- 哪处把清单扔了就不再算）。别处已经摘了 = 只登记；挂回时别处还摘着 = 不挂，最后一处放手才挂
+E.ctxOut = {}
+local function ctxHeld(path, me)
+    for it in pairs(E.ctxOut[path] or {}) do if it ~= me and not it.done and not it.failed then return it end end
+end
+local function ctxAdd(it)
+    local set = E.ctxOut[it.path] or setmetatable({}, { __mode = "k" })
+    E.ctxOut[it.path] = set
+    set[it] = true
+    return it
+end
 function E.uiCtxStrip(paths)
     local sub, why = eiSub()
     if not sub then return {}, why end
@@ -976,13 +988,16 @@ function E.uiCtxStrip(paths)
         else
             local has, pr, err = hasCtx(sub, c)
             if has == nil then parts[#parts + 1] = nm .. " 查询失败 " .. tostring(err)
-            elseif not has then parts[#parts + 1] = nm .. " 本来没挂"
+            elseif not has then
+                local other = ctxHeld(path)
+                if other then got[#got + 1] = ctxAdd({ path = path, name = nm, prio = other.prio }) end
+                parts[#parts + 1] = nm .. (other and " 别处已经摘了" or " 本来没挂")
             else
                 local okR, errR = pcall(function() sub:RemoveMappingContext(c, ctxOpts()) end)
                 if not okR then okR, errR = pcall(function() sub:RemoveMappingContext(c, {}) end) end
                 local still = hasCtx(sub, c)
                 if okR and still == false then
-                    got[#got + 1] = { path = path, name = nm, prio = pr }
+                    got[#got + 1] = ctxAdd({ path = path, name = nm, prio = pr })
                     parts[#parts + 1] = string.format("%s 已摘（原优先级 %s）", nm, pr and tostring(pr) or "读不到，挂回时按 0")
                 else
                     parts[#parts + 1] = string.format("%s !! 摘不掉（%s）", nm, okR and "调用成功但还挂着" or tostring(errR))
@@ -997,18 +1012,22 @@ end
 function E.uiCtxRestore(list)
     if not list or #list == 0 then return true, "没有要挂回的" end
     local sub, why = eiSub()
-    if not sub then return false, why end
+    if not sub then for _, it in ipairs(list) do it.failed = true end; return false, why end
     local allOk, parts = true, {}
     for _, it in ipairs(list) do
         local c = StaticFindObject(it.path)
-        if not valid(c) then parts[#parts + 1] = it.name .. " 没加载（换图后游戏会自己挂）"
-        elseif hasCtx(sub, c) == true then parts[#parts + 1] = it.name .. " 游戏已经挂回"
+        it.failed = nil
+        if it.done then
+        elseif ctxHeld(it.path, it) then it.done = true; parts[#parts + 1] = it.name .. " 别处还摘着，先不挂"
+        elseif not valid(c) then it.done = true; parts[#parts + 1] = it.name .. " 没加载（换图后游戏会自己挂）"
+        elseif hasCtx(sub, c) == true then it.done = true; parts[#parts + 1] = it.name .. " 游戏已经挂回"
         else
             local pr = it.prio or 0
             local okA, errA = pcall(function() sub:AddMappingContext(c, pr, ctxOpts()) end)
             if not okA then okA, errA = pcall(function() sub:AddMappingContext(c, pr, {}) end) end
-            if okA and hasCtx(sub, c) == true then parts[#parts + 1] = string.format("%s 已挂回（优先级 %d）", it.name, pr)
+            if okA and hasCtx(sub, c) == true then it.done = true; parts[#parts + 1] = string.format("%s 已挂回（优先级 %d）", it.name, pr)
             else
+                it.failed = true
                 allOk = false
                 parts[#parts + 1] = string.format("%s !! 挂回失败（%s）", it.name, okA and "调用成功但没挂上" or tostring(errA))
             end

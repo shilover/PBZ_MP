@@ -933,12 +933,12 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
             a:SetActorEnableCollision(true); a:SetActorHiddenInGame(false)
             local cm=p(a,"CharacterMovement")
             if replica then
-                stop(a)
+                E.aiOff(a)
                 if valid(cm) then pcall(function() cm:SetMovementMode(1,0) end) end
             else
                 if valid(cm) then pcall(function() cm:SetMovementMode(3,0) end) end      -- 下落：自己落到地上
                 local brain=p(p(a,"Controller"),"BrainComponent")
-                if valid(brain) then pcall(function() brain:SetComponentTickEnabled(true); brain:RestartLogic() end) end
+                if not E.aiOn(a) and valid(brain) then pcall(function() brain:SetComponentTickEnabled(true); brain:RestartLogic() end) end
             end
         end)
         if not ok then return false,tostring(err) end
@@ -976,7 +976,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
                     if old then G.geApplyCls(a,old,1.0); how="GE_LockHealth（可暗杀的没成，不能暗杀）" end
                 end
             end
-            if replica then stop(a)
+            if replica then if not E.rideWait(a) then E.aiOff(a) end
             else
                 -- 12-02 用户"有些怪刷在半空中，有仇恨才下来"：同 11-24 Boss（B.spawn）——刷怪点高度 / 生成 +30 / 换主人
                 -- 按记的高度重生成都会让怪离地，AI 没进战斗前移动模式不是下落、一直悬着。主人那只生成后直接切下落，自己落地；
@@ -1244,15 +1244,45 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
                 abil=act~="" and mobAbility(a) or nil
                 if raw:find("^/Engine/Transient") then pcall(noteTransient,a,montage,raw) end
             end
-            local target=0
-            if pidOf then
+            -- 12-25 位置包：速度（骑马的读马的）、在不在空中；目标 0.2 秒读一次就够
+            local clk=os.clock()
+            if clk-(st.bodyAt or -1e9)>=1.0 then st.bodyAt,st.body=clk,G.mountOf and G.mountOf(a) or nil end
+            local body=valid(st.body) and st.body or a
+            local vx,vy
+            pcall(function() local v=body:GetVelocity(); vx,vy=v.X,v.Y end)
+            if not vx then      -- 读不到就按两次的位置算
+                local gap=clk-(st.clk or clk)
+                if st.x and gap>0.01 then vx,vy=(loc.X-st.x)/gap,(loc.Y-st.y)/gap else vx,vy=0,0 end
+            end
+            local mm=tonumber((p(p(body,"CharacterMovement"),"MovementMode")))
+            -- 骑马的位置取马的：骑手挂在马鞍骨骼上，跟着跑步动作上下起伏，拿它去摆别人那边的马 = 马一抖一抖
+            local hl=body~=a and body:K2_GetActorLocation() or nil
+            local hact,hseq,hat="",st.hseq or 0,nil      -- 马自己的动作（冲刺、扬蹄），和骑手的是两段
+            if hl then
+                local _,hm,_,hp=G.activeMontage(body)
+                local hpath=valid(hm) and G.pathOf(hm) or ""
+                if type(hpath)=="string" and #hpath<=180 and hpath:match("^/[%w_/%.%-]+$") and not hpath:find("^/Engine/Transient") then hact,hat=hpath,hp end
+                if hact~=(st.hact or "") or (hat and st.hat and hat<st.hat-0.05) then hseq=hseq%2000000000+1 end
+            end
+            -- 在不在战斗：替身停了 AI 没有这个标签，暗杀当它没发现人、满血也能处决（12-25 用户）
+            local combat,cbAt=st.combat,st.cbAt
+            if G.tagsMatching and clk-(cbAt or -1e9)>=0.18 then
+                cbAt=clk
+                local okC,hit=pcall(G.tagsMatching,a,{"AI.State.Combat"})
+                if okC and hit then combat=#hit>0 end
+            end
+            local target=st.target or 0
+            local tgtAt=st.tgtAt
+            if pidOf and clk-(tgtAt or -1e9)>=0.18 then
+                target,tgtAt=0,clk
                 local found,c=pcall(targetSelectors,a,true)
                 if found and c and c[1] then
                     local f=p(c[1],"FoundActor")
                     if valid(f) then target=pidOf(f) or 0 end
                 end
             end
-            return {x=loc.X,y=loc.Y,z=loc.Z,yaw=G.yawOf(a) or 0,act=act,raw=raw,actPos=at,actSeq=seq,abil=abil,target=target}
+            return {x=loc.X,y=loc.Y,z=loc.Z,yaw=G.yawOf(a) or 0,act=act,raw=raw,actPos=at,actSeq=seq,abil=abil,target=target,
+                vx=vx,vy=vy,air=mm~=nil and mm>=3,hx=hl and hl.X,hy=hl and hl.Y,hz=hl and hl.Z,hact=hact,hseq=hseq,hat=hat,combat=combat,cbAt=cbAt,clk=clk,tgtAt=tgtAt,body=st.body,bodyAt=st.bodyAt}
         end)
         if ok then return r end
         return nil,tostring(r)
@@ -1277,17 +1307,20 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
     E.REP_BRAIN_CHECK=2.0
     local function stopReplica(a,h)
         local now=os.clock()
-        if h.stoppedA==a and now-(h.stopChk or 0)<E.REP_BRAIN_CHECK then return end
-        h.stopChk=now
-        if h.stoppedA==a then
-            local running
-            pcall(function()
-                local brain=p(p(a,"Controller"),"BrainComponent")
-                if valid(brain) then running=brain:IsRunning() end
-            end)
-            if running==false then return end      -- 读不到（nil）就保守再停一次
+        if h.stoppedA~=a then h.stopT0=now
+        else
+            -- 12-25 改用 StopAI（E.aiOff）后不会自己醒；刚生成的头 3 秒看勤一点（停的时候 AI 可能还没启动）
+            local gap=now-(h.stopT0 or 0)<3.0 and math.min(0.3,E.REP_BRAIN_CHECK) or E.REP_BRAIN_CHECK
+            if now-(h.stopChk or 0)<gap then return end
         end
-        stop(a)
+        h.stopChk=now
+        if h.rideA~=a then h.rideA,h.rideT=a,now end      -- 骑兵：上了马（最多等 RIDE_SEC）再停
+        if now-h.rideT<E.RIDE_SEC and E.rideWait(a) then return end
+        if h.stoppedA==a then
+            if E.brainOn(a)==false then return end      -- 读不到（nil）就保守再停一次
+            E.aiStat.again=E.aiStat.again+1
+        end
+        E.aiOff(a)
         h.stoppedA=a
     end
     E.stopReplica=stopReplica
@@ -1427,6 +1460,75 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
         if f.rm and G.rootMotionScale then G.rootMotionScale(a,f.rm) end
         if f.moving and valid(f.cm) then f.cm.Velocity={X=0.0,Y=0.0,Z=0.0} end
     end
+    local function playAct(a,path)
+        if path=="" then pcall(G.cutMontage,a); return true end
+        local asset=(env.loadObject or G.loadObject)(path)
+        if not valid(asset) then return false end
+        -- 12-02：主人那边是临时动作时发来的是原始动画（AnimSequence），PlayAnimMontage 不认，现场包一个
+        local fullName=G.full and G.full(asset) or ""
+        if type(fullName)=="string" and fullName:find("^AnimSequence ") and G.playSeqOn then
+            local okP,why=G.playSeqOn(a,asset)
+            if not okP and not E.seqWarned and env.log then
+                E.seqWarned=true
+                pcall(env.log,"!! 庞镇生存（怪物）：替身现拼临时动作失败（%s）：%s，之后不再记",tostring(path),tostring(why))
+            end
+        else G.playOn(a,asset) end
+        return true
+    end
+    local function castNow(a,s,h)
+        h.castAbil,h.castAct=(s.abil~="" and s.abil or nil),s.act
+        local done=false
+        if s.abil and s.abil~="" then
+            local cls=(env.loadObject or G.loadObject)(s.abil)
+            if valid(cls) then
+                local asc=G.ascOf(a)
+                local okT,r=pcall(function() return asc:TryActivateAbilityByClass(cls,true) end)
+                done=okT and r==true
+            end
+        end
+        if done then return true end
+        return playAct(a,s.act)
+    end
+    -- 放主人正在放的招 / 动作（动作序号变了才放）。12-25 从 mobApply 拆出来：位置包一到，下一帧就放，不等 0.1 秒一拍
+    function E.mobAct(a,s,h)
+        if not s.actSeq or s.actSeq==h.appliedSeq then return false end
+        if s.act==nil then return false end      -- 动作名还没收到（可靠通道晚一点）：下一包再看
+        local first=h.appliedSeq==nil
+        h.appliedSeq=s.actSeq
+        if first and (s.age or 0)>E.F2.LATE then return false end      -- 刚看见它、招已经放了一半：不从头补
+        -- 12-25 双开：雷铳鬼差一个技能分 起手 / 循环 / 收尾 三段，每换一段替身就把整个技能从头放一遍。同一个技能替身还在放 = 让它自己走到那一段
+        -- 两段之间有 0.2 秒没动作（act 空）：也算还在这个技能里，先别切、别忘了在放哪个
+        if h.castAbil and (s.act=="" or s.abil==h.castAbil) and mobAbility(a)==h.castAbil then
+            -- 骑兵的"骑马"是一直开着的技能，等不来下一段：等过一次没等到，以后直接放那个动作
+            if h.noSeg==h.castAbil then h.seg=nil; return playAct(a,s.act) end
+            h.seg={act=s.act,at=os.clock(),ck=os.clock()}
+            return true
+        end
+        h.seg=nil
+        return castNow(a,s,h)
+    end
+    E.SEG_WAIT,E.CUT_WAIT=0.5,0.3      -- 主人那边没动作了（被打断）：替身多演 0.3 秒还没停就切
+    -- 每帧：等着的那一段走到了没。技能先断了 → 重放（主人停在头一段）或补播那一段；还在放但半秒没走到 → 补播
+    function E.segStep(a,h)
+        local g=h.seg
+        if not g then return end
+        local t=os.clock()
+        if t-g.ck<0.1 then return end
+        g.ck=t
+        local okM,m=pcall(function() return a:GetCurrentMontage() end)
+        local playing=okM and valid(m)
+        if g.act=="" then
+            if not playing then h.seg=nil elseif t-g.at>=E.CUT_WAIT then h.seg=nil; return playAct(a,"") end
+            return
+        end
+        if playing and G.pathOf(m)==g.act then h.seg=nil; return end
+        if mobAbility(a)~=h.castAbil then
+            h.seg=nil
+            if g.act==h.castAct then return castNow(a,{act=g.act,abil=h.castAbil},h) end
+            return playAct(a,g.act)
+        end
+        if t-g.at>=E.SEG_WAIT then h.seg,h.noSeg=nil,h.castAbil; return playAct(a,g.act) end
+    end
     -- 替身：停 AI、摆位置朝向；动作序号变了就放同一个技能（有的话，伤害靠它）或蒙太奇。h = 本机记录（appliedSeq 等）
     function E.mobApply(a,s,h,target)
         if not valid(a) then return false,"mob gone" end
@@ -1437,34 +1539,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
             if not walked then a:K2_SetActorLocation({X=s.x,Y=s.y,Z=s.z},false,{},true) end
             if how~="issued" and how~="moving" then a:K2_SetActorRotation({Pitch=0,Yaw=s.yaw or 0,Roll=0},true) end      -- 走着的时候朝向交给移动
             if valid(target) then pcall(E.mobFocus,a,target) end
-            if s.actSeq and s.actSeq~=h.appliedSeq then
-                h.appliedSeq=s.actSeq
-                local done=false
-                if s.abil and s.abil~="" then
-                    local cls=(env.loadObject or G.loadObject)(s.abil)
-                    if valid(cls) then
-                        local asc=G.ascOf(a)
-                        local okT,r=pcall(function() return asc:TryActivateAbilityByClass(cls,true) end)
-                        done=okT and r==true
-                    end
-                end
-                if not done then
-                    if s.act and s.act~="" then
-                        local asset=(env.loadObject or G.loadObject)(s.act)
-                        if valid(asset) then
-                            -- 12-02：主人那边是临时动作时发来的是原始动画（AnimSequence），PlayAnimMontage 不认，现场包一个
-                            local fullName=G.full and G.full(asset) or ""
-                            if type(fullName)=="string" and fullName:find("^AnimSequence ") and G.playSeqOn then
-                                local okP,why=G.playSeqOn(a,asset)
-                                if not okP and not E.seqWarned and env.log then
-                                    E.seqWarned=true
-                                    pcall(env.log,"!! 庞镇生存（怪物）：替身现拼临时动作失败（%s）：%s，之后不再记",tostring(s.act),tostring(why))
-                                end
-                            else G.playOn(a,asset) end
-                        end
-                    else pcall(G.cutMontage,a) end
-                end
-            end
+            E.mobAct(a,s,h)
         end)
     end
     -- 12-01 用户："mod 刷出来的怪物无法被暗杀，而且没有死亡动画"：锁血 GE 让它停在 Health_Min，模组判死后当场拆掉 →

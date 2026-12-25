@@ -1,4 +1,4 @@
-// 武林盟主（排位）模式的服务器一侧（docs/HANDOVER.md §110）：账号（本机密钥）、两边上报对上才记分、Elo、排行榜、赛季。
+// 武林盟主（排位）模式的服务器一侧（docs/HANDOVER.md §110）：账号（本机密钥）、两边上报对上才记分、Elo、排行榜（12-24 起不换赛季，积分一直累计）。
 // 只有 pbz-lobby-server.mjs 带 --ranked <数据文件> 启动时才加载；数据存一个 JSON（攒 5 秒写一次，先写 .tmp 再改名）。
 // 许可证 AGPL-3.0（见 server/LICENSE），不提供任何担保。
 //
@@ -15,6 +15,7 @@
 //   结算后服务器主动推给两边（发到各自最后一次上报 / 心跳的地址）：
 //     RRESULT|sid|mid|<胜 1 / 负 0 / 作废 ->|<分数变化，带正负号>|<现在的分数>|<名次>|<ok / cap 今天这对人满 3 场 / void 对不上作废>
 //   §179.2 RME 末尾多一段 本赛季作废次数；RTOPS 每行末尾多一列 作废次数（旧客户端只看前面几段）
+//   12-24 why = void = 这一场不计（新版对决房：只有房主收不到选手）。对手报赢时不认；结算推 code = link，不算作废次数
 //   §179.3 客机复核：RRES / RRES2 的 why = dsp:<次数> = 客机看到主机的判定对不上（模组 RKC）。积分照常，只记进 data.disputes，
 //          这一局推的 code 由 ok 换成 dispute（§179.1 起的客户端照常显示积分变化）。查看：node server/pbz-ranked.mjs --dump-disputes <ranked.json> [--all]
 //   RTOP|page                             ← RTOPS|赛季|页|总页数\n名次\t昵称\t分数\t胜\t负\t称号\t常用武器 …（每页 10 个；常用武器 §110.11）
@@ -133,6 +134,23 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
                                   idOf: (pid) => hex(crypto.createHash('sha256').update('level|' + pid).digest()).slice(0, 10) });
     const seen = new Map();           // 用过的签名 → 时间（防重放）
     const sessions = new Map();       // 会话号 → { host, client, at }（JOIN 排位房间时记下）
+    // 12-24 新版对决房（多人）：房间号 → { host 现任房主, at 最后一次动静, members: Map(pid → 最后一次动静) }。
+    // 两位选手可能都不是房主，所以对局的 sid 用房间号，两人都在名单里就算。人走了 / 房间没了名单照留 MATCH_TTL：掉线那方的结果晚到也要收
+    const rosters = new Map();
+    const ROSTER_MAX = 64;            // 一间房最多记这么多人（反复进出换账号刷名单），满了丢最久没动静的
+    function rosterAdd(room, pid, host) {
+        room = clean(room, 16); pid = clean(pid, 16);
+        if (!room || !data.players[pid]) return;
+        const now = clock();
+        let r = rosters.get(room);
+        if (!r) rosters.set(room, r = { host: '', at: now, members: new Map() });
+        r.at = now;
+        if (host) r.host = pid;
+        r.members.delete(pid);        // 重新放到最后 = 最近有动静
+        r.members.set(pid, now);
+        if (r.members.size > ROSTER_MAX) r.members.delete(r.members.keys().next().value);
+    }
+    const hostOf = (sid) => sessions.get(sid)?.host || rosters.get(sid)?.host || '';
     const matches = new Map();        // "sid|mid" → 对局
 
     function load() {
@@ -215,21 +233,10 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
     }
     const titleOf = (pid) => (pid && pid === champion() ? TITLE : '');
 
-    function rollSeason(now) {
-        const s = seasonOf(now);
-        if (data.season === s) return;
-        const top = ranking().slice(0, 3).map((pid) => {
-            const p = data.players[pid];
-            return { pid, nick: p.nick, rating: p.rating, w: p.w, l: p.l };
-        });
-        if (top.length) data.champions.push({ season: data.season, top });
-        log(`[ranked] 赛季 ${data.season} 结束（${top.map((t) => t.nick + ' ' + t.rating).join('，') || '没人打'}），新赛季 ${s}`);
-        for (const p of Object.values(data.players)) { p.rating = START; p.w = 0; p.l = 0; p.v = 0; p.wpn = {}; }
-        data.season = s;
-        stats.rollSeason(s);
-        data.pairs = {};
-        save();
-    }
+    // 12-24 用户"让积分一直累计"：不再每月换赛季。data.season 停在最后一次换的那个月，别改它：
+    // 同步脚本（pbz-ranked-sync.mjs）按它算增量，名字一变就当成"新赛季从 1000 起"，会把以前的分再加一遍。
+    // 历届盟主（data.champions）留着给网页看；发给客户端的赛季那一段是空的
+    const sinceReset = (t) => seasonOf(t) >= data.season;      // 这一场是不是最后一次清零之后打的（作弊判定退分用）
 
     function err(why, to) { send(`PBZS|RERR|${why}`, to); }
 
@@ -251,7 +258,7 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
 
     function me(pid, to) {
         const p = data.players[pid];
-        send(`PBZS|RME|${pid}|${p.rating}|${rankOf(pid)}|${p.w}|${p.l}|${titleOf(pid)}|${data.season}|${p.v || 0}`, to);
+        send(`PBZS|RME|${pid}|${p.rating}|${rankOf(pid)}|${p.w}|${p.l}|${titleOf(pid)}||${p.v || 0}`, to);
         const c = cfg();
         send(`PBZS|RRULES|${c.rules || RULES}`, to);
         if (c.minver) send(`PBZS|RVER|${c.minver}`, to);
@@ -260,24 +267,38 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
     function matchOf(sid, mid, now) {
         const key = `${sid}|${mid}`;
         let m = matches.get(key);
-        if (!m) { m = { key, sid, mid, start: {}, res: {}, fp: {}, alive: {}, aliveSigned: {}, ep: {}, stat: {}, statDone: {}, at: now, firstRes: 0, done: false }; matches.set(key, m); }
+        if (!m) { m = { key, sid, mid, start: {}, opp: {}, res: {}, fp: {}, alive: {}, aliveSigned: {}, ep: {}, stat: {}, statDone: {}, at: now, done: false }; matches.set(key, m); }
         return m;
     }
 
     // 这个 pid 是不是这个会话里的一方、对方是不是 opp
     function inSession(sid, pid, opp) {
         const s = sessions.get(sid);
-        return s && ((s.host === pid && s.client === opp) || (s.client === pid && s.host === opp));
+        if (s) return (s.host === pid && s.client === opp) || (s.client === pid && s.host === opp);
+        const r = rosters.get(sid);
+        return !!r && pid !== opp && r.members.has(pid) && r.members.has(opp);
+    }
+
+    // 这一局的两个人。两人会话只有两方；多人房里别的成员也能对着同一个局号报开局（观众捣乱），
+    // 所以只认互相指认的那一对（各自签名的 RSTART 里 opp 正好是对方）；别人报的不影响这一局。还没凑成一对 = null
+    function pairOf(m) {
+        for (const [a, b] of Object.entries(m.opp)) if (a !== b && m.opp[b] === a) return [a, b];
+        return null;
     }
 
     function resolve(m, now, final) {
         if (m.done) return;
-        const pids = Object.keys(m.start);
-        if (pids.length < 2) { if (final) { m.done = true; log(`[ranked] 对局 ${m.key} 只有一方开始过，不计分`); } return; }
+        const pids = pairOf(m);
+        if (!pids) { if (final) { m.done = true; log(`[ranked] 对局 ${m.key} 只有一方开始过，不计分`); } return; }
         const [a, b] = pids;
         // §210 规则指纹：两边这一局实际用的规则不一样（一般是有一方模组旧、不认新规则）→ 不计分。指纹开局就报了，不是打完才说
         const mode = cfg().rfp, fa = m.fp[a], fb = m.fp[b];
-        if (mode !== 'off' && ((fa && fb && fa !== fb) || (mode === 'require' && (!fa || !fb)))
+        // 12-24 新版对决房：一开局就跑掉的人来不及报指纹，不能让他躲掉这场（房间已经按最低版本挡过，不会是旧模组）。
+        // 只放过"没报的那方输"；没报的那方说自己赢、或者两边都没报，照旧不计分
+        const lack = fa && !fb ? b : fb && !fa ? a : null, other = lack === a ? b : a;
+        const fled = m.mesh && mode === 'require' && lack && !(m.res[lack] && m.res[lack].win);
+        if (fled && !m.res[other] && !final) return;
+        if (!(fled && m.res[other] && m.res[other].win) && mode !== 'off' && ((fa && fb && fa !== fb) || (mode === 'require' && (!fa || !fb)))
             && (m.res[a] || m.res[b] || final)) {
             m.done = true;
             const nick = (pid) => (data.players[pid] ? data.players[pid].nick : '?');
@@ -289,6 +310,14 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
         }
         const ra = m.res[a], rb = m.res[b];
         let winner = null, why = '';
+        // 12-24 新版对决房：只有房主收不到某位选手、两位选手之间还通 → 模组报 why = void（不计）。
+        // 只能帮对手、不能帮自己：对手说自己赢，照对手的算（不然快输的人报一句"不计"就躲掉了）；对手认输 / 也说不计 / 一直没报 → 这局不计
+        const na = ra && ra.why === 'void', nb = rb && rb.why === 'void';
+        if (na || nb) {
+            const other = na ? rb : ra;
+            if (!other && !final && now - (na ? ra : rb).at < SINGLE_WAIT) return;
+            if (!(other && other.win)) { m.done = true; record(m, null, null, '房主和一位选手断线，不计分', now, 0, 'link'); return; }
+        }
         if (ra && rb) {
             if (ra.win !== rb.win) { winner = ra.win ? a : b; why = ra.why === 'end' || rb.why === 'end' ? 'end' : ra.why; }
             else if (ra.win && rb.win) {
@@ -300,8 +329,8 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
             }
             if (!winner) { m.done = true; record(m, null, null, '对不上，作废', now, 0, 'void'); return; }
         } else if (ra || rb) {
-            if (!final && now - m.firstRes < SINGLE_WAIT) return;
             const [rep, r] = ra ? [a, ra] : [b, rb];
+            if (!final && now - r.at < SINGLE_WAIT) return;
             winner = r.win ? rep : rep === a ? b : a;
             why = 'drop';
         } else {
@@ -321,7 +350,6 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
     }
 
     function apply(m, w, l, why, now) {
-        rollSeason(now);
         const pw = data.players[w], pl = data.players[l];
         if (!pw || !pl) return;
         const pair = `${dayOf(now)}|${[w, l].sort().join('|')}`;
@@ -336,21 +364,21 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
 
     function record(m, w, l, note, now, d = 0, code = 'ok') {
         const nick = (pid) => (pid && data.players[pid] ? data.players[pid].nick : '?');
-        const line = w ? `${nick(w)} 胜 ${nick(l)}（${note}，${d ? '±' + d : '不计分'}）` : `${Object.keys(m.start).map(nick).join(' / ')}：${note}`;
+        const line = w ? `${nick(w)} 胜 ${nick(l)}（${note}，${d ? '±' + d : '不计分'}）` : `${pairOf(m).map(nick).join(' / ')}：${note}`;
         log(`[ranked] 对局 ${m.key}：${line}`);
         // §202 h = 这局的主机（作弊判定按主机 / 客机区分用）、ps = 两边 pid（作废的局 w / l 是空的，靠它找得到）
-        data.history.push({ t: now, sid: m.sid, mid: m.mid, w, l, d, note, h: sessions.get(m.sid)?.host || '', ps: Object.keys(m.start) });
+        data.history.push({ t: now, sid: m.sid, mid: m.mid, w, l, d, note, h: hostOf(m.sid), ps: pairOf(m) });
         // §179.2 B1 作废次数（本赛季，两边各记一次：分不出是谁的错，只显示、不罚——用户 2026-11-09 定）
-        if (code === 'void') for (const pid of Object.keys(m.start)) { const p = data.players[pid]; if (p) p.v = (p.v || 0) + 1; }
+        if (code === 'void') for (const pid of pairOf(m)) { const p = data.players[pid]; if (p) p.v = (p.v || 0) + 1; }
         if (data.history.length > 500) data.history.splice(0, data.history.length - 500);
         save();
         // §179.3 客机复核报了对不上：记下来（不跨赛季清，留着观察），积分照常；推给两边的 code ok → dispute
         let sendCode = code;
-        const dsp = Object.entries(m.res).find(([, r]) => /^dsp:\d+$/.test(r.why || ''));
+        const dsp = Object.entries(m.res).find(([pid, r]) => pairOf(m).includes(pid) && /^dsp:\d+$/.test(r.why || ''));
         if (dsp) {
-            const by = dsp[0], against = Object.keys(m.start).find((pid) => pid !== by) || '';
+            const by = dsp[0], against = pairOf(m).find((pid) => pid !== by) || '';
             const n = Number(dsp[1].why.slice(4));
-            data.disputes.push({ t: now, sid: m.sid, mid: m.mid, by, against, host: sessions.get(m.sid)?.host || '', n, w, l, d, code,
+            data.disputes.push({ t: now, sid: m.sid, mid: m.mid, by, against, host: hostOf(m.sid), n, w, l, d, code,
                                  byNick: nick(by), againstNick: nick(against) });
             if (data.disputes.length > 2000) data.disputes.splice(0, data.disputes.length - 2000);
             if (data.players[against]) data.players[against].dsp = (data.players[against].dsp || 0) + 1;
@@ -361,10 +389,10 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
         // §110.11 记了分的局：两边的统计算进本赛季（统计晚到的在 RSTAT 那里补）
         if (code === 'ok' && w) {
             m.winner = w;
-            for (const pid of Object.keys(m.stat)) addStat(m, pid);
+            for (const pid of pairOf(m)) if (m.stat[pid]) addStat(m, pid);
         }
         // 推给两边（用户 2026-11-06"对局的过程看不到我的积分变化么"）：不用等联机程序下一次 RHELLO
-        for (const pid of Object.keys(m.start)) {
+        for (const pid of pairOf(m)) {
             const p = data.players[pid], to = m.ep[pid];
             if (!p || !to) continue;
             const win = !w ? '-' : pid === w ? '1' : '0';
@@ -374,7 +402,7 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
     }
 
     function addStat(m, pid) {
-        if (m.statDone[pid] || !m.winner) return;
+        if (m.statDone[pid] || !m.winner || !pairOf(m).includes(pid)) return;
         m.statDone[pid] = true;
         const p = data.players[pid];
         // 用户 2026-11-06"玩家的排行榜里能额外显示这个玩家使用率最高的武器么"：每人本赛季每把武器用了几局
@@ -401,7 +429,6 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
             case 'RHELLO': {
                 const pid = verify(f, 5, from, now);
                 if (!pid) return true;
-                rollSeason(now);
                 const p = data.players[pid], nick = cleanNick(f[4]);
                 if (p.nick !== nick) { p.nick = nick; save(); }
                 const ver = clean(f[6] || '', 20);
@@ -419,6 +446,8 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
                 const sid = clean(f[4], 16), mid = clean(f[5], 12), opp = clean(f[6], 16);
                 if (!inSession(sid, pid, opp)) { send(`PBZS|RACK|${sid}|${mid}|nosession`, from); return true; }
                 const m = matchOf(sid, mid, now);
+                if (rosters.has(sid)) m.mesh = true;
+                if (!m.start[pid]) m.opp[pid] = opp;      // 对手只认第一次报的：打到一半改口不算
                 m.start[pid] = now;
                 m.alive[pid] = now;
                 m.ep[pid] = from;
@@ -445,11 +474,10 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
                 const sid = clean(f[4], 16), mid = clean(f[5], 12), opp = clean(f[6], 16);
                 const m = matches.get(`${sid}|${mid}`);
                 send(`PBZS|RACK|${sid}|${mid}|res`, from);
-                if (!m || !m.start[pid] || !inSession(sid, pid, opp) || m.done || m.res[pid]) return true;
+                if (!m || !m.start[pid] || m.opp[pid] !== opp || !inSession(sid, pid, opp) || m.done || m.res[pid]) return true;
                 // 同一局同一个人只认第一份：RRES2 已经收下、只是 RACK 丢了，客户端退回发 RRES 时上面 m.res[pid] 已拦，不会记两次
                 m.res[pid] = { win: f[7] === '1', why: clean(f[8], 8), at: now, score: v2 ? clean(f[9], 8) : '' };
                 m.ep[pid] = from;
-                if (!m.firstRes) m.firstRes = now;
                 resolve(m, now, false);
                 return true;
             }
@@ -477,14 +505,13 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
                 send(stats.query(f[2], f[3]), from);
                 return true;
             case 'RTOP': {
-                rollSeason(now);
                 const list = ranking(), pages = Math.max(1, Math.ceil(list.length / PAGE));
                 const page = Math.min(Math.max(1, Number(f[2]) || 1), pages);
                 const rows = list.slice((page - 1) * PAGE, page * PAGE).map((pid, i) => {
                     const p = data.players[pid];
                     return `${(page - 1) * PAGE + i + 1}\t${shown(p.nick)}\t${p.rating}\t${p.w}\t${p.l}\t${titleOf(pid)}\t${stats.favWeapon(p)}\t${p.v || 0}`;
                 });
-                send(`PBZS|RTOPS|${data.season}|${page}|${pages}` + (rows.length ? '\n' + rows.join('\n') : ''), from);
+                send(`PBZS|RTOPS||${page}|${pages}` + (rows.length ? '\n' + rows.join('\n') : ''), from);
                 return true;
             }
             case 'RCHAL': {      // 12-11 挑战战绩：RCHAL|pid|ts|局号|c|分数|Boss|精英|小怪|秒|世界等级|[队友 <身份>~<昵称>|]签名
@@ -597,7 +624,6 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
         if (!m || typeof m.id !== 'string' || !m.players) { drop(); return; }
         data.sync ||= {};
         if (data.sync.last === m.id) { drop(); return; }
-        rollSeason(now);
         let n = 0;
         if (m.season === data.season) {
             const num = (x) => (Number.isFinite(Number(x)) ? Math.round(Number(x)) : 0);
@@ -629,13 +655,13 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
 
     function tick() {
         const now = clock();
-        rollSeason(now);
         inbox(now);
         for (const m of matches.values()) {
             if (!m.done) resolve(m, now, now - m.at > MATCH_TTL);
             if (now - m.at > MATCH_TTL) matches.delete(m.key);
         }
         for (const [sid, s] of sessions) if (now - s.at > MATCH_TTL) sessions.delete(sid);
+        for (const [id, r] of rosters) if (now - r.at > MATCH_TTL) rosters.delete(id);
         for (const [sig, t] of seen) if (now - t > TS_SKEW * 2000) seen.delete(sig);
         const today = dayOf(now);
         for (const k of Object.keys(data.pairs)) if (!k.startsWith(today)) { delete data.pairs[k]; dirty = true; }
@@ -686,14 +712,13 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
     // o = { sid, mid, target, reporter, refundIfTargetLost, recordOnly, info }；同一场只处理一次（撤销过的也不再处理）
     function voidForCheat(o) {
         const now = clock();
-        rollSeason(now);
         const mid = String(o.mid);
         if (verdictOf(o.sid, mid)) return { ok: false, why: 'done' };
         const h = [...data.history].reverse().find((x) => x.sid === o.sid && x.mid === mid);
         if (!h || !h.w) return { ok: false, why: 'nomatch' };
         if (![h.w, h.l].includes(o.target) || ![h.w, h.l].includes(o.reporter) || o.target === o.reporter) return { ok: false, why: 'notpair' };
         const id = 'V' + now.toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase();
-        const sameSeason = seasonOf(h.t) === data.season;
+        const sameSeason = sinceReset(h.t);
         const refund = !o.recordOnly && h.d > 0 && sameSeason && (h.w === o.target || !!o.refundIfTargetLost);
         const v = { id, t: now, sid: h.sid, mid, target: o.target, reporter: o.reporter, w: h.w, l: h.l, d: h.d, matchT: h.t,
                     season: seasonOf(h.t), refunded: refund, status: o.recordOnly ? 'recorded' : 'executed',
@@ -717,11 +742,10 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
     // 人工撤销：退过的分加回去（同赛季才加；跨赛季只改状态）、作弊次数 −1、提示两边
     function undoVerdict(id, why = '') {
         const now = clock();
-        rollSeason(now);
         const v = data.verdicts.find((x) => x.id === id);
         if (!v) return { ok: false, why: 'nofound' };
         if (v.status !== 'executed') return { ok: false, why: v.status };
-        const back = v.refunded && v.season === data.season;
+        const back = v.refunded && v.season >= data.season;
         if (back) {
             const pw = data.players[v.w], pl = data.players[v.l];
             if (pw) { pw.rating += v.d; pw.w++; }
@@ -756,6 +780,10 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
         maskName: shown,      // 大厅服务端转发房间名 / 昵称前也过这里
         // 大厅服务器在客机 JOIN 排位房间时调：记下这个会话的两方
         session(sid, host, client) { sessions.set(sid, { host, client, at: clock() }); },
+        // 12-24 新版对决房：客机 JOIN（host = false）/ 房主每次 REG（host = true，换房主后也从这里跟着换）时调
+        roster: rosterAdd,
+        // 能不能进盟主房：'' = 能；'unknown' 没登记；'old|<最低版本>' 版本低（同 RSTART 的规矩，早点挡在门口）
+        gate: (pid) => (!data.players[pid] ? 'unknown' : isOld(data.players[pid]) ? `old|${cfg().minver}` : ''),
         data: () => data,
     };
 }

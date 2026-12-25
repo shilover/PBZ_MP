@@ -398,8 +398,8 @@ function K.restoreGame(og, why)
             out("!! 庞镇生存（局内背包）：换回后配装和原来对不上：现在 主 %s / 影 %s；原来 主 %s / 影 %s。请手动换回，账本留在 %s",
                 join(m), join(s2), join(og.m), join(og.s), tostring(o.ledger))
             if o.notice then
-                o.notice(T("里武林：配装没换回", "Wulin: loadout not restored"),
-                    string.format(T("原来 主 %s / 影 %s，请手动换回", "was main %s / shadow %s, please re-equip"), join(og.m), join(og.s)), 10.0)
+                o.notice(T("里武林：配装未还原", "Wulin: loadout not restored"),
+                    string.format(T("原配装 主 %s / 影 %s，请手动换回", "was main %s / shadow %s, please re-equip"), join(og.m), join(og.s)), 10.0)
             end
             K.mismatch = { m = og.m, s = og.s, acc = og.acc }
             return false
@@ -443,8 +443,8 @@ function K.cleanup(why)
         out("!! 庞镇生存（局内背包）：存档里的配装和账本对不上——局内配装可能被存进存档了。现在 主 %s / 影 %s / 饰品 %s；原来 主 %s / 影 %s / 饰品 %s。请手动换回，账本留在 %s",
             join(m), join(s2), acc and join(acc) or "?", kv.m or "-", kv.s or "-", kv.acc or "-", tostring(o.ledger))
         if o.notice then
-            o.notice(T("里武林：配装可能没换回", "Wulin: loadout may not be restored"),
-                string.format(T("原来 主 %s / 影 %s，请手动换回（详见日志）", "was main %s / shadow %s, please re-equip (see log)"), kv.m or "-", kv.s or "-"), 10.0)
+            o.notice(T("里武林：配装可能未还原", "Wulin: loadout may not be restored"),
+                string.format(T("原配装 主 %s / 影 %s，请手动换回（详见日志）", "was main %s / shadow %s, please re-equip (see log)"), kv.m or "-", kv.s or "-"), 10.0)
         end
         K.mismatch = { m = og.m, s = og.s, acc = og.acc }
         return false
@@ -527,7 +527,7 @@ function K.add(kind, id, quiet)
         if o.notice and not quiet then
             local nm = o.itemName and o.itemName(kind, id) or id
             o.notice(string.format(T("获得%s：%s", "GOT %s: %s"), T(K.NAME[kind][1], K.NAME[kind][2]), nm),
-                T("已放进背包（原生界面装备）", "IN YOUR INVENTORY"), 2.5)
+                T("已收入背包，可在游戏界面装备", "IN YOUR INVENTORY"), 2.5)
         end
         return "bag"
     end
@@ -543,7 +543,7 @@ function K.add(kind, id, quiet)
     if o.notice and not quiet then
         local nm = o.itemName and o.itemName(kind, id) or id
         o.notice(string.format(T("获得%s：%s", "GOT %s: %s"), T(K.NAME[kind][1], K.NAME[kind][2]), nm),
-            res == "equip" and T("已装上", "EQUIPPED") or T("在局内背包（面板里换）", "IN RUN BAG (SWAP IN PANEL)"), 2.5)
+            res == "equip" and T("已装备", "EQUIPPED") or T("已收入局内背包，可在面板更换", "IN RUN BAG (SWAP IN PANEL)"), 2.5)
     end
     return res
 end
@@ -1244,7 +1244,7 @@ function K.chestDrop(what)
     local got = giveOne("arms")
     out("庞镇生存（宝箱）：%s 开出 %s", tostring(what or "?"), got and "一件兵器" or "强化石 ×1（没有新兵器）")
     if not got and o.notice then
-        o.notice(T("宝箱", "CHEST"), T("没有新兵器，换成强化石 +1", "NO NEW ARMS · STONE +1"), 2.0)
+        o.notice(T("宝箱", "CHEST"), T("暂无新兵器，转为强化石 +1", "NO NEW ARMS · STONE +1"), 2.0)
     end
     levelUp()
     K.save()
@@ -1279,7 +1279,7 @@ function K.receive(from, items, stone)
     if o.notice then
         o.notice(string.format(T("缴获 %s 号", "LOOTED #%s"), tostring(from)),
             (stone > 0 and string.format(T("%d 件装备 · 强化石 %d", "%d ITEMS · %d STONES"), n, stone))
-            or (n > 0 and string.format(T("%d 件装备", "%d ITEMS"), n)) or T("没有你没有的东西", "NOTHING NEW"), 3.0)
+            or (n > 0 and string.format(T("%d 件装备", "%d ITEMS"), n)) or T("无未持有的物品", "NOTHING NEW"), 3.0)
     end
     levelUp()
     K.save()
@@ -1339,7 +1339,7 @@ function K.guard(why)
     end
     if #fixed == 0 then return false end
     out("庞镇生存（局内背包）：身上装着局内背包以外的东西，换回局内配装（%s）：%s", tostring(why), table.concat(fixed, "；"))
-    if o.notice then o.notice(T("只能用局内装备", "RUN GEAR ONLY"), T("已换回局内配装", "Switched back to the run gear"), 2.5) end
+    if o.notice then o.notice(T("仅可使用局内装备", "RUN GEAR ONLY"), T("已换回局内配装", "Switched back to the run gear"), 2.5) end
     return true
 end
 

@@ -400,18 +400,18 @@ end
 function ROY.unstuck(why)
     local function say(a, b) if ctx.notice then ctx.notice(a, b or "", 2.5) end end
     local st = rule().st
-    if not (ROY.active() and (st == "cd" or st == "fight")) or not playing() then say(T("脱困：不在庞镇对局里", "UNSTUCK: NOT IN A ROYALE MATCH")); return false end
-    if ROY.isOut or ROY.dead then say(T("脱困：倒下 / 弃权后不能用", "UNSTUCK: NOT WHILE DOWN / OUT")); return false end
+    if not (ROY.active() and (st == "cd" or st == "fight")) or not playing() then say(T("脱困：未处于庞镇对局", "UNSTUCK: NOT IN A ROYALE MATCH")); return false end
+    if ROY.isOut or ROY.dead then say(T("脱困：倒下或弃权后不可用", "UNSTUCK: NOT WHILE DOWN / OUT")); return false end
     local fixed = ROY.fixControl(why)      -- 先恢复操作（冷却中 / 传送不了也做）
     local function sayFix(a) say(a, T("已恢复操作", "CONTROLS RESTORED")) end
-    if SAVE and ROY.SAVE_REQUIRED and not SAVE.inRoyale() then say(T("脱困：还没进庞镇存档", "UNSTUCK: NOT ON THE ROYALE SAVE")); return false end
+    if SAVE and ROY.SAVE_REQUIRED and not SAVE.inRoyale() then say(T("脱困：尚未进入庞镇存档", "UNSTUCK: NOT ON THE ROYALE SAVE")); return false end
     if myMap() ~= DATA.WORLD then
-        if fixed then sayFix(T("脱困：不在庞镇主图，没传送", "UNSTUCK: NOT IN PANGZHEN, NO TELEPORT")) else say(T("脱困：不在庞镇主图", "UNSTUCK: NOT IN PANGZHEN")) end
+        if fixed then sayFix(T("脱困：不在庞镇主图，未传送", "UNSTUCK: NOT IN PANGZHEN, NO TELEPORT")) else say(T("脱困：不在庞镇主图", "UNSTUCK: NOT IN PANGZHEN")) end
         return fixed ~= nil
     end
     local tn = now()
     if ROY.unstuckAt and tn - ROY.unstuckAt < ROY.UNSTUCK_CD then
-        local msg = string.format(T("脱困：%d 秒后才能再传送", "UNSTUCK: TELEPORT READY IN %d S"), math.ceil(ROY.UNSTUCK_CD - (tn - ROY.unstuckAt)))
+        local msg = string.format(T("脱困：%d 秒后可再次传送", "UNSTUCK: TELEPORT READY IN %d S"), math.ceil(ROY.UNSTUCK_CD - (tn - ROY.unstuckAt)))
         if fixed then sayFix(msg) else say(msg) end
         return false
     end
@@ -437,8 +437,8 @@ function ROY.unstuck(why)
     end
     ROY.unstuckAt = tn
     out("庞镇生存（脱困）：%s，从 (%.0f, %.0f, %.0f) 传到最近的铃铛「%s」（%.0f 米）", tostring(why), l.X, l.Y, l.Z, best.name or "?", math.sqrt(bd) / 100)
-    say(T("脱困", "UNSTUCK"), string.format(fixed and T("传到最近的铃铛：%s · 已恢复操作", "TO NEAREST BELL: %s · CONTROLS RESTORED")
-        or T("传到最近的铃铛：%s", "TO NEAREST BELL: %s"), ROY.dispName(best.name) or "?"))
+    say(T("脱困", "UNSTUCK"), string.format(fixed and T("已传送至最近的铃铛：%s · 操作已恢复", "TO NEAREST BELL: %s · CONTROLS RESTORED")
+        or T("已传送至最近的铃铛：%s", "TO NEAREST BELL: %s"), ROY.dispName(best.name) or "?"))
     return true
 end
 local function livingParticipant(pid)
@@ -1480,7 +1480,7 @@ function ROY.onBossLoot(eid, recipient, rec, stage)
     local hph = ROY.hiddenPhase(stage)
     if hph == 1 then      -- 一阶段：不算分、不掉落，二阶段打完一起给
         ROY.kills = ROY.kills + 1
-        if ctx.notice then ctx.notice(T("击败隐藏 Boss 一阶段", "HIDDEN BOSS PHASE 1 DOWN"), T("第二阶段来了", "PHASE 2 INCOMING"), 3.0) end
+        if ctx.notice then ctx.notice(T("击败隐藏 Boss 一阶段", "HIDDEN BOSS PHASE 1 DOWN"), T("第二阶段降临", "PHASE 2 INCOMING"), 3.0) end
         return true
     end
     if ROY.isFinalStage(stage) then stage = "final" end      -- 12-03 无限：第 11 / 22 / … 个按湮灭 Boss 算分 / 掉落

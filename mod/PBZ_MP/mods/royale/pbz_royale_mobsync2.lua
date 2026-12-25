@@ -454,6 +454,19 @@ local function nearOthers(d, audience)
     end
     return false
 end
+-- 12-25 位置包（引擎 E.poseItem / poseRead，docs/MOB_SYNC_V2.md）：我当主人、别人就在旁边（POSE_R 内）的怪，约 15 次/秒采样，
+-- 经状态包（可丢）发；可靠通道的 M_ST 只留每秒一次的保底和血量。有人是旧版（没报 mbv=）时 M_ST 照旧 5 次/秒
+MS.POSE, MS.POSE_R = true, 4500.0
+local function nearPose(d, audience)
+    if not (MS.POSE and env.engine.poseItem) then return nil end
+    if audience == true then return 0 end
+    local best
+    for _, q in ipairs(audience) do
+        local dd = (q.x - d.x) ^ 2 + (q.y - d.y) ^ 2
+        if dd < MS.POSE_R ^ 2 and (not best or dd < best) then best = dd end
+    end
+    return best
+end
 -- 12-03 用户"小怪同时最多保持 N 只有战斗 AI，超过则反激活离玩家最远的那只，默认 5"：本机主人那几只小怪（Boss 不算）里
 -- 在战斗 / 有目标的 + 已休眠的，按离我远近排（最近 CAP_HIT_SEC 秒挨过打的排最前），前 COMBAT_CAP 只醒着，其余休眠
 -- （engine.mobSleep：停 AI、清目标、走回出生点）。休眠的轮到了 / 挨打了就醒；休眠满 SLEEP_FREE_SEC 秒、FOCUS_R 内没人
@@ -596,6 +609,17 @@ local function dormantStep(id, l, d, tn)
         if not near then capWake(id, l, tn, "free") end
     end
 end
+-- 12-24 模组刷的 Boss 没有刷怪点：炎茹会沿直线飞走，飞出 50 米就算脱战、回满血重来。补成它的出生点（基础包 LO.spawnHome）。
+-- l 是每次在本机生成 / 从实例池拿出来新建的，所以换地方复用时会重写一遍
+function MS.homeStep(id, l, d, tn)
+    if not l.h or l.homed or not env.spawnHome then return end
+    l.home = l.home or {}
+    local rec = recOf(d)
+    local ok, note, err = pcall(env.spawnHome, l.home, l.a, rec and rec.path, { X = d.hx or d.x, Y = d.hy or d.y, Z = d.hz or d.z }, nil, tn)
+    l.homed = not ok or l.home.homed
+    if not ok then note, err = "补刷怪点出错：" .. tostring(note), true end
+    if note then log("%s庞镇生存（怪物）：Boss #%d %s %s", err and "!! " or "", id, nameOf(d), note) end
+end
 local function focus(l, tn)
     if l.h and env.bossEngine and env.bossEngine.focus then      -- Boss：引擎原来的选目标（最近的活着的参赛者，没启动 AI 就 StartAI）
         if tn - l.lastFocus >= MS.FOCUS_SEC then
@@ -713,6 +737,7 @@ end
 function MS.groundStep(l, d, tn)
     if not MS.GROUND or l.h or not env.engine.mobGround then return end
     l.groundBase = l.groundBase or tn
+    if env.engine.mountGround and tn - l.groundBase < env.engine.MOUNT_GROUND and tn - (l.mgAt or -1e9) >= 0.5 then l.mgAt = tn; pcall(env.engine.mountGround, l.a) end
     local i = l.groundIdx or 1
     local at = MS.GROUND_AT[i]
     if not at or tn - l.groundBase < at then return end
@@ -783,6 +808,7 @@ local function sample(tn)
             end
             if l.role == "own" and d.owner == pid() then
                 MS.groundStep(l, d, tn)
+                MS.homeStep(id, l, d, tn)
                 if l.dormant then
                     dormantStep(id, l, d, tn)
                 else
@@ -795,19 +821,23 @@ local function sample(tn)
                 if tn - (l.nearAt or -1e9) >= 1.0 then
                     audience = audience or sampleAudience()
                     l.nearAt, l.near = tn, nearOthers(d, audience)
+                    l.poseD = l.near and nearPose(d, audience) or nil
                 end
                 local due = sendSt and (l.near or tn - (l.sampAt or -1e9) >= MS.ST_KEEP)
                 if due and env.engine.mobSample then
                     l.sampAt = tn
-                    local s = env.engine.mobSample(l.a, l.sample, env.pidOf, not l.near)
+                    local s
+                    if l.poseAt and tn - l.poseAt < 0.3 then s = l.sample end      -- 位置包刚采过，不再读一遍
+                    s = s or env.engine.mobSample(l.a, l.sample, env.pidOf, not l.near)
                     if s then
                         d.x, d.y, d.z, d.yaw = s.x, s.y, s.z, s.yaw
                     end
                     if s and l.near then
                         l.sample = s
                         local w = l.wire
-                        local changed = not w or tn - (l.wireAt or -1e9) >= MS.ST_KEEP or (s.x - w.x) ^ 2 + (s.y - w.y) ^ 2 + (s.z - w.z) ^ 2 >= 100
-                            or math.abs(s.yaw - w.yaw) >= 3 or s.actSeq ~= w.actSeq or s.target ~= w.target or d.hpDirty
+                        local slim = l.poseAt and tn - l.poseAt < 0.3 and not (env.poseAll and not env.poseAll())
+                        local changed = not w or tn - (l.wireAt or -1e9) >= MS.ST_KEEP or d.hpDirty or not slim and ((s.x - w.x) ^ 2 + (s.y - w.y) ^ 2 + (s.z - w.z) ^ 2 >= 100
+                            or math.abs(s.yaw - w.yaw) >= 3 or s.actSeq ~= w.actSeq or s.target ~= w.target)
                         if changed then
                             st[#st + 1] = string.format("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", id, r0(s.x), r0(s.y), r0(s.z), r0(s.yaw), s.actSeq,
                                 nameIdx(s.act), nameIdx(s.abil), s.target or 0, d.frac)
@@ -828,6 +858,78 @@ local function sample(tn)
             MS.stSerial = (MS.stSerial or 0) % 2000000000 + 1
             send("M_ST", s .. ";" .. MS.stSerial)
         end)
+    end
+end
+-- 位置包：每帧来一次，自己掐 POSE.SEC；发包那一帧让一下（最多让一帧）
+function MS.poseStep()
+    local eng, tn = env.engine, t()
+    if tn - (BOX__.poseAt or -1e9) < eng.POSE.SEC - 0.004 then return end
+    if env.isSendFrame and not BOX__.poseYield and env.isSendFrame() then BOX__.poseYield = true; return end
+    BOX__.poseYield, BOX__.poseAt = nil, tn
+    local c0 = os.clock()
+    local want = {}
+    for id, l in pairs(BOX__.locals) do
+        local d = BOX__.defs[id]
+        if l.role == "own" and l.poseD and not l.dormant and d and not d.dead and d.owner == pid() then want[#want + 1] = { id = id, l = l, d = d } end
+    end
+    if #want > eng.POSE.MAX then table.sort(want, function(a, b) if a.l.poseD ~= b.l.poseD then return a.l.poseD < b.l.poseD end; return a.id < b.id end) end
+    local out = {}
+    for i = 1, math.min(#want, eng.POSE.MAX) do
+        local id, l, d = want[i].id, want[i].l, want[i].d
+        local s = alive(l.a) and eng.mobSample(l.a, l.sample, env.pidOf, false) or nil
+        if s then
+            l.sample, l.poseAt, l.poseW = s, tn, l.poseW or {}
+            d.x, d.y, d.z, d.yaw = s.x, s.y, s.z, s.yaw
+            if eng.poseChanged(l.poseW, s, tn) then out[#out + 1] = eng.poseItem(id, s, nameIdx(s.act), nameIdx(s.abil), s.hx and nameIdx(s.hact) or 0) end
+        end
+    end
+    if #out > 0 then
+        MS.poseSerial = (MS.poseSerial or 0) % 2000000000 + 1
+        BOX__.poseOut = MS.poseSerial .. "," .. tostring(env.poseKey and env.poseKey() or 0) .. ";" .. table.concat(out, ";")
+        MS.poseSent = (MS.poseSent or 0) + 1
+    else BOX__.poseOut = nil end
+    local ms = (os.clock() - c0) * 1000
+    BOX__.perf.sample = BOX__.perf.sample + ms
+    note("·怪·位置包", ms)
+end
+function MS.poseWire() return BOX__.active and BOX__.poseOut or nil end
+local function poseLoop()
+    if BOX__.poseOn or not (MS.POSE and env.engine.poseItem) then return end
+    local any = false
+    for _, l in pairs(BOX__.locals) do if l.poseD and l.role == "own" then any = true; break end end
+    if not any then BOX__.poseOut = nil; return end
+    local L = rawget(_G, "LOOP")
+    if not (L and L.start) then return MS.poseStep() end
+    BOX__.poseOn = true
+    if not L.start("royale.pose", function()
+        if BOX__.active then for _, l in pairs(BOX__.locals) do if l.poseD and l.role == "own" then return true end end end
+        BOX__.poseOn, BOX__.poseOut = false, nil
+        return false
+    end, MS.poseStep, { travel = "skip", err = function(e)
+        if not BOX__.poseErr then BOX__.poseErr = true; log("!! 庞镇生存（怪物）：位置包出错：%s", tostring(e)) end
+    end }) then BOX__.poseOn = false; MS.poseStep() end
+end
+-- 收到主人的位置包：替身的新位置马上交给每帧那一步，招也在下一帧放
+function MS.poseRecv(from, data)
+    if not BOX__.active or not env.engine.poseRead then return end
+    BOX__.poseIn = BOX__.poseIn or {}
+    local box = BOX__.poseIn[from] or {}
+    BOX__.poseIn[from] = box
+    local list = env.engine.poseRead(data, env.poseKey and env.poseKey() or 0, box)
+    if not list then return end
+    MS.poseGot = (MS.poseGot or 0) + 1
+    local names, tn = BOX__.nameIn[from] or {}, t()
+    for _, s in ipairs(list) do
+        local d = s.id <= MS.MAX_ID and BOX__.defs[s.id] or nil
+        if d and not d.dead and d.owner == from then
+            s.actPath = s.act == 0 and "" or names[s.act]      -- 名字还没到 = nil：等下一包
+            s.abilPath = s.abil > 0 and names[s.abil] or ""
+            s.hpath = s.hact and (s.hact == 0 and "" or names[s.hact])
+            s.at, s.frac = tn, d.frac
+            d.x, d.y, d.z, d.yaw, d.st, d.heardAt = s.x, s.y, s.z, s.yaw, s, tn
+            local l = BOX__.locals[s.id]
+            if l and l.role == "rep" and l.follow then l.stSeen = s; env.engine.followTo(l, s) end
+        end
     end
 end
 -- 12-01 原版怪物等级：生成 0.5 秒后写 Level（游戏自己的改属性函数）并按原版算法写血 / 攻 / 杀气（engine E.levelStats，ROYALE_TIERS §6.1），
@@ -906,6 +1008,13 @@ local function followAll()
     local eng = env.engine
     for id, l in pairs(BOX__.locals) do
         if l.follow and l.role == "rep" then
+            local d = BOX__.defs[id]
+            local s = d and d.st
+            if s and s.vx and s.actSeq ~= l.appliedSeq and eng.mobAct then      -- 位置包带来的新招：不等 0.1 秒一拍
+                local target = s.target > 0 and env.actorOf and env.actorOf(s.target) or nil
+                if target then pcall(eng.mobFocus, l.a, target) end
+                pcall(eng.mobAct, l.a, { actSeq = s.actSeq, act = s.actPath, abil = s.abilPath, age = s.age }, l)
+            end
             local ok, err = pcall(eng.followStep, l.a, l)
             if not ok and not followErr then followErr = true; log("!! 庞镇生存（怪物）：#%d 替身每帧跟随出错：%s", id, tostring(err)) end
         end
@@ -958,7 +1067,7 @@ local function replicas(me)
             l.pos = cur
             if l.follow and l.stSeen ~= s then l.stSeen = s; eng.followTo(l, s) end
             local target = s.target and s.target > 0 and env.actorOf and env.actorOf(s.target) or nil
-            local ok, why = eng.mobApply(l.a, { x = cur.x, y = cur.y, z = cur.z, yaw = s.yaw, actSeq = s.actSeq, act = s.actPath, abil = s.abilPath }, l, target)
+            local ok, why = eng.mobApply(l.a, { x = cur.x, y = cur.y, z = cur.z, yaw = s.yaw, actSeq = s.actSeq, act = s.actPath, abil = s.abilPath, age = s.age }, l, target)
             if not ok and not l.applyWarned then l.applyWarned = true; log("!! 庞镇生存（怪物）：#%d 替身摆不上：%s", id, tostring(why)) end
         end
     end
@@ -1202,6 +1311,7 @@ function MS.step(tn, o)
         if tn - BOX__.lastScan >= MS.SCAN_SEC and spreadOk("怪·扫描") then BOX__.lastScan = tn; scan(tn, me, watch) end      -- 12-03 定时活儿一帧一项
         local c1 = os.clock()
         if (tn - BOX__.lastSample >= MS.SAMPLE_SEC or tn - BOX__.lastSt >= MS.ST_SEC) and spreadOk("怪·采样") then BOX__.lastSample = tn; sample(tn) end
+        poseLoop()
         local c2 = os.clock()
         BOX__.spawnedThisStep = false
         replicas(me)
@@ -1280,6 +1390,13 @@ function MS.rateLine(dt)
     line = line .. string.format("；耗时 ms/秒：合计 %.1f（扫描 %.1f，其中新生成 %.1f / %d 只、最慢 %s %.0f ms；采样 %.1f；替身 %.1f；留类的 %.1f）；留类的 %d 种",
         BOX__.perf.total / dt, BOX__.perf.scan / dt, BOX__.perf.spawn / dt, BOX__.perf.spawnN, tostring(BOX__.perf.spawnMaxName or "-"), BOX__.perf.spawnMax,
         BOX__.perf.sample / dt, BOX__.perf.rep / dt, BOX__.perf.warm / dt, BOX__.keepN)
+    if env.engine and env.engine.f2Take then      -- 12-25 位置包和替身跟得准不准
+        local f, ai = env.engine.f2Take(), env.engine.aiStat
+        line = line .. string.format("；位置包 发 %.1f / 收 %.1f 次/秒%s；替身离主人位置 平均 %.0f / 最大 %.0f 厘米，直接到位 %d 次、快拉 %d 帧；停 AI %d 次、自己又醒 %d 次、重新开 %d 次",
+            (MS.poseSent or 0) / dt, (MS.poseGot or 0) / dt, env.poseAll and not env.poseAll() and "（房里有旧版，可靠通道照发 5 次/秒）" or "",
+            f.sum / math.max(1, f.n), f.max, f.snap, f.pull, ai.stop, ai.again, ai.start)
+        MS.poseSent, MS.poseGot, ai.stop, ai.again, ai.start = 0, 0, 0, 0, 0
+    end
     if env.engine and env.engine.keptClasses then line = line .. string.format("；留住蓝图 %d 种", env.engine.keptClasses()) end
     if BOX__.liveStat.n > 0 then
         line = line .. string.format("；刷怪距离 %.0f / %.0f 米，本机活着的平均 %.1f 只、最多 %d 只（藏着的平均 %.1f）",

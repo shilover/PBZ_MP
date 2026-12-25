@@ -28,17 +28,17 @@ local function showRank()
             local tmWon = (winTm == myTm)
             local parts_ = {}
             for t = 1, k do parts_[#parts_ + 1] = string.format(T("%d 队 %d 分", "TEAM %d: %d"), t, ts[t] or 0) end
-            local head = tmWon and T("你们队胜", "YOUR TEAM WON") or T("你们队输了", "YOUR TEAM LOST")
+            local head = tmWon and T("我方获胜", "YOUR TEAM WON") or T("我方落败", "YOUR TEAM LOST")
             if not part(myPid()) then head = string.format(T("%d 队胜", "TEAM %d WON"), winTm) end      -- §318 观众
             titleMsg = string.format("%s（%s）", head, table.concat(parts_, k == 2 and T(" vs ", " VS ") or " · "))
         else
             local tmWon = (winTm == myTm)
-            titleMsg = tmWon and T("你们队胜", "YOUR TEAM WON") or T("你们队输了", "YOUR TEAM LOST")
+            titleMsg = tmWon and T("我方获胜", "YOUR TEAM WON") or T("我方落败", "YOUR TEAM LOST")
             if not part(myPid()) then titleMsg = string.format(T("%d 队胜", "TEAM %d WON"), winTm) end    -- §318 观众
         end
         rows[#rows + 1] = { titleMsg, "title" }
     else
-        rows[#rows + 1] = { T("这一局结束", "MATCH ENDED"), "title" }
+        rows[#rows + 1] = { T("本局结束", "MATCH ENDED"), "title" }
     end
 
     -- 11-15 用户截图"这个优化下"：两队时每行标 [我队] / [对方]（以前看不出谁是哪队）；行缩短（名次写成 1. 2.、去掉"差"字）、人多时字变小
@@ -54,7 +54,7 @@ local function showRank()
         local lab = (i == 1 and not MP.teamsOn(RULE.teams)) and T("1.（获胜）", "1. (WINNER)") or (i .. ".")
         local tm = ""
         if myTm then tm = ((RULE.teamOf[pid] or 2) == myTm) and T("[我队] ", "[MY TEAM] ") or T("[对方] ", "[ENEMY] ") end
-        local rowText = string.format(T("%s %s%s   杀 %d  死 %d  %s   血 %d%%", "%s %s%s   K %d  D %d  %s   HP %d%%"),
+        local rowText = string.format(T("%s %s%s   击败 %d  阵亡 %d  %s   生命 %d%%", "%s %s%s   K %d  D %d  %s   HP %d%%"),
             lab, tm, nameOf(pid), k, d, diffStr, hpPct)
         rows[#rows + 1] = { rowText, pid == myPid() and "me" or "row", rowSize }
     end
@@ -207,7 +207,7 @@ onBuffPicked = function(bid, taker, tn)
     local bName = T(bInfo.zh, bInfo.en)
     local p1 = getP1()
     if taker == myPid() then
-        if ctx.notice then ctx.notice(string.format(T("你捡到 %s", "YOU PICKED UP %s"), bName), "", 2.0) end
+        if ctx.notice then ctx.notice(string.format(T("你拾取了 %s", "YOU PICKED UP %s"), bName), "", 2.0) end
         out("多人：你捡到 %s", bName)
         if valid(p1) then
             if kind == "heal" then
@@ -235,7 +235,7 @@ onBuffPicked = function(bid, taker, tn)
         end
     else
         local takerName = nameOf(taker)
-        if ctx.notice then ctx.notice(string.format(T("%s 捡到 %s", "%s PICKED UP %s"), takerName, bName), "", 2.0) end
+        if ctx.notice then ctx.notice(string.format(T("%s 拾取了 %s", "%s PICKED UP %s"), takerName, bName), "", 2.0) end
         out("多人：%s 捡到 %s", takerName, bName)
     end
 end
@@ -435,13 +435,13 @@ enter = function(st, tn, why)
             subInfo = string.format(T("%d 人 · 每人 %d 条命 · 时限 %d 秒", "%d PLAYERS · %d LIVES · TIME %d S"), #who, RULE.lives, RULE.tl)
         end
         if #absent > 0 then
-            subInfo = subInfo .. string.format(T(" · %s 不在这张图，不参加", " · %s NOT ON THIS MAP, SKIPPED"), table.concat(absent, "、"))
+            subInfo = subInfo .. string.format(T(" · %s 位于其他地图，不参战", " · %s NOT ON THIS MAP, SKIPPED"), table.concat(absent, "、"))
         end
         if #watching > 0 then
-            subInfo = subInfo .. string.format(T(" · %s 只看不上场", " · %s WATCHING"), table.concat(watching, "、"))
+            subInfo = subInfo .. string.format(T(" · %s 仅观战", " · %s WATCHING"), table.concat(watching, "、"))
             out("多人对局：%s 只看不上场", table.concat(watching, "、"))
         end
-        if ctx.notice then ctx.notice(string.format(T("多人对局 · %d 秒后开打", "STARTING IN %d S"), RULE.CD), subInfo, RULE.CD) end
+        if ctx.notice then ctx.notice(string.format(T("多人对局 · %d 秒后开战", "STARTING IN %d S"), RULE.CD), subInfo, RULE.CD) end
     elseif st == "fight" then
         -- 中途进房可能直接收到交手状态，先锁定玩法规则再应用。
         if was ~= "cd" and ctx.rulesSnapshot then ctx.rulesSnapshot() end
@@ -468,19 +468,19 @@ enter = function(st, tn, why)
         -- 12-01 用户："中途可以直接参战"：可中途加入的玩法里，进来先观战几秒，等房主接纳后自动进场；写明，别让人以为只能看
         local ls = RULE.lastSeat
         if benchedMe and MODEX.flag("rejoin") and not watchingMe() and ls and ls.base == RULE.epochBase and ls.mid == RULE.mid then
-            if ctx.notice then ctx.notice(T("正在接回这一局", "RETURNING TO THIS MATCH"), T("房主认出你后自动进场（几秒）", "YOU ENTER AUTOMATICALLY ONCE THE HOST RECOGNIZES YOU"), 5.0) end
+            if ctx.notice then ctx.notice(T("正在重返本局", "RETURNING TO THIS MATCH"), T("房主确认后自动入场", "YOU ENTER AUTOMATICALLY ONCE THE HOST RECOGNIZES YOU"), 5.0) end
             out("%s：回到刚才退出的那一局，等房主还我名额", MP.modeTitle(RULE.mode))
         elseif benchedMe and MODEX.flag("midJoin") and not watchingMe() and ctx.notice then
-            ctx.notice(T("对局进行中，正在加入", "MATCH IN PROGRESS, JOINING"), T("房主接纳后自动进场（几秒）", "YOU ENTER AUTOMATICALLY ONCE THE HOST ADMITS YOU"), 5.0)
+            ctx.notice(T("对局进行中，正在加入", "MATCH IN PROGRESS, JOINING"), T("房主确认后自动入场", "YOU ENTER AUTOMATICALLY ONCE THE HOST ADMITS YOU"), 5.0)
             out("%s：中途进房，先观战，等房主接纳（我发 mwo=0）", MP.modeTitle(RULE.mode))
         end
         -- 12-11 用户："里武林开始的时候总能看到 开打！每人 1 条命"：扩展玩法（里武林等）的命数 / 复活按自己的规则，
         -- RULE.lives 只是占位的 1，开始提示由扩展自己发（里武林："里武林 · 开始"），这里不再弹
         if ctx.notice and not benchedMe and not xf then
             if RULE.mode == "score" then
-                ctx.notice(T("开打！", "FIGHT!"), T("积分赛（击倒后附近复活）", "SCORE ATTACK (RESPAWN NEARBY)"), 1.5)
+                ctx.notice(T("开战！", "FIGHT!"), T("积分赛 · 击倒后就近复活", "SCORE ATTACK (RESPAWN NEARBY)"), 1.5)
             else
-                ctx.notice(T("开打！", "FIGHT!"), string.format(T("每人 %d 条命", "%d LIVES EACH"), RULE.lives), 1.5)
+                ctx.notice(T("开战！", "FIGHT!"), string.format(T("每人 %d 条命", "%d LIVES EACH"), RULE.lives), 1.5)
             end
         end
     elseif st == "end" then
@@ -549,15 +549,101 @@ function MP.adoptRoomMode()
     return true
 end
 
+-- 12-25 接任房主沿用这间房的规则（分队 / 命数 / 时限…）：只改内存，自己存的先记下，离开房间还原；之后自己在面板改过的以改的为准
+MP.RULE_KEYS = { "teams", "buffs", "siege", "lives", "tl" }
+function MP.adoptRoomRules(src)
+    for _, k in ipairs(MP.RULE_KEYS) do
+        local v, cur = src[k], MP.cfg[k]
+        if v ~= nil and v ~= cur then
+            MP.ruleHold = MP.ruleHold or {}
+            local o = MP.ruleHold[k]
+            if o and o.now == cur then o.now = v else MP.ruleHold[k] = { mine = cur, now = v } end
+            MP.cfg[k] = v
+        end
+    end
+end
+function MP.dropRoomRules()
+    for k, o in pairs(MP.ruleHold or {}) do if MP.cfg[k] == o.now then MP.cfg[k] = o.mine end end
+    MP.ruleHold = nil
+end
+-- 12-25 用户："也沿用原房主的"：玩法自己的设置（躲猫猫的类型 / 赛制 / 分边、里武林的难度 / 时长、登楼的难度 / 束缚…），钩子 roomCfg
+local function modeCfgRows(m)
+    local x = MODEX.defs[m or ""]
+    return x and type(x.hooks) == "table" and type(x.hooks.roomCfg) == "table" and x.hooks.roomCfg or nil
+end
+local function cfgVal(r)
+    local ok, v = pcall(r.get)
+    if not ok or v == nil then return nil end
+    if v == true then v = "1" elseif v == false then v = "0" elseif math.type(v) == "float" and v % 1 == 0 then v = math.floor(v) end
+    v = tostring(v)
+    return v:match("^[%w_]*$") and v or nil
+end
+function MP.modeCfgWire(m)      -- "mpmc=玩法,名字.值,名字.值"
+    local rows = modeCfgRows(m)
+    if not rows then return "" end
+    local t = { m }
+    for _, r in ipairs(rows) do local v = cfgVal(r); if v then t[#t + 1] = r[1] .. "." .. v end end
+    return "mpmc=" .. table.concat(t, ",") .. "\n"
+end
+function MP.adoptModeCfg()
+    local s = MP.hostModeCfg
+    local m = s and s:match("^[%a_]+")
+    local rows = m and m == MP.cfg.mode and modeCfgRows(m)
+    if not rows then return false end
+    local want, hold = {}, MP.modeSetHold and MP.modeSetHold.m == m and MP.modeSetHold or { m = m, v = {} }
+    for k, v in s:gmatch(",([%w_]+)%.([%w_]*)") do want[k] = v end
+    local before, n = {}, 0
+    for _, r in ipairs(rows) do before[r[1]] = cfgVal(r) end      -- 先都记下：前一项可能连带改后一项
+    for _, r in ipairs(rows) do if want[r[1]] and want[r[1]] ~= cfgVal(r) then pcall(r.set, want[r[1]]); n = n + 1 end end
+    for _, r in ipairs(rows) do
+        local k = r[1]
+        local now_, o = cfgVal(r), hold.v[k]
+        if o and o.now == before[k] then o.now = now_ elseif now_ ~= before[k] then hold.v[k] = { mine = before[k], now = now_ } end
+    end
+    MP.modeSetHold = hold
+    if n > 0 then out("接任房主：%s 的设置沿用原房主的（%s）", m, s) end
+    return n > 0
+end
+function MP.dropModeCfg()      -- 离开房间：自己没再改过的还原
+    local hold = MP.modeSetHold
+    MP.modeSetHold = nil
+    local rows = hold and modeCfgRows(hold.m)
+    if not rows then return end
+    local back = {}
+    for _, r in ipairs(rows) do local o = hold.v[r[1]]; if o and o.mine and cfgVal(r) == o.now then back[r] = o.mine end end
+    for _, r in ipairs(rows) do if back[r] and cfgVal(r) ~= back[r] then pcall(r.set, back[r]) end end
+end
 checkHostChange = function(tn)
     local curHost = hostPid()
-    if MP.inMp() and BOX__.lastHostPid ~= nil and curHost ~= BOX__.lastHostPid and isHost() then MP.adoptRoomMode() end     -- §505 先于下面按玩法发标签
+    if MP.modeSetWant and isHost() and MP.inMp() and not inMatch() and not MODEX.busy() then      -- 对局中接任的等打完再换：这一局照原来锁定的打
+        MP.modeSetWant = nil
+        if MP.adoptModeCfg() then notifyMpTag() end
+    end
+    if not MP.inMp() then MP.roomPlayed = nil elseif inMatch() then MP.roomPlayed = RULE.mode end      -- 这间房里打过哪种玩法（RULE 里的规则才是这间房的）
+    if MP.inMp() and BOX__.lastHostPid ~= nil and curHost ~= BOX__.lastHostPid and isHost() then      -- §505 先于下面按玩法发标签
+        MP.adoptRoomMode()
+        if MP.hostSize and not MP.isRanked() then      -- 12-25 房间几个位置也沿用
+            if MP.sizeHold == nil then MP.sizeHold = MP.cfg.size end
+            MP.cfg.size = MP.hostSize
+            if ctx.cmd then ctx.cmd("mpsize", "n=" .. tostring(MP.cfg.size) .. "\n") end
+        end
+        if inMatch() then MP.modeSetWant = true else MP.adoptModeCfg() end
+    end
     -- 12-08 AI 对战时开的新版等人房间转正（session aiwait=1）：这间房固定是 1v1 对决，只改内存，离开房间还原（同 §505）
     if MP.inMp() and isHost() and ses().aiwait == "1" and MP.cfg.mode ~= "duel" and MP.modeCfgHold == nil
        and MP.modeKnown and MP.modeKnown("duel") then
         MP.modeCfgHold = MP.cfg.mode
         out("AI 对战的等人房间有人进来：这间房按 1v1 对决（自己存的是 %s；只改内存，离开房间还原）", tostring(MP.cfg.mode))
         MP.cfg.mode = "duel"
+    end
+    -- 12-24 武林盟主房同样固定跑 1v1 对决（只改内存，离开房间还原）
+    if MP.isRanked and MP.isRanked() and isHost() and MP.cfg.mode ~= "duel" and MP.modeKnown and MP.modeKnown("duel") then
+        if MP.modeCfgHold == nil then MP.modeCfgHold = MP.cfg.mode end
+        MP.cfg.mode = "duel"
+    end
+    if MP.isRanked and MP.isRanked() and isHost() and MP.sizeHold == nil then      -- 人数也按开房时的（默认 4），离开房间还原
+        MP.sizeHold = MP.cfg.size
+        MP.cfg.size = tonumber(ses().mpmax) and tonumber(ses().mpmax) >= 2 and tonumber(ses().mpmax) or 4
     end
     -- 12-02 用户截图：里武林房在房间列表（服务器大厅 / 局域网）显示成 [淘汰]。房间标签（mptag，m = 玩法）以前只在
     -- 已经是房主时改设置 / 对局状态变才发；开房前选的玩法（开房页 MP.setMode、mp.txt 存的）从没发过 → 联机程序按默认
@@ -568,8 +654,9 @@ checkHostChange = function(tn)
             notifyMpTag()
             out("多人：当上房主，房间标签按玩法 %s 发一次", tostring(MP.cfg.mode))
         end
+        MP.hostTend(tn)
     else
-        RULE.tagSent = nil
+        RULE.tagSent, RULE.noHostSent = nil, nil
     end
     -- §326.3 开房后按存好的 AI 数量（net\mp.txt 的 ai=）补发一次 mpai。以前这段只在 lastHostPid 第一次赋值时跑：
     -- 游戏一启动（还没开房）就跑过了，之后开房永远不发，AI 要在面板里再点一次才进来（优化会话 14:08 服务器大厅 / 13:5x 局域网实测）。
@@ -579,7 +666,11 @@ checkHostChange = function(tn)
         RULE.aiAutoSynced = nil
         BOX__.lastHostPid = nil         -- 离开房间：下一个房间重新记房主（以前留着，下个房间房主编号不同会被当成换房主）
         if MP.aiCfgHold ~= nil then MP.cfg.ai, MP.aiCfgHold = MP.aiCfgHold, nil end     -- 接任房主时临时归零的 AI 数量还原
+        if MP.sizeHold ~= nil then MP.cfg.size, MP.sizeHold = MP.sizeHold, nil end
         if MP.modeCfgHold ~= nil then MP.cfg.mode, MP.modeCfgHold = MP.modeCfgHold, nil end     -- §505 接任时沿用的玩法还原
+        MP.dropRoomRules()
+        MP.dropModeCfg()
+        MP.modeSetWant = nil
     elseif RULE.aiAutoSynced == nil and (tonumber(myPid()) or 0) > 0 then
         local want = isHost() and not (BOX__.DUEL and BOX__.DUEL.isDuel()) and (tonumber(MP.cfg.ai) or 0) > 0 and MP.cfg.mode ~= "duel"
         if not want then
@@ -624,8 +715,8 @@ checkHostChange = function(tn)
             if isHost() then
                 if not canSeamless then
                     enter("idle", tn)
-                    local reason = (RULE.lastHostStateAt == nil) and T("未收到对局状态，本局取消", "NO MATCH STATE, MATCH CANCELLED") or T("对局状态过旧，本局取消", "MATCH STATE TOO OLD, MATCH CANCELLED")
-                    local msg = string.format(T("%s 成为房主（%s）", "%s IS NOW THE HOST (%s)"), hName, reason)
+                    local reason = (RULE.lastHostStateAt == nil) and T("未收到对局状态 · 本局取消", "NO MATCH STATE, MATCH CANCELLED") or T("对局状态已失效 · 本局取消", "MATCH STATE TOO OLD, MATCH CANCELLED")
+                    local msg = string.format(T("%s 成为房主（%s）", "NEW HOST: %s (%s)"), hName, reason)
                     if ctx.notice then ctx.notice(msg, "", 2.0) end
                     out("多人对局：%s", msg)
                 else
@@ -653,14 +744,9 @@ checkHostChange = function(tn)
                     RULE.nextBuffAt = tn + 20.0
                     -- 沿用旧房主规则，不写进本地设置文件
                     if ctx.adoptHostRules then ctx.adoptHostRules() end
-                    if RULE.mode then MP.cfg.mode = RULE.mode end
-                    if RULE.teams ~= nil then MP.cfg.teams = RULE.teams end
-                    if RULE.buffs ~= nil then MP.cfg.buffs = RULE.buffs end
-                    if RULE.siege ~= nil then MP.cfg.siege = RULE.siege end
-                    if RULE.lives ~= nil then MP.cfg.lives = RULE.lives end
-                    if RULE.tl ~= nil then MP.cfg.tl = RULE.tl end
+                    MP.adoptRoomRules(RULE)      -- 玩法上面 MP.adoptRoomMode 已经沿用
 
-                    local msg = string.format(T("%s 成为房主", "%s IS NOW THE HOST"), hName)
+                    local msg = string.format(T("%s 成为房主", "NEW HOST: %s"), hName)
                     if ctx.notice then ctx.notice(msg, "", 2.0) end
                     out("多人对局：%s", msg)
                 end
@@ -673,7 +759,7 @@ checkHostChange = function(tn)
                     if not seen then RULE.outOrder[#RULE.outOrder + 1] = prevHost end
                     RULE.leftSet = RULE.leftSet or {}; RULE.leftSet[prevHost] = true
                 end
-                local msg = string.format(T("%s 成为房主", "%s IS NOW THE HOST"), hName)
+                local msg = string.format(T("%s 成为房主", "NEW HOST: %s"), hName)
                 if ctx.notice then ctx.notice(msg, "", 2.0) end
                 out("多人对局：%s", msg)
             end
@@ -681,18 +767,16 @@ checkHostChange = function(tn)
             -- 对局外（idle）
             if isHost() then
                 if ctx.adoptHostRules then ctx.adoptHostRules() end
-                if RULE.mode then MP.cfg.mode = RULE.mode end
-                if RULE.teams ~= nil then MP.cfg.teams = RULE.teams end
-                if RULE.buffs ~= nil then MP.cfg.buffs = RULE.buffs end
-                if RULE.siege ~= nil then MP.cfg.siege = RULE.siege end
-                if RULE.lives ~= nil then MP.cfg.lives = RULE.lives end
-                if RULE.tl ~= nil then MP.cfg.tl = RULE.tl end
+                -- 12-25 用户：躲猫猫房的房主走了，接任的人那边标题和准备按钮变成单局淘汰。以前这里拿 RULE.mode 盖掉上面刚沿用的玩法，
+                -- 房间里没打过的话那是默认的 elim，打过再换玩法的话是上一局的。玩法只认 MP.adoptRoomMode；别的规则这间房打过这个玩法才沿用
+                if MP.roomPlayed == MP.cfg.mode then MP.adoptRoomRules(RULE) end
+                if MP.hostTeams ~= nil and not MODEX.of(MP.cfg.mode) and MP.cfg.mode ~= "duel" then MP.adoptRoomRules({ teams = MP.hostTeams }) end      -- 对局外的分队房主一直在报
             end
-            local msg = string.format(T("%s 成为房主", "%s IS NOW THE HOST"), hName)
+            local msg = string.format(T("%s 成为房主", "NEW HOST: %s"), hName)
             if ctx.notice then ctx.notice(msg, "", 2.0) end
             out("多人对局：%s", msg)
             if isHost() then
-                local msg2 = T("你现在是对局主机，按 F1 开始", "YOU ARE NOW MATCH HOST, PRESS F1 TO START")
+                local msg2 = T("你已成为房主 · F1 开始", "YOU ARE NOW MATCH HOST, PRESS F1 TO START")
                 if ctx.notice then ctx.notice(msg2, "", 3.0) end
                 out("多人对局：%s", msg2)
             end
@@ -742,12 +826,12 @@ function RDY.need()
     end
     -- 12-11 玩法给了上场名额（里武林排行榜挑战：单人 1 / 双人 2）：房主自己先占，多出来的人这局只观战、不用准备
     if not RDY.live() then
-        local x = MODEX.of(MP.cfg.mode)
-        local okc, cap = pcall(function() return x and x.capacity and x.capacity() end)
-        cap = okc and tonumber(cap) or nil
+        -- 12-24 客机按房主发来的名额（mrn=）算：自己这台的玩法设置和这间房无关，以前客机会把观战的人也写成"未准备"
+        local cap = RDY.hostCap()
         if cap and cap >= 1 and #list > cap then
             table.sort(list, function(a, b)
-                if (a == myPid()) ~= (b == myPid()) then return a == myPid() end
+                local h = hostPid()
+                if (a == h) ~= (b == h) then return a == h end
                 return a < b
             end)
             local cut = {}
@@ -760,6 +844,19 @@ function RDY.need()
         end
     end
     return list
+end
+-- 下一局我不上场：开着只观战，或名额满了没排上（单人登楼 / 单人挑战里后进来的人）。这种人按 F1 没用，界面别叫他准备
+function RDY.watching()
+    if not RDY.active() or RDY.live() then return false end
+    if rdyWatchMe() then return true end
+    for _, pid in ipairs(RDY.need()) do if pid == myPid() then return false end end
+    return RDY.hostCap() ~= nil      -- 名额不限却不在名单里 = 没装这个玩法之类，照旧
+end
+function RDY.hostCap()      -- 这个玩法最多几个人上场（nil = 不限）
+    if not isHost() then return RDY.host and RDY.host.cap or nil end
+    local x = MODEX.of(MP.cfg.mode)
+    local okc, cap = pcall(function() return x and x.capacity and x.capacity() end)
+    return okc and tonumber(cap) or nil
 end
 function RDY.tokenOf(pid) if pid == myPid() then return RDY.mine end; return RDY.peer[pid] end
 -- 房主每次发包 / 按 F1 后：人齐了就开局（对局中不再投票取消：12-01 用户改回个人弃权）
@@ -815,7 +912,11 @@ function RDY.f1(tn)
     end
     do
         if rdyWatchMe() then      -- 只看不上场的房主照样当裁判：人齐了照样开（下面 RDY.step）
-            if ctx.notice then ctx.notice(T("只看不上场不用准备", "WATCH-ONLY: NO READY NEEDED"), T("要上场先关掉“只看不上场”", "TURN OFF WATCH-ONLY TO PLAY"), 2.5) end
+            if ctx.notice then ctx.notice(T("仅观战，无需准备", "WATCH-ONLY: NO READY NEEDED"), T("参战请先关闭“仅观战”", "TURN OFF WATCH-ONLY TO PLAY"), 2.5) end
+        elseif RDY.watching() then
+            RDY.mine = nil
+            out("多人对局：F1 没算准备（名额已满，本局观战）")
+            if ctx.notice then ctx.notice(T("名额已满 · 本局观战", "FULL: YOU ARE SPECTATING"), T("开局后自动观战", "SPECTATING STARTS WITH THE MATCH"), 2.5) end
         elseif RDY.isMine() then
             RDY.mine = nil
             out("多人对局：我取消准备")
@@ -823,13 +924,14 @@ function RDY.f1(tn)
         else
             RDY.mine = RDY.want()
             out("多人对局：我已准备")
-            if ctx.notice then ctx.notice(T("已准备", "READY"), T("全员准备后自动开局；再按 F1 取消准备", "STARTS WHEN EVERYONE IS READY; F1 AGAIN TO UNREADY"), 2.5) end
+            if ctx.notice then ctx.notice(T("已准备", "READY"), T("全员准备后自动开局 · 再按 F1 取消", "STARTS WHEN EVERYONE IS READY; F1 AGAIN TO UNREADY"), 2.5) end
         end
     end
     if isHost() then RDY.step(tn) end
 end
 -- 屏幕上的进度（房主自己算的 / 客机收到的）
 function RDY.progress()
+    if not RDY.active() then return nil end      -- 不用全员准备的玩法：别留着上一个玩法的进度
     local c = isHost() and RDY.summary or (RDY.host and RDY.host.cnt)
     local k, a, b = tostring(c or ""):match("^([sc]):(%d+)/(%d+)$")
     if not k then return nil end
@@ -840,6 +942,8 @@ function RDY.wire()
     local s = "mrdy=" .. (RDY.mine or "-") .. "\n"
     if isHost() and RDY.active() then
         s = s .. "mrs=" .. tostring(RDY.seq) .. "\n" .. (RDY.summary and ("mrc=" .. RDY.summary .. "\n") or "")
+        local cap = not RDY.live() and RDY.hostCap()
+        if cap then s = s .. string.format("mrn=%d\n", cap) end
     end
     return s
 end
@@ -850,7 +954,7 @@ function MP.f1(forceParts)
     -- 血量 0 的检查不搬：房间里对局外锁血会把血钳在 0.01，倒计时本来就补满
     local busy = not inMatch() and not (BOX__.DUEL and BOX__.DUEL.isDuel() and BOX__.DUEL.inMatch())
     if busy and ctx.ppOn and ctx.ppOn() then
-        if ctx.notice then ctx.notice(T("Phantom Pact 合作联机中", "PHANTOM PACT CO-OP IS ON"), T("先断开它再开对局", "DISCONNECT IT FIRST"), 3.0) end
+        if ctx.notice then ctx.notice(T("Phantom Pact 合作联机中", "PHANTOM PACT CO-OP IS ON"), T("请先断开后再开局", "DISCONNECT IT FIRST"), 3.0) end
         return
     end
     if BOX__.DUEL and BOX__.DUEL.isDuel() then return BOX__.DUEL.f1() end
@@ -869,20 +973,20 @@ function MP.f1(forceParts)
                 mpUiSync("多人弃权")
                 out("多人对局：我弃权（这局出局）")
                 specStart()
-                if ctx.notice then ctx.notice(T("已弃权", "YOU GAVE UP"), T("这局出局，观战中", "OUT FOR THIS MATCH; SPECTATING"), 2.5) end
+                if ctx.notice then ctx.notice(T("已弃权", "YOU GAVE UP"), T("本局出局 · 观战中", "OUT FOR THIS MATCH; SPECTATING"), 2.5) end
             elseif ctx.notice then
-                ctx.notice(T("再按一次 F1 弃权（这局出局）", "PRESS F1 AGAIN TO GIVE UP (OUT FOR THIS MATCH)"), "", 2.5)
+                ctx.notice(T("再按 F1 弃权 · 本局出局", "PRESS F1 AGAIN TO GIVE UP (OUT FOR THIS MATCH)"), "", 2.5)
             end
             return
         end
         if MP.travelF1(tn) then return end
-        if ctx.notice then ctx.notice(T("多人对局由房主开始（不用准备）", "THE HOST STARTS THE MATCH (NO READY CHECK)"), inMatch() and T("现在：" .. (ST_NAME[RULE.st] or RULE.st), "NOW: " .. ((MP.ST_NAME_EN or {})[RULE.st] or RULE.st)) or "", 2.0) end
+        if ctx.notice then ctx.notice(T("由房主开局 · 无需准备", "THE HOST STARTS THE MATCH (NO READY CHECK)"), inMatch() and T("当前：" .. (ST_NAME[RULE.st] or RULE.st), "NOW: " .. ((MP.ST_NAME_EN or {})[RULE.st] or RULE.st)) or "", 2.0) end
         return
     end
     if inMatch() and RULE.st ~= "end" then
         -- 11-17 排查补齐：以前按一下就取消整局，现在 3 秒内按两次才取消
         if not f1Arm("cancel", tn) then
-            if ctx.notice then ctx.notice(T("再按一次 F1 取消这一局", "PRESS F1 AGAIN TO CANCEL THE MATCH"), "", 2.5) end
+            if ctx.notice then ctx.notice(T("再按 F1 取消本局", "PRESS F1 AGAIN TO CANCEL THE MATCH"), "", 2.5) end
             return
         end
         out("多人对局：主机取消")
@@ -906,12 +1010,12 @@ function MP.f1(forceParts)
     if n < minN then
         if ctx.notice then
             if minN == 1 then
-                ctx.notice(T("没有上场的人", "NO PLAYERS"), T("关掉“只看不上场”再开始", "TURN OFF WATCH-ONLY TO START"), 3.0)
+                ctx.notice(T("无人参战", "NO PLAYERS"), T("请先关闭“仅观战”", "TURN OFF WATCH-ONLY TO START"), 3.0)
             elseif #watchers > 0 then
-                ctx.notice(string.format(T("上场的不到 2 人（现在 %d 人）", "FEWER THAN 2 PLAYERS (%d)"), n),
-                           string.format(T("只看不上场：%s", "WATCH ONLY: %s"), table.concat(watchers, "、")), 3.0)
+                ctx.notice(string.format(T("参战人数不足 2 人（当前 %d 人）", "FEWER THAN 2 PLAYERS (%d)"), n),
+                           string.format(T("仅观战：%s", "WATCH ONLY: %s"), table.concat(watchers, "、")), 3.0)
             else
-                ctx.notice(T("房间里还没有别人", "NO ONE ELSE IN ROOM"), T("等别人连进来、到你这张图再开始", "WAIT FOR OTHERS TO JOIN"), 2.5)
+                ctx.notice(T("房间内暂无其他玩家", "NO ONE ELSE IN ROOM"), T("等待其他玩家抵达同一地图后开始", "WAIT FOR OTHERS TO JOIN"), 2.5)
             end
         end
         return
@@ -927,7 +1031,7 @@ function MP.f1(forceParts)
         local ok, why = true, nil
         if wx.canStart then ok, why = wx.canStart(parts) end
         if not ok then
-            if ctx.notice then ctx.notice(string.format(T("不能开始%s", "CAN'T START %s"), MP.modeTitle(wantMode)), tostring(why or ""), 4.0) end
+            if ctx.notice then ctx.notice(string.format(T("无法开始%s", "CAN'T START %s"), MP.modeTitle(wantMode)), tostring(why or ""), 4.0) end
             out("多人对局：不能开始%s（%s）", MP.modeTitle(wantMode), tostring(why))
             return
         end
@@ -952,7 +1056,7 @@ function MP.f1(forceParts)
     -- §317 三队至少 MP.MIN3 人；每个参加者都要认得三队（发过 mt3=）
     if MP.teamCount(wantTeams) == 3 then
         if n < MP.MIN3 then
-            local msg = string.format(T("三队至少 %d 人（现在 %d 人）", "THREE TEAMS NEEDS AT LEAST %d PLAYERS (%d NOW)"), MP.MIN3, n)
+            local msg = string.format(T("三队至少需 %d 人（当前 %d 人）", "THREE TEAMS NEEDS AT LEAST %d PLAYERS (%d NOW)"), MP.MIN3, n)
             if ctx.notice then ctx.notice(msg, "", 3.0) end
             out("多人对局：%s", msg)
             return
@@ -961,7 +1065,7 @@ function MP.f1(forceParts)
             if pid ~= myPid() then
                 local s = NETP.side[pid]
                 if not (s and s.has3) then
-                    local msg = string.format(T("%d 号版本太旧，不支持三队", "PLAYER #%d IS ON AN OLD VERSION WITHOUT THREE TEAMS"), pid)
+                    local msg = string.format(T("%d 号版本过低，不支持三队", "PLAYER #%d IS ON AN OLD VERSION WITHOUT THREE TEAMS"), pid)
                     if ctx.notice then ctx.notice(msg, "", 3.0) end
                     out("多人对局：%s", msg)
                     return
@@ -975,7 +1079,7 @@ function MP.f1(forceParts)
             if pid ~= myPid() then
                 local s = NETP.side[pid]
                 if not (s and s.hasMpk) then
-                    local msg = string.format(T("%d 号版本太旧，只能单局淘汰 / 各自为战", "PLAYER #%d IS ON AN OLD VERSION, CAN ONLY PLAY ELIMINATION / FFA"), pid)
+                    local msg = string.format(T("%d 号版本过低，仅支持单局淘汰 / 各自为战", "PLAYER #%d IS ON AN OLD VERSION, CAN ONLY PLAY ELIMINATION / FFA"), pid)
                     if ctx.notice then ctx.notice(msg, "", 3.0) end
                     out("多人对局：%s", msg)
                     return
@@ -1008,10 +1112,10 @@ function MP.f1(forceParts)
         local cnt = MP.teamSizes(MP.assignTeams(pids, RULE.teamForce, RULE.teamWant, k), pids, k)
         for t = 1, k do
             if cnt[t] == 0 then
-                local msg = string.format(T("%d 队没人，不能开局", "TEAM %d IS EMPTY, CAN'T START"), t)
+                local msg = string.format(T("%d 队无人，无法开局", "TEAM %d IS EMPTY, CAN'T START"), t)
                 local strs = {}
                 for i = 1, k do strs[i] = tostring(cnt[i]) end
-                local sub = string.format(T("现在 %s；在房间成员里改队，或改回自动", "NOW %s; CHANGE TEAMS IN ROOM MEMBERS OR SET AUTO"), table.concat(strs, T(" 对 ", " VS ")))
+                local sub = string.format(T("当前 %s；请在房间成员中调整队伍，或恢复自动", "NOW %s; CHANGE TEAMS IN ROOM MEMBERS OR SET AUTO"), table.concat(strs, T(" 对 ", " VS ")))
                 if ctx.notice then ctx.notice(msg, sub, 3.0) end
                 out("多人对局：%s（%s）", msg, table.concat(strs, " 对 "))
                 return
@@ -1115,7 +1219,28 @@ function MP.detLoopStart()
     end)
     return true
 end
+-- 12-24 双开实测：房主走了、只剩观众 → 房间关掉，原因只在联机面板里，面板关着时什么都看不到。
+-- 从房间里断开后 3 秒内联机程序给了原因就在屏幕上写出来（被拒绝、被拉黑同样走这里）；自己点离开没有原因，不写
+local function leftWhy(tn)
+    local why = ctx.lobbyErr and ctx.lobbyErr() or ""
+    if why ~= BOX__.errLast then BOX__.errLast, BOX__.errAt = why, tn end
+    if MP.inMp() then BOX__.wasIn, BOX__.leftAt, BOX__.whyAgain = true, nil, nil; return end
+    -- 这一局收尾时会弹"对局已取消"，把原因盖掉（实测只看得到 2 秒）：收尾完再写一次
+    if BOX__.whyAgain and not NETP.on and RULE.st == "idle" then
+        if ctx.notice then ctx.notice(BOX__.whyAgain, "", 6.0) end
+        BOX__.whyAgain = nil
+    end
+    if BOX__.wasIn then BOX__.wasIn, BOX__.leftAt = nil, tn end
+    if not BOX__.leftAt then return end
+    if tn - BOX__.leftAt > 3.0 then BOX__.leftAt = nil; return end
+    if why == "" or BOX__.errAt < BOX__.leftAt - 2.0 then return end      -- 早就有的那条是别的事
+    BOX__.leftAt = nil
+    out("多人：已离开房间，原因：" .. why)
+    if ctx.notice then ctx.notice(why, "", 6.0) end
+    if NETP.on or RULE.st ~= "idle" then BOX__.whyAgain = why end
+end
 function MP.wire(tn)
+    leftWhy(tn)
     if checkHostChange then checkHostChange(tn) end
     if BOX__.DUEL and (BOX__.DUEL.isDuel() or BOX__.DUEL.prevInMp or BOX__.DUEL.duelCmdSent) then
         BOX__.DUEL.step(tn)
@@ -1133,6 +1258,7 @@ function MP.wire(tn)
         MP.myWatch = false
     end
     if not MP.inMp() then
+        MP.hostSize, MP.hostModeCfg = nil, nil
         if MODEX.flag("detached") and RULE.st ~= "idle" then
             -- 与 netFrame 共用宽限：换图后没有替身循环也必须能退出这局。
             NETP.noMpAt = NETP.noMpAt or tn
@@ -1142,7 +1268,7 @@ function MP.wire(tn)
     end
     NETP.noMpAt = nil
     if BOX__.DUEL and BOX__.DUEL.isDuel() then
-        return (isHost() and "pidepoch=\n" or "") .. BOX__.DUEL.wire(tn) .. (MP.training and MP.training.wire() or "")
+        return (isHost() and "pidepoch=\n" .. MP.sizeWire() or "") .. BOX__.DUEL.wire(tn) .. (MP.training and MP.training.wire() or "")
     end
     -- 换图后可能一直没有同图替身，netFrame 不运行；detached 扩展玩法在发包循环里推进规则。
     -- 12-03 慢帧统计：一个人在图上时里武林整拍（~100 ms/秒）跟发包（~110 ms/秒）挤在同一帧（发包帧），慢帧多半是它俩叠起来。
@@ -1155,6 +1281,11 @@ function MP.wire(tn)
     end
     local s = string.format("mpd=%d:%d:%d\n", RULE.mid, RULE.deaths, RULE.my)
     if MP.training then s = s .. MP.training.wire() end
+    local pw = MP.modeHook("poseWire")      -- 12-25 玩法自己要放进状态包的（怪物的位置包，docs/MOB_SYNC_V2.md）
+    if pw then
+        local okP, line = pcall(pw, tn)
+        if okP and type(line) == "string" then s = s .. line elseif not okP then nfErr("玩法位置包", line) end
+    end
     if isHost() and (not MODEX.flag("epoch") or not inMatch() or not MODEX.validEpoch(RULE.modeEpoch)) then
         s = s .. "pidepoch=\n"    -- 显式撤销旧 fence；字段缺失表示兼容旧客户端而非撤销。
     end
@@ -1173,7 +1304,8 @@ function MP.wire(tn)
     s = s .. "mt3=1\n"                                                    -- §317 我认得三队（房主开三队前查）
     if isHost() and not inMatch() then s = s .. string.format("mpo=%d\n", tonumber(MODEX.effTeams(MP.cfg.mode, MP.cfg.teams)) or 0) end    -- §317 对局外的分队设置给客机面板
     if isHost() and not inMatch() then s = s .. MP.teamWire() end      -- 12-22 分好的队给客机面板
-    if isHost() and not inMatch() then s = s .. "mpmo=" .. tostring(MP.cfg.mode or "elim") .. "\n" end    -- 12-02 对局外房主选的玩法（客机面板的玩法入口 MP.roomMode）
+    if isHost() then s = s .. MP.sizeWire() end
+    if isHost() and not inMatch() then s = s .. "mpmo=" .. tostring(MP.cfg.mode or "elim") .. "\n" .. MP.modeCfgWire(MP.cfg.mode) end    -- 12-02 对局外房主选的玩法（客机面板的玩法入口 MP.roomMode）
     s = s .. string.format("mpk=%d:%d:%d\n", RULE.mid, RULE.deaths, RULE.killer or 0)
     local hitList = {}
     for pid, at in pairs(RULE.touched or {}) do
@@ -1302,7 +1434,7 @@ local function hostState(t, tn)
     if incomingMode and not MP.modeKnown(incomingMode) and not (RULE.unknownWarned == incomingMode) then
         RULE.unknownWarned = incomingMode     -- 房主用的扩展玩法本机没装：房主不会让我上场，只提示一次
         out("多人：房主的玩法 %s 本机没装，这局观战", incomingMode)
-        if ctx.notice then ctx.notice(T("房主的玩法本机没装", "HOST'S GAME MODE NOT INSTALLED"), tostring(incomingMode), 4.0) end
+        if ctx.notice then ctx.notice(T("本机未安装房主所选玩法", "HOST'S GAME MODE NOT INSTALLED"), tostring(incomingMode), 4.0) end
     end
     if epochState then
         if isHost() or tonumber(t.src) ~= hostPid() then return end

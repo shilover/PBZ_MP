@@ -664,12 +664,12 @@ function PP.poll()
 end
 
 function PP.text()
-    return T("Phantom Pact 联机中，先在 F5 面板离开", "PHANTOM PACT CO-OP IS ON - LEAVE IT IN ITS PANEL FIRST")
+    return T("Phantom Pact 联机中，请先在 F5 面板离开", "PHANTOM PACT CO-OP IS ON - LEAVE IT IN ITS PANEL FIRST")
 end
 
 function PP.rows()
     return { { c = T("Phantom Pact 合作联机中", "PHANTOM PACT CO-OP IS ON"), col = COL_ORANGE, size = 1.3 },
-             { c = T("请先在 F5 面板里离开", "LEAVE IT IN ITS F5 PANEL FIRST"), col = COL_LABEL } }
+             { c = T("请先在 F5 面板离开", "LEAVE IT IN ITS F5 PANEL FIRST"), col = COL_LABEL } }
 end
 
 -- 对局中它刚连上时的一次性提示（5 秒）
@@ -688,7 +688,7 @@ local function scoreRow()
 end
 
 -- 对局中的提示（HUD 行，见 setHud）
--- 11-17 排查补齐：倒计时里"不是默认值的规则"一行（§86）从旧版 1v1 的 matchRows 拆出来，新版房间（多人 / 对决）倒计时也显示
+-- 11-17 排查补齐："不是默认值的规则"整份（§86）。12-24 起只写日志，屏幕上用 NET.rulesBrief
 function NET.rulesList(room)
     local rules = {}
     local dm = MATCH.dmPct or 100
@@ -704,8 +704,8 @@ function NET.rulesList(room)
     if MATCH.flags and MATCH.flags.dgc then rules[#rules + 1] = T("闪避扣杀气", "DODGE COSTS SHACHI") end             -- §216
     if MATCH.flags and MATCH.flags.sycd then rules[#rules + 1] = T("瞬影冷却", "FLASH STEP COOLDOWN") end             -- §216
     if MATCH.flags and MATCH.flags.swk then rules[#rules + 1] = T("切武器保持杀气", "SWITCH KEEPS SHACHI") end         -- 11-16
-    if MATCH.flags and MATCH.flags.pdsh then rules[#rules + 1] = string.format(T("被精防扣 %d 杀气", "DEFLECTED: -%d SHACHI"), PDSH.amt()) end   -- §423
-    if MATCH.flags and MATCH.flags.stg then rules[#rules + 1] = string.format(T("连续精防 %d 次硬直：近战招 %g 秒 / 远程招 %g 秒", "%d DEFLECTS → STAGGER %gS MELEE / %gS RANGED"), STG.need(), STG.sec(), STG.secRanged()) end   -- §228 / §422
+    if MATCH.flags and MATCH.flags.pdsh then rules[#rules + 1] = string.format(T("被精防损失 %d 杀气", "DEFLECTED: -%d SHACHI"), PDSH.amt()) end   -- §423
+    if MATCH.flags and MATCH.flags.stg then rules[#rules + 1] = string.format(T("连续精防 %d 次触发硬直：近战 %g 秒 / 远程 %g 秒", "%d DEFLECTS → STAGGER %gS MELEE / %gS RANGED"), STG.need(), STG.sec(), STG.secRanged()) end   -- §228 / §422
     if STD.active() then rules[#rules + 1] = T("标准数值", "STANDARD STATS") end
     do   -- 0.34：这一局用哪份数值表（主机那份 / 本地）、和服务器下发的是否一致（TASK_0.34 §4 边界：主机表同步保留但要告知）
         local role = MATCH.session and MATCH.session.role
@@ -715,13 +715,13 @@ function NET.rulesList(room)
             local srv = CFG.srvHash
             local same = (not fromHost) and CFG.localSrc == "大厅服务器"      -- 本地这份就是大厅服务器下发的那份（localHash 是重编码后的，不能和下发文件的哈希直接比）
             local hostDiff = role == "client" and CFG.rHash and CFG.rHash ~= CFG.localHash and not fromHost     -- §255.4 B：主机的表和我不同、又没收到 → 这一场两边不对称，横幅不能写"一致"
-            local note = hostDiff and T("，主机的 " .. tostring(CFG.rHash):sub(1, 8) .. " 未收到，用本地", ", HOST " .. tostring(CFG.rHash):sub(1, 8) .. " NOT RECEIVED, USING LOCAL")
-                or same and T("，与服务器一致", ", MATCHES SERVER") or (srv and srv ~= "" and T("，与服务器不同", ", DIFFERS FROM SERVER") or "")
-            rules[#rules + 1] = string.format(T("数值表 %s%s%s", "STAT TABLE %s%s%s"), fromHost and T("主机 ", "HOST ") or "", tostring(h):sub(1, 8), note)
+            local note = hostDiff and T("，房主的 " .. tostring(CFG.rHash):sub(1, 8) .. " 未收到，沿用本地", ", HOST " .. tostring(CFG.rHash):sub(1, 8) .. " NOT RECEIVED, USING LOCAL")
+                or same and T("，与服务器一致", ", MATCHES SERVER") or (srv and srv ~= "" and T("，与服务器不一致", ", DIFFERS FROM SERVER") or "")
+            rules[#rules + 1] = string.format(T("数值表 %s%s%s", "STAT TABLE %s%s%s"), fromHost and T("房主 ", "HOST ") or "", tostring(h):sub(1, 8), note)
         end
     end
     do local am = ACC.mode(); if am ~= 0 then rules[#rules + 1] = T("饰品" .. ACC.MODE_NAME[am], "ACCESSORIES " .. ({ "UNREFINED", "FULLY REFINED", "DISABLED" })[am]) end end   -- §170.1                                         -- §144
-    do local an = ACC.limitNow(); if an < 6 then rules[#rules + 1] = string.format(T("饰品只生效前 %d 件", "FIRST %d ACCESSORIES ONLY"), an)
+    do local an = ACC.limitNow(); if an < 6 then rules[#rules + 1] = string.format(T("饰品仅前 %d 件生效", "FIRST %d ACCESSORIES ONLY"), an)
         .. (ACC.slotGuess and T("（按图鉴顺序）", " (BY CATALOG ORDER)") or "") end end   -- §176；§176.1 读不到格子顺序时写明
     if ACC.banNow() ~= NET.ACCBAN_DEF then rules[#rules + 1] = T("禁用饰品：", "BANNED: ") .. T(ACC.banText(ACC.banNow(), 1), ACC.banText(ACC.banNow(), 2)) end   -- §176 和默认名单不一样才显示
     for _, k in ipairs(WBAN.KINDS) do      -- §180 禁用武器 / 影之武装：名单非空才显示
@@ -729,7 +729,7 @@ function NET.rulesList(room)
         if b ~= "-" then rules[#rules + 1] = T("禁用" .. kn[1] .. "：", "BANNED " .. kn[2] .. "S: ") .. T(WBAN.text(k, b, 1), WBAN.text(k, b, 2)) end
     end
     if CFG.srcNote and (STD.active() or (MATCH.flags and MATCH.flags.bal)) then
-        rules[#rules + 1] = T("数值表用本地（和主机不一致）", "LOCAL TABLES (HOST MISMATCH)")                               -- §158
+        rules[#rules + 1] = T("沿用本地数值表（与房主不一致）", "LOCAL TABLES (HOST MISMATCH)")                               -- §158
     end
     if MATCH.res then   -- §113 / §113.2
         local tx = NET.resText("resm", MATCH.res.resm or 0)
@@ -746,7 +746,7 @@ function NET.modeRules(show)
         local g = {}
         if (MATCH.dmPct or 100) ~= 100 then g[#g + 1] = string.format(T("伤害 %d%%", "DAMAGE %d%%"), MATCH.dmPct) end
         if f.bal then g[#g + 1] = T("武器平衡", "WEAPON BALANCE") end
-        if f.stg then g[#g + 1] = string.format(T("连续精防 %d 次硬直", "%d DEFLECTS → STAGGER"), STG.need()) end
+        if f.stg then g[#g + 1] = string.format(T("连续精防 %d 次触发硬直", "%d DEFLECTS → STAGGER"), STG.need()) end
         if #g > 0 then
             g[1] = T("仅玩家之间：", "BETWEEN PLAYERS ONLY: ") .. g[1]
             groups[#groups + 1] = g
@@ -755,19 +755,81 @@ function NET.modeRules(show)
     if f.sycd then groups[#groups + 1] = { T("瞬影冷却", "FLASH STEP COOLDOWN") } end
     return groups
 end
--- 折好行的规则行（size 可选；房间里放右侧用小一点的字）
-function NET.rulesRows(size, room)
-    local rows = {}
+-- 12-24 倒计时屏幕上只列开打前用得上的几条：伤害、时限、禁用的东西；其余在规则页里看，整份（含数值表编号）照旧写进日志（NET.rulesLog）。
+-- 局数在对决自己的标题里（"抢 N"）。lv：0 = 禁用的都写名字，1 = 武器 / 影之武装只写件数（装着禁用的本来就准备不了），2 = 饰品也只写件数
+function NET.rulesBrief(room, lv)
+    local g, f = {}, MATCH.flags or {}
+    local dm = MATCH.dmPct or 100
+    if dm ~= 100 then g[#g + 1] = string.format(T("伤害 %d%%", "DAMAGE %d%%"), dm) end
+    local d = room and BASEHOOK.mp and BASEHOOK.mp.duelInfo and BASEHOOK.mp.duelInfo() or nil
+    local tl = d and d.tl or not room and (MATCH.tl or 0) or nil      -- 单局淘汰 / 积分赛的时限另有显示
+    if tl then
+        local tx = NET.resText("tl", tl)
+        g[#g + 1] = tl > 0 and string.format(T("限时 %s", "TIME LIMIT %s"), T(tx[1], tx[2])) or T("不限时", "NO TIME LIMIT")
+    end
+    if MATCH.ab then g[#g + 1] = T("全部可格挡", "ALL MOVES BLOCKABLE") end
+    if f.med == false then g[#g + 1] = T("禁用血瓶", "NO POTIONS") end
+    -- 用的是房主那份数值表、或者两边的表对不上：要告诉玩家（TASK_0.34 §4），但不写编号
+    local role = MATCH.session and MATCH.session.role
+    if CFG.srcNote and (STD.active() or f.bal) then g[#g + 1] = T("数值与房主不一致", "STATS DIFFER FROM HOST")
+    elseif role == "client" and CFG.rHash and CFG.rHash ~= CFG.localHash then
+        g[#g + 1] = CFG.haveHash == CFG.rHash and T("采用房主数值", "USING HOST STATS") or T("数值与房主不一致", "STATS DIFFER FROM HOST")
+    end
+    local function ban(zh, en, ens, list, zt, et, full)
+        local n = select(2, list:gsub("[%w_]+", ""))
+        if n == 0 then return end
+        g[#g + 1] = full and T("禁用" .. zh .. "：" .. zt, "BANNED " .. ens .. ": " .. et)
+            or string.format(T("禁用" .. zh .. " %d 件", "%d " .. (n == 1 and en or ens):gsub("PHANTOM ", "") .. " BANNED"), n)
+    end
+    if ACC.mode() == 3 then g[#g + 1] = T("饰品失效", "ACCESSORIES DISABLED")
+    else local b = ACC.banNow(); ban("饰品", "ACCESSORY", "ACCESSORIES", b, ACC.banText(b, 1), ACC.banText(b, 2), lv < 2) end
+    for _, k in ipairs(WBAN.KINDS) do
+        local b, kn = WBAN.now(k), WBAN.KIND_NAME[k]
+        ban(kn[1], kn[2], kn[2] .. "S", b, WBAN.text(k, b, 1), WBAN.text(k, b, 2), lv < 1)
+    end
+    return g
+end
+function NET.rulesLog(room)      -- 每次倒计时写一行整份规则
+    local t, at = os.clock(), NET.rulesLogAt
+    NET.rulesLogAt = t
+    if at and t - at < 2 then return end
+    out("本局规则：%s", table.concat(NET.rulesList(room), " · "))
+end
+-- 右侧栏的行排到哪里（1920×1080 画布；行高算法同 fornet_hud 右侧栏）：从高度 16% 起，到 74% 为止，再往下是游戏的武器栏；最多 17 行。
+-- 窗口高度不到 480 时游戏界面不再跟着缩小，文字相对大 1/15（816×489 截图量的），按这种最挤的情况算
+NET.SIDE_H, NET.SIDE_ROWS = (0.74 - 0.16) * 1080 * 15 / 16, 17
+function NET.sideFits(rows)
+    local h, n = 0, 0
+    for _, r in ipairs(MATCH.hudFold and MATCH.hudFold(rows) or rows) do
+        if r.side then h, n = h + 34 * ((r.size or 1) * 1.3 + 0.15), n + 1 end
+    end
+    return h <= NET.SIDE_H and n <= NET.SIDE_ROWS, h, n
+end
+-- 折好行的规则行（size 可选；房间里放右侧用小一点的字）。above = 右侧栏里排在前面的行：放不下时名单改写件数
+function NET.rulesRows(size, room, above)
     local sf = BASEHOOK.modeHook("rulesShow", true)
     local show = type(sf) == "function" and sf() or nil
-    for _, g in ipairs(show and NET.modeRules(show) or { NET.rulesList(room) }) do
-        for _, ln in ipairs(RT.wrapRules(g, RT.RULE_W)) do rows[#rows + 1] = { c = ln, col = COL_ORANGE, size = size } end
+    local function build(groups)
+        local rows = {}
+        for _, g in ipairs(groups) do
+            for _, ln in ipairs(RT.wrapRules(g, RT.RULE_W)) do rows[#rows + 1] = { c = ln, col = COL_ORANGE, size = size } end
+        end
+        if room and CFG.srvNewer then        -- 旧版 1v1 的倒计时自己另写这一行
+            rows[#rows + 1] = { c = T("服务器数值表版本较新，本场沿用内置数值，请更新模组", "SERVER TABLE IS NEWER THAN YOUR MOD: UPDATE"),
+                                col = COL_RED, size = size, nolog = true }
+        end
+        return rows
     end
-    if room and CFG.srvNewer then        -- 旧版 1v1 的倒计时自己另写这一行
-        rows[#rows + 1] = { c = T("服务器数值表比模组新，本场用模组自带的，请更新模组", "SERVER TABLE IS NEWER THAN YOUR MOD: UPDATE"),
-                            col = COL_RED, size = size, nolog = true }
+    if show then return build(NET.modeRules(show)) end
+    NET.rulesLog(room)
+    for lv = 0, 2 do
+        local rows = build({ NET.rulesBrief(room, lv) })
+        if lv == 2 or not above then return rows end
+        local all = {}
+        for _, r in ipairs(above) do if not r.center then all[#all + 1] = { c = r.c, l = r.l, v = r.v, size = r.size, side = true } end end
+        for _, r in ipairs(rows) do all[#all + 1] = { c = r.c, size = r.size, side = true } end
+        if NET.sideFits(all) then return rows end
     end
-    return rows
 end
 
 local function matchRows(tn)
@@ -776,7 +838,7 @@ local function matchRows(tn)
         local left = QUIT_SEC - (tn - MATCH.quitArm)
         if left > 0 then
             return { { c = T("认输？", "SURRENDER?"), col = COL_RED, size = 1.6 },
-                     { c = string.format(T("再按一次 F1 确认（%d）", "PRESS F1 AGAIN TO CONFIRM  (%d)"), math.ceil(left)), col = COL_LABEL } }
+                     { c = string.format(T("再按 F1 确认（%d）", "PRESS F1 AGAIN TO CONFIRM  (%d)"), math.ceil(left)), col = COL_LABEL } }
         end
         MATCH.quitArm = nil
         out("认输确认超时，继续对局")
@@ -788,7 +850,7 @@ local function matchRows(tn)
         for _, r in ipairs(NET.rulesRows()) do rows[#rows + 1] = r end
         for _, r in ipairs(RFP.rows() or {}) do rows[#rows + 1] = r end     -- §210 双方规则不一致
         if CFG.srvNewer then         -- §210 大厅服务器的数值表比我的模组新、没用上（规则指纹也会和新版本对不上）
-            rows[#rows + 1] = { c = T("服务器数值表比模组新，本场用模组自带的，请更新模组", "SERVER TABLE IS NEWER THAN YOUR MOD: UPDATE"),
+            rows[#rows + 1] = { c = T("服务器数值表版本较新，本场沿用内置数值，请更新模组", "SERVER TABLE IS NEWER THAN YOUR MOD: UPDATE"),
                                 col = COL_RED, size = 0.8, nolog = true }
         end
         for _, r in ipairs(FMATCH.rowsOf("cd", tn)) do rows[#rows + 1] = r end     -- 规则来源 / 扩展加的行（排位：我的积分 / 名次）
@@ -822,7 +884,7 @@ local function matchRows(tn)
         if ri and ri.round == MATCH.round then      -- §173 时间到判的
             local me, op = ri.h, ri.c
             if MATCH.role == "client" then me, op = ri.c, ri.h end
-            return { head, { c = string.format(T("时间到 · 受到伤害 我 %.0f / 对方 %.0f", "TIME UP · DAMAGE TAKEN YOU %.0f / OPPONENT %.0f"), me, op),
+            return { head, { c = string.format(T("时间到 · 承受伤害 我方 %.0f / 对方 %.0f", "TIME UP · DAMAGE TAKEN YOU %.0f / OPPONENT %.0f"), me, op),
                              col = COL_ORANGE }, scoreRow() }
         end
         return { head, scoreRow() }
@@ -841,14 +903,14 @@ local TOAST_OF = {
     ["按 F1 弃权"] = function() return { { c = T("你已认输", "YOU SURRENDERED"), col = COL_RED, size = 1.6 },
                                         { c = T("对局结束", "MATCH OVER"), col = COL_GRAY } } end,
     ["对方弃权"] = function() return { { c = T("对方认输", "OPPONENT SURRENDERED"), col = COL_GREEN, size = 1.6 },
-                                      { c = T("你赢了", "YOU WIN"), col = COL_LABEL } } end,
+                                      { c = T("你获胜了", "YOU WIN"), col = COL_LABEL } } end,
     -- v0.22.0：客机错过了结算画面（那几秒没收到包），靠主机的可靠事件 mend 补上结果
     ["对局结果"] = function() local won = MATCH.me > MATCH.op
                        return { { c = won and T("胜利", "VICTORY") or T("败北", "DEFEAT"), col = won and COL_GREEN or COL_RED, size = 2.0 },
                                 scoreRow() } end,
     ["对方掉线"] = function() return { { c = T("对方掉线", "OPPONENT DISCONNECTED"), col = COL_ORANGE, size = 1.6 },
                                       { c = T("对局取消", "MATCH CANCELLED"), col = COL_GRAY } } end,
-    ["主机结束了对局"] = function() return { { c = T("主机结束了对局", "MATCH ENDED BY HOST"), col = COL_ORANGE, size = 1.6 } } end,
+    ["主机结束了对局"] = function() return { { c = T("房主结束了对局", "MATCH ENDED BY HOST"), col = COL_ORANGE, size = 1.6 } } end,
     -- §85 用户："从 AI 切换到真人时要给一个提示，XXXX 加入你的房间，AI 对战已关闭"。名字 = 对方状态包的 nm=（没有就不写名字；
     -- 联机程序限 24 字。clipText 定义在后面，这里用不了——lint_order 会报）
     ["真人玩家加入"] = function()
@@ -860,13 +922,13 @@ local TOAST_OF = {
             head = nm and string.format(T("%s 加入了你的房间", "%s JOINED YOUR ROOM"), nm) or T("有玩家加入了你的房间", "A PLAYER JOINED YOUR ROOM")
         end
         return { { c = head, col = COL_GREEN, size = 1.6 },
-                 { c = T("AI 对战已关闭，两边按 F1 准备开打", "AI BATTLE CLOSED - BOTH PRESS F1 TO FIGHT"), col = COL_LABEL } } end,
+                 { c = T("AI 对战已结束，双方按 F1 准备", "AI BATTLE CLOSED - BOTH PRESS F1 TO FIGHT"), col = COL_LABEL } } end,
     -- §85 用户："XXXX 已离开房间。AI 对战已重新开始"
     ["真人玩家离开"] = function()
         local nm = NET.swapName
         return { { c = nm and string.format(T("%s 已离开房间", "%s LEFT THE ROOM"), nm) or T("对方已离开房间", "THE PLAYER LEFT THE ROOM"),
                    col = COL_ORANGE, size = 1.6 },
-                 { c = T("AI 对战已重新开始，按 F1 准备开打", "AI BATTLE RESTARTED - PRESS F1 TO FIGHT"), col = COL_LABEL } } end,
+                 { c = T("AI 对战已重新开始，按 F1 准备", "AI BATTLE RESTARTED - PRESS F1 TO FIGHT"), col = COL_LABEL } } end,
 
 }
 
@@ -1288,7 +1350,7 @@ end
 -- §180 禁用武器 / 影之武装的开局关卡（WBAN 段在房间设置那里）。屏幕提示 = 一条橙字 + 一行灰字
 function WBAN.toast(msg, tn)
     MATCH.toast = { rows = { { c = T(msg[1], msg[2]), col = COL_ORANGE, size = 1.3 },
-                             { c = T("房间设置禁用了这些武器 / 影之武装", "BANNED BY THE ROOM RULES (PANEL -> ROOM SETTINGS)"), col = COL_GRAY } },
+                             { c = T("房间规则禁用以下武器 / 影之武装", "BANNED BY THE ROOM RULES (PANEL -> ROOM SETTINGS)"), col = COL_GRAY } },
                     till = tn + TOAST_SEC }
 end
 -- 主机开局前（F1 准备、startMatchNow——两边都准备好的自动开局也走它）：先查自己，再复核对方状态包的 wpn= / edg=（以主机为准，
@@ -1336,18 +1398,18 @@ function WBAN.gateMulti(parts, getSide, getName, skipSelf)
                     local kn = WBAN.KIND_NAME[kind]
                     local l = lists[kind]
                     if l == nil then
-                        local m = string.format("%s 版本太旧、没上报%s（房间禁用了%s，不能开局）", peerName, kn[1], kn[1])
+                        local m = string.format("%s 版本过低，无法核对%s（房间禁用部分%s），无法开局", peerName, kn[1], kn[1])
                         out("!! 不能开局：%s", m)
                         return false, m
                     end
                     if l == false then
-                        local m = string.format("%s 读不到装着的%s（房间禁用了%s，不能开局）", peerName, kn[1], kn[1])
+                        local m = string.format("%s 的%s信息缺失（房间禁用部分%s），无法开局", peerName, kn[1], kn[1])
                         out("!! 不能开局：%s", m)
                         return false, m
                     end
                     local hit = WBAN.hitsOf(kind, l, ban)
                     if hit then
-                        local m = string.format("%s 装着禁用%s %s，换掉再开局", peerName, kn[1], hit[1])
+                        local m = string.format("%s 携带禁用%s %s，更换后方可开局", peerName, kn[1], hit[1])
                         out("!! 不能开局：%s", m)
                         return false, m
                     end
@@ -1375,11 +1437,11 @@ REL.on.wban = function(rest)       -- §180 客机：主机复核没通过（结
     local kn = WBAN.KIND_NAME[k or ""] or WBAN.KIND_NAME.wpnban
     local msg
     if code == "hit" then
-        msg = { "你装着禁用" .. kn[1] .. " " .. zh .. "，换掉再准备", "YOU HAVE A BANNED " .. kn[2] .. " EQUIPPED (" .. en .. ") - SWAP IT OUT, THEN GET READY" }
+        msg = { "禁用" .. kn[1] .. " " .. zh .. " · 请更换", "BANNED " .. kn[2] .. ": " .. en .. " · SWAP IT" }
     elseif code == "host" then
-        msg = { "主机装着禁用" .. kn[1] .. " " .. zh .. "，等主机换掉", "THE HOST HAS A BANNED " .. kn[2] .. " (" .. en .. ")" }
+        msg = { "房主携带禁用" .. kn[1] .. " " .. zh .. "，等待房主更换", "THE HOST HAS A BANNED " .. kn[2] .. " (" .. en .. ")" }
     else
-        msg = { "主机收不到你装着的" .. kn[1] .. "（读不到配装），不能开局", "THE HOST CAN'T SEE YOUR " .. kn[2] .. "S - CAN'T START" }
+        msg = { "房主未收到你的" .. kn[1] .. "信息，无法开局", "THE HOST CAN'T SEE YOUR " .. kn[2] .. "S - CAN'T START" }
     end
     out("!! 主机拒绝开局：%s", msg[1])
     MATCH.ready = false

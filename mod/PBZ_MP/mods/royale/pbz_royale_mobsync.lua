@@ -898,9 +898,11 @@ function MS.onMessage(from, op, data)
                 local s = { x = int(f[2], -10000000, 10000000), y = int(f[3], -10000000, 10000000), z = int(f[4], -10000000, 10000000),
                             yaw = int(f[5], -360, 360), actSeq = int(f[6], 0, 2147483647), act = int(f[7], 0, 4096), abil = int(f[8], 0, 4096),
                             target = int(f[9], 0, 2147483647), frac = int(f[10], 0, MS.FRAC) }
-                if s.x and s.y and s.z and s.yaw and s.actSeq and s.act and s.abil and s.target and s.frac then
+                if d.st and d.st.vx and t() - d.st.at < 1.0 and s.frac then      -- 12-25 位置包正在来：这条走可靠通道、可能是晚到的旧位置，只要血量
+                    d.heardAt, d.frac = t(), s.frac
+                elseif s.x and s.y and s.z and s.yaw and s.actSeq and s.act and s.abil and s.target and s.frac then
                     local names = BOX__.nameIn[from] or {}
-                    s.actPath = s.act > 0 and names[s.act] or ""
+                    s.actPath = s.act == 0 and "" or names[s.act]      -- 名字还没到 = nil：先不动，等下一包
                     s.abilPath = s.abil > 0 and names[s.abil] or ""
                     s.at = t()
                     d.x, d.y, d.z, d.yaw, d.st, d.heardAt = s.x, s.y, s.z, s.yaw, s, t()

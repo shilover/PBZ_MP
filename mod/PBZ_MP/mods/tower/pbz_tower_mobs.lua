@@ -7,7 +7,7 @@
 -- 每层的名单各台按种子自己算（pbz_tower_rules），线上只有编号
 --
 -- M = require("pbz_tower_mobs")(o)，o：G、R、engine()、out、now
---   isHost() / myPid() / targets() → { {pid, a}… } 能打的人 / actorOf(pid) / pidOf(actor) / others() → 房里还有没有别的参赛者
+--   isHost() / myPid() / targets() → { {pid, a}… } 能打的人 / actorOf(pid) / pidOf(actor) / others() → 房里还有没有别的参赛者 / watched() → 房里有没有观众
 --   send(op, data) / dmgMul(子弹短名, 来源) → 我这一下乘多少 / onKill(d, 谁) / onSpawnFail(d)
 return function(o)
 local G, R = o.G, o.R
@@ -19,6 +19,8 @@ local M = {
     FOCUS_SEC = 1.0, CHASE_SEC = 1.5, CHASE_FAR = 1200.0,
     ST_SEC = 0.2, REP_SEC = 0.1, KEEP_SEC = 1.0, PER_PACKET = 10,
     IMMUNE_SEC = 30.0, STALL_SEC = 60.0,
+    HOME_R = 1700.0,      -- 灭法之法绕着场地中心飞的半径（原版 2500，场地才 2400）
+    STRAY_R = 3400.0, STRAY_UP = 500.0, STRAY_SEC = 20.0, STRAY_NEAR = 1500.0,  -- 离中心多远 / 离地多高 / 隐身，连着这么久就放回来（空中连招实测滞空 14 秒）；站在地上、人就在这么近 = 在打，不算（入口楼梯那边 36 米也能走）
     CORPSE_SEC = 5.0, MINE_SEC = 8.0, PRELOAD_GAP = 0.3,
     ARENA = { x = 3454.0, y = 287226.0, z = 1999326.0, r = 2400.0 },
     tough = 1,      -- 束缚"伤害"：我们打出的伤害 ×25% = 怪的血 ×4（两台一样）。不改自己的攻击力：分身、跳伤、固定伤害的招不看攻击力，会漏
@@ -74,20 +76,29 @@ function M.forget()      -- 换了世界：旧对象一个都不碰，只扔记�
 end
 function M.stop()
     M.clear("结束")
-    M.queue, names, nameN, nameIn, M.floor = {}, {}, 0, {}, 0
+    M.queue, names, nameN, nameIn, M.floor, M.poseOut = {}, {}, 0, {}, 0, nil
     pcall(function() E().releaseClasses() end)
 end
 -- 一层打完：场地里剩下的召唤物（驯犬客的狗、操偶师的人偶…）和关卡自带的怪一起收掉；玩家自己的分身（类名带 Hun）不碰
-function M.sweep(why)
-    local keep, n = {}, 0
-    for _, d in ipairs(M.defs) do if d.full then keep[d.full] = true end end
-    for _, c in ipairs(M.corpses) do if c.full then keep[c.full] = true end end
+-- 场地附近现在有哪些怪（名字）：观众用的是自己的存档，本来就在那的不能收
+local function around()
+    local t = {}
     for _, a in ipairs(o.npcs and o.npcs() or {}) do
         local okC, cn = pcall(function() return a:GetClass():GetFName():ToString() end)
         if okC and type(cn) == "string" and cn:find("^BP_Monster_") and not cn:find("Hun", 1, true) and valid(a) then
             local l, f = loc(a), full(a)
-            if l and f and not keep[f] and d2(l, A.x, A.y) < 8000 and math.abs(l.Z - A.z) < 5000 and pcall(function() a:K2_DestroyActor() end) then n = n + 1 end
+            if l and f and d2(l, A.x, A.y) < 8000 and math.abs(l.Z - A.z) < 5000 then t[f] = a end
         end
+    end
+    return t
+end
+function M.natives() local t = {}; for f in pairs(around()) do t[f] = true end; return t end
+function M.sweep(why, spare)
+    local keep, n = {}, 0
+    for _, d in ipairs(M.defs) do if d.full then keep[d.full] = true end end
+    for _, c in ipairs(M.corpses) do if c.full then keep[c.full] = true end end
+    for f, a in pairs(around()) do
+        if not keep[f] and not (spare and spare[f]) and pcall(function() a:K2_DestroyActor() end) then n = n + 1 end
     end
     if n > 0 then out("登楼（怪）：收掉场地里剩的 %d 只召唤物（%s）", n, tostring(why)) end
     return n
@@ -161,7 +172,8 @@ local function place(d, pos, yaw, replica)
     pcall(e.setFaction, a, "Faction.Enemy")
     d.a, d.full, d.at, d.role = a, full(a), now(), replica and "rep" or "own"
     d.h, d.leveled, d.grounded, d.fought, d.want, d.hp, d.sample, d.wire = { actor = a }, nil, nil, nil, nil, nil, nil, nil
-    d.mount, d.rideEnd, d.rideOk, d.stSeen = nil, nil, nil, nil
+    d.mount, d.rideEnd, d.rideOk, d.stSeen, d.mgAt = nil, nil, nil, nil, nil
+    d.homed, d.home, d.strayAt, d.strayFrac = nil, nil, nil, nil
     if (tonumber(ms) or 0) > 100 then out("登楼（怪）：%s 现读蓝图 %.0f 毫秒（没提前读到）", tostring(d.rec.name), ms) end
     return true
 end
@@ -313,6 +325,7 @@ local function rideStep(d, tn)
     local m = G.mountOf(d.a)
     if m then
         d.mount = true
+        if d.kind ~= "boss" and E().mountGround and tn - d.at < E().MOUNT_GROUND and tn - (d.mgAt or -1e9) >= 0.5 then d.mgAt = tn; pcall(E().mountGround, d.a) end
         if not d.rideOk and tn - d.at >= 3.0 then d.rideOk = true; out("登楼（骑马）：%s 出来 3 秒了，还骑着", tostring(d.rec.name)) end
     elseif d.mount then
         d.rideEnd = true
@@ -320,19 +333,55 @@ local function rideStep(d, tn)
             d.frac < 0.9999 and "挨过打" or "!! 还没挨打")
     end
 end
+-- 刷怪点写成场地中心，灭法之法绕着它飞的半径收进场地（为什么见基础包 LO.spawnHome）
+local function homeStep(d, tn)
+    local f = G.LO and G.LO.spawnHome
+    if d.homed or not f then return end
+    d.home = d.home or {}
+    local note, err = f(d.home, d.a, d.rec.path, { X = A.x, Y = A.y, Z = A.z }, M.HOME_R, tn)
+    d.homed = d.home.homed
+    if note then out("%s登楼（怪）：%s %s", err and "!! " or "", tostring(d.rec.name), note) end
+end
 -- 拉回场地：骑着马的连马一起搬，只搬人会从马上掉下来
 local function haul(d)
     local a = G.mountOf and G.mountOf(d.a) or d.a
     pcall(function() a:K2_SetActorLocation({ X = A.x, Y = A.y, Z = A.z + 200 }, false, {}, true) end)
 end
+-- 放回来：只挪位置，飞到一半的那套动作还接着走（隐身、不受阻挡、悬空都还在）→ 先收招停 AI，再恢复显形 / 碰撞 / 下落，重新开 AI
+local function reset(d)
+    local a = d.a
+    if G.mountOf and G.mountOf(a) then return haul(d) end
+    pcall(function() if G.aiStop then G.aiStop(a, "PBZ tower reset") end end)
+    pcall(function() G.cancelAbilities(a, E().notResident) end)
+    pcall(function() if G.cutMontage then G.cutMontage(a) end end)
+    haul(d)
+    local ok, err = pcall(E().mobWake, a, { x = A.x, y = A.y, z = A.z + 200 }, 0, false)
+    if not ok then out("!! 登楼（怪）：%s 放回来时出错：%s", tostring(d.rec.name), tostring(err)) end
+    d.focusAt, d.grounded, d.strayAt = nil, nil, nil
+end
+-- 保险：在场外、半空或者隐着身，连着 STRAY_SEC 秒都没回来、也没人打到它
+local function strayStep(d, l, tn)
+    if d.kind ~= "boss" and d.kind ~= "comp" then return false end
+    local r, up, hid = d2(l, A.x, A.y), l.Z - A.z, false
+    pcall(function() hid = d.a.bHidden == true end)
+    local _, far = nearest(l)
+    if not (r > M.STRAY_R and (far or 1e9) > M.STRAY_NEAR or up > M.STRAY_UP or hid) or d.strayFrac ~= d.frac then d.strayAt, d.strayFrac = nil, d.frac; return false end
+    d.strayAt = d.strayAt or tn
+    if tn - d.strayAt < M.STRAY_SEC then return false end
+    out("!! 登楼（怪）：%s %.0f 秒没回到场上（离中心 %.0f 米、高 %.0f 米%s），放回场地中间", tostring(d.rec.name), tn - d.strayAt, r / 100, up / 100, hid and "、隐身" or "")
+    reset(d)
+    return true
+end
 local function drive(d, tn)
     local e, l = E(), loc(d.a)
     if not l then return end
+    homeStep(d, tn)
     if tn - d.at > 2 and (d2(l, A.x, A.y) > M.OUT_R or l.Z < A.z - M.OUT_Z) then
-        out("!! 登楼（怪）：%s 出场了（离中心 %.0f 米），拉回中心", tostring(d.rec.name), d2(l, A.x, A.y) / 100)
-        haul(d)
+        out("!! 登楼（怪）：%s 出场了（离中心 %.0f 米、高 %.0f 米），拉回中心", tostring(d.rec.name), d2(l, A.x, A.y) / 100, (l.Z - A.z) / 100)
+        if d.kind == "boss" or d.kind == "comp" then reset(d) else haul(d) end
         return
     end
+    if strayStep(d, l, tn) then return end
     if tn - (d.focusAt or -1e9) < M.FOCUS_SEC then return end
     d.focusAt = tn
     local t, far = nearest(l)
@@ -357,17 +406,19 @@ local function nameIdx(path)
     return names[path]
 end
 local function sendState(tn)
-    if tn - lastSt < M.ST_SEC or not o.others() then return end
+    if tn - lastSt < M.ST_SEC or not (o.others() or o.watched and o.watched()) then return end
     lastSt = tn
     local list = {}
     for _, d in ipairs(M.defs) do
         if d.state == "live" and d.a and d.leveled then
-            local ok, s = pcall(E().mobSample, d.a, d.sample, o.pidOf, false)
+            local fast = d.poseAt and tn - d.poseAt < 0.3
+            local ok, s = true, fast and d.sample or nil
+            if not s then ok, s = pcall(E().mobSample, d.a, d.sample, o.pidOf, false) end
             if ok and s then
                 d.sample = s
                 local w = d.wire
-                if not w or tn - d.wireAt >= M.KEEP_SEC or s.actSeq ~= w.actSeq or s.target ~= w.target or math.abs(d.frac - w.frac) > 0.0005
-                    or (s.x - w.x) ^ 2 + (s.y - w.y) ^ 2 + (s.z - w.z) ^ 2 >= 100 or math.abs(s.yaw - w.yaw) >= 3 then
+                if not w or tn - d.wireAt >= M.KEEP_SEC or math.abs(d.frac - w.frac) > 0.0005      -- 有位置包时这条只管血量和每秒一次的保底
+                    or not (fast and M.poseAll()) and (s.actSeq ~= w.actSeq or s.target ~= w.target or (s.x - w.x) ^ 2 + (s.y - w.y) ^ 2 + (s.z - w.z) ^ 2 >= 100 or math.abs(s.yaw - w.yaw) >= 3) then
                     list[#list + 1] = string.format("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", d.id, r0(s.x), r0(s.y), r0(s.z), r0(s.yaw), s.actSeq,
                         nameIdx(s.act), nameIdx(s.abil), s.target or 0, r0(d.frac * 10000))
                     d.wire, d.wireAt = { x = s.x, y = s.y, z = s.z, yaw = s.yaw, actSeq = s.actSeq, target = s.target, frac = d.frac }, tn
@@ -380,6 +431,63 @@ local function sendState(tn)
         o.send("M", M.floor .. ";" .. table.concat(list, ";", i, math.min(#list, i + M.PER_PACKET - 1)) .. ";" .. serial)
     end
 end
+-- 12-25 位置包（引擎 E.poseItem / poseRead）：约 15 次/秒，经状态包发，丢了下一包补
+local peers, poseBoxes, poseSerial, lastPose = {}, {}, 0, -1e9
+function M.posePeer(pid) peers[pid] = now() end
+function M.poseAll()
+    for _, pid in ipairs(o.members and o.members() or {}) do if now() - (peers[pid] or -1e9) > 10 then return false end end
+    return true
+end
+function M.poseStep()
+    local e, tn = E(), now()
+    if tn - lastPose < e.POSE.SEC - 0.004 then return end
+    if o.isSendFrame and not M.poseYield and o.isSendFrame() then M.poseYield = true; return end
+    M.poseYield, lastPose = nil, tn
+    local list = {}
+    if o.others() or o.watched and o.watched() then
+        for _, d in ipairs(M.defs) do
+            if #list >= e.POSE.MAX then break end
+            if d.state == "live" and d.a and d.leveled and d.role == "own" and valid(d.a) then
+                local s = e.mobSample(d.a, d.sample, o.pidOf, false)
+                if s then
+                    d.sample, d.poseAt, d.poseW = s, tn, d.poseW or {}
+                    if e.poseChanged(d.poseW, s, tn) then list[#list + 1] = e.poseItem(d.id, s, nameIdx(s.act), nameIdx(s.abil), s.hx and nameIdx(s.hact) or 0) end
+                end
+            end
+        end
+    end
+    if #list == 0 then M.poseOut = nil; return end
+    poseSerial = poseSerial + 1
+    M.poseOut = poseSerial .. "," .. o.poseKey() .. ";" .. table.concat(list, ";")
+end
+function M.poseWire() return o.isHost() and #M.defs > 0 and M.poseOut or nil end
+function M.poseRecv(data, from)
+    if o.isHost() or not E() or not E().poseRead then return end
+    from = from or 0      -- 序号按发的人分开记：换了房主，新房主从 1 数起
+    poseBoxes[from] = poseBoxes[from] or {}
+    for _, s in ipairs(E().poseRead(data, o.poseKey(), poseBoxes[from]) or {}) do
+        local d = M.defs[s.id]
+        if d and d.state == "live" and d.st and d.poseFloor == M.floor then      -- 这一层的先由可靠通道报过一次，免得上一层的晚包认错怪
+            s.act = s.act == 0 and "" or nameIn[s.act]
+            s.abil = s.abil > 0 and nameIn[s.abil] or nil
+            s.hpath = s.hact and (s.hact == 0 and "" or nameIn[s.hact])
+            d.st, d.stAt, d.poseGot = s, now(), now()
+            if d.a and d.h and d.h.follow then d.stSeen = s; E().followTo(d.h, s) end
+        end
+    end
+end
+local function poseLoop()
+    local e = E()
+    if M.posing or not (e and e.poseItem and o.poseKey) then return end
+    local L = o.LOOP or rawget(_G, "LOOP")
+    if not L then M.posing = true; M.poseStep(); M.posing = nil; return end
+    M.posing = true
+    if not L.start("tower.pose", function()
+        if #M.defs > 0 and o.isHost() and E() then return true end
+        M.posing, M.poseOut = nil, nil
+        return false
+    end, M.poseStep, { travel = "skip", err = function(x) if not M.poseErr then M.poseErr = true; out("!! 登楼（怪）：位置包出错：%s", tostring(x)) end end }) then M.posing = nil end
+end
 function M.onState(data)      -- 队友收房主的怪
     local f = tonumber(data:match("^(%d+);"))
     if f ~= M.floor or o.isHost() then return end
@@ -388,7 +496,8 @@ function M.onState(data)      -- 队友收房主的怪
         for x in item:gmatch("%-?%d+") do v[#v + 1] = tonumber(x) end
         local d = #v == 10 and M.defs[v[1]] or nil
         if d and d.state ~= "dead" then
-            d.st = { x = v[2], y = v[3], z = v[4], yaw = v[5], actSeq = v[6], act = nameIn[v[7]], abil = nameIn[v[8]], target = v[9] }
+            d.poseFloor = M.floor
+            if now() - (d.poseGot or -1e9) >= 1.0 then d.st = { x = v[2], y = v[3], z = v[4], yaw = v[5], actSeq = v[6], act = v[7] == 0 and "" or nameIn[v[7]], abil = nameIn[v[8]], target = v[9] } end      -- 位置包正在来：这条只要血量
             d.state, d.stAt = "live", now()
             local fr = v[10] / 10000
             if not hitQ[d.id] and now() - (d.sentAt or -1e9) > 0.4 or fr < d.frac then d.frac = fr end      -- 我刚报出去的那几下房主还没算进来，先不听高的
@@ -440,7 +549,7 @@ local function replicaStep(d, tn)
         d.h.follow = true
         if d.stSeen ~= s then d.stSeen = s; E().followTo(d.h, s) end
     end
-    local ok, r, why = pcall(E().mobApply, d.a, { x = cur.x, y = cur.y, z = cur.z, yaw = s.yaw, actSeq = s.actSeq, act = s.act, abil = s.abil }, d.h,
+    local ok, r, why = pcall(E().mobApply, d.a, { x = cur.x, y = cur.y, z = cur.z, yaw = s.yaw, actSeq = s.actSeq, act = s.act, abil = s.abil, age = s.age }, d.h,
         s.target and s.target > 0 and o.actorOf(s.target) or nil)
     if not (ok and r) and not d.applyErr then d.applyErr = true; out("!! 登楼（怪）：%s 的替身摆不上：%s", tostring(d.rec.name), tostring(ok and why or r)) end
 end
@@ -464,6 +573,12 @@ local function followAll()
     local e = E()
     for _, d in ipairs(M.defs) do
         if d.a and d.role == "rep" and d.state == "live" and d.h.follow then
+            local s = d.st
+            if s and s.vx and s.actSeq ~= d.h.appliedSeq and e.mobAct then      -- 新招下一帧就放
+                local t = s.target > 0 and o.actorOf(s.target) or nil
+                if t then pcall(e.mobFocus, d.a, t) end
+                pcall(e.mobAct, d.a, s, d.h)
+            end
             local ok, err = pcall(e.followStep, d.a, d.h)
             if not ok and not followErr then followErr = true; out("!! 登楼（怪）：替身每帧跟随出错：%s", tostring(err)) end
         end
@@ -528,7 +643,7 @@ function M.step(tn)
         end
         if rep and d.state == "live" then replicaStep(d, tn) end
     end
-    if host then sendState(tn) else sendHits(tn); followLoop() end
+    if host then sendState(tn); poseLoop() else sendHits(tn); followLoop() end
 end
 return M
 end

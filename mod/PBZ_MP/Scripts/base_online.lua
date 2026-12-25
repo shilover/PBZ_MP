@@ -40,12 +40,15 @@ ONLINE = {
         { "来打里武林·六十六天吗", "HIDDEN WULIN: 66 DAYS?" }, { "来打里武林·收集吗", "HIDDEN WULIN: COLLECT?" },
         { "来打单局淘汰吗", "ELIMINATION?" }, { "来打积分赛吗", "SCORE ATTACK?" },
         { "好", "OK" }, { "不了", "NO" }, { "换个模式吧", "ANOTHER MODE?" },
-        { "我开房", "I'LL HOST" }, { "已邀请你，看面板", "INVITED YOU, CHECK THE PANEL" }, { "稍等", "WAIT A SEC" },
+        { "我开房", "I'LL HOST" }, { "已邀请你，请查看面板", "INVITED YOU, CHECK THE PANEL" }, { "稍等", "WAIT A SEC" },
     },
     saySeen = {}, sayAt = {},
     -- 12-21 联机大厅 = 西谷上空三面魔偶那片独立场地（从圣母像裂隙进；空气墙 BP_FogDoor_C_UAID_60CF848099092CEE02 的位置）。
     -- 不在这里时页面多一个"前往联机大厅"，走游戏传送（MAPGO.goToPeer，同"前往房主所在地图"：会先自动存档、对局中不行）
-    HUB = { level = "PBZ_Xigu_WP", X = 4253.0, Y = 289773.0, Z = 1999306.0, R = 6000.0, ZR = 5000.0, SPREAD = 300.0 },
+    HUB = { level = "PBZ_Xigu_WP", X = 4253.0, Y = 289773.0, Z = 1999426.0, R = 6000.0, ZR = 5000.0,
+        -- 落点只用实际传过、站住了的几处（12-22 ~ 12-24 日志）。以前是中心 ±3 米随机：12-24 随到 (4051, 290059)（栏杆 / 灯柱边），
+        -- 游戏在那儿生不出角色，画面一片白；位置又写进了自动存档，之后每次"继续游戏"都进虚空。加新点要先在游戏里传过
+        SPOTS = { { 4002, 289764 }, { 4033, 289494 }, { 4115, 289620 }, { 4125, 289738 }, { 4172, 289619 }, { 4183, 289879 }, { 4305, 289892 } } },
     -- 12-22 那片场地走不出去（用户："在这个地图里出不去了，需要一个传送出去的按钮"）：在大厅里那一行变成"传送出联机大厅"，回到来之前的位置
     -- （去的时候记在本机偏好 hub_back 里，重开游戏也在）。没记录（存档本来就停在大厅里）就去西谷第一口钟的传送落点（DT_BellData NLES_001）
     HUB_EXIT = { level = "PBZ_Xigu_WP", X = 4971.7, Y = 280453.5, Z = -32510.2, yaw = 90.8 },
@@ -82,9 +85,9 @@ end
 -- 为什么不能发（空 = 能发）
 function ONLINE.blocked(lb)
     if not ONLINE.on then return "off" end
-    if not (PIPE and PIPE.on) then return T("联机程序没连上", "helper not connected") end
-    if CONSENT and CONSENT.has and not CONSENT.has("online") then return T("还没同意", "not agreed yet") end
-    if (lb.srv or "") == "" then return T("没填大厅服务器", "no lobby server set") end
+    if not (PIPE and PIPE.on) then return T("联机程序未连接", "helper not connected") end
+    if CONSENT and CONSENT.has and not CONSENT.has("online") then return T("尚未同意条款", "not agreed yet") end
+    if (lb.srv or "") == "" then return T("未设置大厅服务器", "no lobby server set") end
     if lb.safe == "1" then return T("仅本地模式", "local-only mode") end
     if (tonumber(rawget(_G, "PBZ_TRAVEL_UNTIL")) or 0) > os.time() then return T("加载中", "loading") end
     return ""
@@ -101,7 +104,7 @@ function ONLINE.toggle()
     if (lobby().srv or "") == "" then
         -- 12-22 用户：附近也给"填服务器 / 一键默认"窗口，填好接着打开
         if SRV and SRV.open then SRV.open(function() ONLINE.toggle() end, { "附近", "NEARBY" }); return nil end
-        return T("「附近」要先在系统设置里填大厅服务器", "SET A LOBBY SERVER IN SYSTEM SETTINGS FIRST")
+        return T("请先在系统设置中设置大厅服务器", "SET A LOBBY SERVER IN SYSTEM SETTINGS FIRST")
     end
     local function turnOn()
         ONLINE.on = true
@@ -111,7 +114,7 @@ function ONLINE.toggle()
     if CONSENT and CONSENT.ask then
         if not CONSENT.ask(CONSENT.stale and CONSENT.stale() or "online", turnOn) then return nil end     -- 翻到确认页，同意后开
     else turnOn() end
-    return T("附近：开（没在房间里时显示附近也开着的玩家）", "NEARBY: ON (NEARBY PLAYERS SHOW WHEN YOU ARE NOT IN A ROOM)")
+    return T("附近：开（未在房间时，显示同样开启的邻近玩家）", "NEARBY: ON (NEARBY PLAYERS SHOW WHEN YOU ARE NOT IN A ROOM)")
 end
 
 -- 标题栏按钮的文字（开 / 关 + 附近几人 / 暂停）；有没处理的邀请时带个数
@@ -137,9 +140,9 @@ end
 -- 现在这间房能不能拿来邀请：返回 房间号 或 nil, 原因
 function ONLINE.roomForInvite(lb)
     if (lb.role or "none") == "none" then return nil, "none" end
-    if lb.mode ~= "server" then return nil, T("现在的房间不在服务器大厅，不能邀请（换成服务器大厅再开房）", "THIS ROOM IS NOT ON THE LOBBY SERVER, SO NO INVITES") end
-    if lb.mp ~= "1" then return nil, T("旧版 1v1 / 本地 AI 的房间不能邀请（开一间多人房）", "OLD 1V1 / LOCAL AI ROOMS CANNOT INVITE") end
-    if (lb.room or "") == "" then return nil, T("房间号还没下来，稍等再点", "NO ROOM NUMBER YET, TRY AGAIN SHORTLY") end
+    if lb.mode ~= "server" then return nil, T("当前房间不在服务器大厅，无法邀请（请改用服务器大厅创建）", "THIS ROOM IS NOT ON THE LOBBY SERVER, SO NO INVITES") end
+    if lb.mp ~= "1" then return nil, T("旧版 1v1 与本地 AI 房间无法邀请（请创建多人房间）", "OLD 1V1 / LOCAL AI ROOMS CANNOT INVITE") end
+    if (lb.room or "") == "" then return nil, T("房间号生成中，请稍候", "NO ROOM NUMBER YET, TRY AGAIN SHORTLY") end
     return lb.room
 end
 
@@ -159,10 +162,10 @@ end
 
 function ONLINE.inviteSelected()
     local ids = selIds()
-    if #ids == 0 then return T("先在列表里点选要邀请的人", "PICK PEOPLE IN THE LIST FIRST") end
+    if #ids == 0 then return T("请先选择要邀请的玩家", "PICK PEOPLE IN THE LIST FIRST") end
     local lb = lobby()
     local room, why = ONLINE.roomForInvite(lb)
-    if room then sendInvite(room, ids, lb); return string.format(T("已向 %d 人发出邀请", "INVITED %d"), #ids) end
+    if room then sendInvite(room, ids, lb); return string.format(T("已向 %d 名玩家发出邀请", "INVITED %d"), #ids) end
     if why ~= "none" then return why end
     -- 没在房间里：换到服务器大厅、开一间多人房，房间号下来再发（tick 里等）
     if lb.mode ~= "server" then cmd("mode", "mode=server\n") end
@@ -172,7 +175,7 @@ function ONLINE.inviteSelected()
     cmd("mphost", "n=" .. tostring(n) .. "\n")
     ONLINE.pendHost = { ids = ids, at = now() }
     out("在线模式：为了邀请 %d 人开房（%d 人房）", #ids, n)
-    return T("正在开房，房间号下来后自动发邀请", "OPENING A ROOM; INVITES GO OUT WHEN IT IS READY")
+    return T("正在创建房间，完成后自动发出邀请", "OPENING A ROOM; INVITES GO OUT WHEN IT IS READY")
 end
 
 function ONLINE.accept(inv)
@@ -230,46 +233,54 @@ function ONLINE.backPoint()
     return { level = lv, X = tonumber(x), Y = tonumber(y), Z = tonumber(z), yaw = tonumber(yaw) }
 end
 
+-- 12-24 双开实测：在房间里点前往 / 离开都失败，"血量还锁着"（房间没开打时一直给自己锁血）→ 走之前让多人房先撤掉
+local function unlockRoom()
+    local mp = BASEHOOK and BASEHOOK.mp
+    if mp and mp.unlockIdle then pcall(mp.unlockIdle, "传送前撤锁血（游戏会自动存档）") end
+end
 function ONLINE.goHub()
-    if not (MAPGO and MAPGO.goToPeer) then return T("这个版本不能传送", "TRAVEL NOT AVAILABLE") end
+    if not (MAPGO and MAPGO.goToPeer) then return T("当前版本不支持传送", "TRAVEL NOT AVAILABLE") end
     local h = ONLINE.HUB
     local p1 = getP1()
     local okW, w = pcall(function() return p1:GetWorld():GetFName():ToString() end)
     local same = okW and w == h.level
-    -- 落点 = 大厅点 ±SPREAD 随机，再由 goToPeer 往右挪 1.5 米，几个人同时去不叠在一起
-    local a, r = math.random() * math.pi * 2, math.random() * h.SPREAD
-    local pos = { X = h.X + math.cos(a) * r, Y = h.Y + math.sin(a) * r, Z = h.Z }
+    -- 几处落点随机挑一处，几个人同时去少叠在一起。goToPeer 会按 LAND_SIDE 往右挪，这里先往左挪回来（同 leaveHub）
+    local s, yaw = h.SPOTS[math.random(#h.SPOTS)], math.random() * 360.0
+    local r, side = math.rad(yaw + 90.0), MAPGO.LAND_SIDE or 150.0
+    local pos = { X = s[1] - math.cos(r) * side, Y = s[2] - math.sin(r) * side, Z = h.Z }
     local from = ONLINE.atHub() == false and ONLINE.herePoint() or nil
-    local ok, why = MAPGO.goToPeer(h.level, pos, math.random() * 360.0, same)
+    unlockRoom()
+    local ok, why = MAPGO.goToPeer(h.level, pos, yaw, same)
     if ok and PREF and PREF.set then        -- 没读到来时的位置就清掉旧的，离开时走默认出口
         PREF.set("hub_back", from and string.format("%s,%.1f,%.1f,%.1f,%.1f", from.level, from.X, from.Y, from.Z, from.yaw) or "0")
     end
     out("在线模式：前往联机大厅 %s%s", ok and "（游戏传送中）" or "失败：", ok and "" or tostring(why))
     if ok then
         if NETUI then NETUI.page, NETUI.sel = "main", 1 end
-        return T("正在前往联机大厅（会先自动存档）", "GOING TO THE ONLINE HALL (THE GAME SAVES FIRST)")
+        return T("正在前往联机大厅（自动存档）", "GOING TO THE ONLINE HALL (THE GAME SAVES FIRST)")
     end
-    return T("不能前往联机大厅：", "CANNOT GO TO THE ONLINE HALL: ") .. tostring(why)
+    return T("无法前往联机大厅：", "CANNOT GO TO THE ONLINE HALL: ") .. tostring(why)
 end
 
 function ONLINE.leaveHub()
-    if not (MAPGO and MAPGO.goToPeer) then return T("这个版本不能传送", "TRAVEL NOT AVAILABLE") end
+    if not (MAPGO and MAPGO.goToPeer) then return T("当前版本不支持传送", "TRAVEL NOT AVAILABLE") end
     local b = ONLINE.backPoint()
     local e = b or ONLINE.HUB_EXIT
     local p1 = getP1()
     local okW, w = pcall(function() return p1:GetWorld():GetFName():ToString() end)
-    -- goToPeer 会往右挪 1.5 米（给房主让位），这里先往左挪回来，正好落在原来站的地方
+    -- goToPeer 会按 LAND_SIDE 往右挪（现在是 0），这里先往左挪回来，正好落在原来站的地方
     local r, side = math.rad(e.yaw + 90.0), MAPGO.LAND_SIDE or 150.0
     local pos = { X = e.X - math.cos(r) * side, Y = e.Y - math.sin(r) * side, Z = e.Z }
+    unlockRoom()
     local ok, why = MAPGO.goToPeer(e.level, pos, e.yaw, okW and w == e.level)
     out("在线模式：离开联机大厅，%s（%s %.0f, %.0f, %.0f）%s", b and "回到来之前的位置" or "没有记录，去默认出口", e.level, e.X, e.Y, e.Z,
         ok and "" or (" 失败：" .. tostring(why)))
     if ok then
         if NETUI then NETUI.page, NETUI.sel = "main", 1 end
-        return b and T("正在回到你来之前的地方（会先自动存档）", "GOING BACK TO WHERE YOU WERE (THE GAME SAVES FIRST)")
-            or T("正在前往悲泣溪谷的铃铛（会先自动存档）", "GOING TO A BELL IN WEEPING CREEK VALLEY (THE GAME SAVES FIRST)")
+        return b and T("正在返回原处（自动存档）", "GOING BACK TO WHERE YOU WERE (THE GAME SAVES FIRST)")
+            or T("正在前往悲泣溪谷的铃铛（自动存档）", "GOING TO A BELL IN WEEPING CREEK VALLEY (THE GAME SAVES FIRST)")
     end
-    return T("不能离开联机大厅：", "CANNOT LEAVE THE ONLINE HALL: ") .. tostring(why)
+    return T("无法离开联机大厅：", "CANNOT LEAVE THE ONLINE HALL: ") .. tostring(why)
 end
 
 -- ---------------------------------------------------------------- 大厅快捷短语
@@ -277,9 +288,9 @@ function ONLINE.phrase(id) local p = ONLINE.PHRASES[id]; return p and T(p[1], p[
 
 -- 能不能发：附近开着、在发、不在房间里
 function ONLINE.canSay()
-    if not ONLINE.on then return false, T("「附近」关着", "NEARBY IS OFF") end
-    if not ONLINE.active then return false, (ONLINE.pause ~= "" and ONLINE.pause) or T("还没连上大厅服务器", "NOT CONNECTED TO THE LOBBY SERVER") end
-    if not ONLINE.show then return false, T("在房间里用房间的快捷语", "IN A ROOM: USE THE ROOM PHRASES") end
+    if not ONLINE.on then return false, T("「附近」未开启", "NEARBY IS OFF") end
+    if not ONLINE.active then return false, (ONLINE.pause ~= "" and ONLINE.pause) or T("尚未连接大厅服务器", "NOT CONNECTED TO THE LOBBY SERVER") end
+    if not ONLINE.show then return false, T("房间内请使用房间快捷语", "IN A ROOM: USE THE ROOM PHRASES") end
     return true
 end
 
@@ -288,10 +299,10 @@ function ONLINE.say(id)
     if not text then return false end
     local ok, why = ONLINE.canSay()
     local function sys(t) if CHAT and CHAT.add then CHAT.add(nil, t, "sys") else flash(t) end end      -- 点完窗口就关了，原因写左下角
-    if not ok then sys(T("发不了：", "CANNOT SEND: ") .. tostring(why)); return false end
+    if not ok then sys(T("无法发送：", "CANNOT SEND: ") .. tostring(why)); return false end
     local fine, keep = true, nil
     if CHAT and CHAT.allow then fine, keep = CHAT.allow(ONLINE.sayAt, now()); ONLINE.sayAt = keep end
-    if not fine then sys(T("发得太快了，歇一下", "TOO FAST, SLOW DOWN")); return false end
+    if not fine then sys(T("发送过于频繁，请稍候", "TOO FAST, SLOW DOWN")); return false end
     local lb = lobby()
     cmd("olsay", string.format("ph=%d\nname=%s\n", id, clean(lb.name)))     -- ph=：id= 是命令自己的编号
     if CHAT and CHAT.add then CHAT.add(T("我（附近）", "ME (NEARBY)"), text, "me", id) end
@@ -338,24 +349,24 @@ function ONLINE.ensurePage()
     end, { "联机 · 邀请", "ONLINE · INVITE" })
     UI.page(ONLINE.PAGE_SAY, function(lb, tn, items, page)
         local ok, why = ONLINE.canSay()
-        if not ok then items[#items + 1] = { label = T("现在发不了：", "CANNOT SEND NOW: ") .. tostring(why), col = COL.gray } end
+        if not ok then items[#items + 1] = { label = T("暂时无法发送：", "CANNOT SEND NOW: ") .. tostring(why), col = COL.gray } end
         for i = 1, #ONLINE.PHRASES do
             items[#items + 1] = { id = "ph", label = i .. ". " .. ONLINE.phrase(i), col = ok and nil or COL.gray, act = function() ONLINE.say(i); if CHAT and CHAT.close then CHAT.close("点了一句") end end }
         end
-        items[#items + 1] = { label = T("（发给附近也开着「附近」的人；只能发这些固定短语）", "(SENT TO NEARBY PLAYERS; FIXED PHRASES ONLY)"), col = COL.gray }
+        items[#items + 1] = { label = T("（邻近玩家可见；仅可发送固定短语）", "(SENT TO NEARBY PLAYERS; FIXED PHRASES ONLY)"), col = COL.gray }
         items[#items + 1] = { label = T("返回", "BACK"), act = page(ONLINE.PAGE), id = "back" }
     end, { "联机 · 附近短语", "ONLINE · NEARBY PHRASES" })
 end
 
 function ONLINE.buildPage(lb, tn, items, page)
     local on = ONLINE.on
-    items[#items + 1] = { label = on and T("显示游戏地图里附近的人：开（点击关掉）", "SHOW PLAYERS NEAR YOU IN GAME: ON (CLICK TO TURN OFF)") or T("显示游戏地图里附近的人：关（点击打开）", "SHOW PLAYERS NEAR YOU IN GAME: OFF (CLICK TO TURN ON)"),
+    items[#items + 1] = { label = on and T("显示地图上的邻近玩家：开（点击关闭）", "SHOW PLAYERS NEAR YOU IN GAME: ON (CLICK TO TURN OFF)") or T("显示地图上的邻近玩家：关（点击开启）", "SHOW PLAYERS NEAR YOU IN GAME: OFF (CLICK TO TURN ON)"),
         col = on and COL.green or nil,
         act = function() local m = ONLINE.toggle(); if m then flash(m) end end }
     if on and ONLINE.pause ~= "" then
         items[#items + 1] = { label = T("（暂停：", "(PAUSED: ") .. ONLINE.pause .. T("）", ")"), col = COL.gray }
     elseif on and not ONLINE.show then
-        items[#items + 1] = { label = T("（在房间里：不显示附近的人，照样能邀请 / 被邀请）", "(IN A ROOM: NOBODY SHOWN, INVITES STILL WORK)"), col = COL.gray }
+        items[#items + 1] = { label = T("（房间中：不显示邻近玩家，仍可收发邀请）", "(IN A ROOM: NOBODY SHOWN, INVITES STILL WORK)"), col = COL.gray }
     end
     -- 联机程序的状态：附近几人 / 几人连不上（打洞不通）/ 隐藏 IP 时只能桥接好友
     -- 只在有额外信息时显示（有人连不上 / 隐藏 IP / 服务器没回应等）；只是人数的话下面"邀请…（附近 N 人）"已经写了（用户 12-21）
@@ -367,39 +378,46 @@ function ONLINE.buildPage(lb, tn, items, page)
     -- 不在联机大厅：前往；在里面：离开（都会自动存档）
     local hub = ONLINE.atHub()
     if hub then
-        items[#items + 1] = { label = T("传送出联机大厅（会先自动存档）", "TELEPORT OUT OF THE ONLINE HALL (THE GAME SAVES FIRST)"), col = COL.green,
+        items[#items + 1] = { label = T("离开联机大厅（自动存档）", "LEAVE THE ONLINE HALL (AUTOSAVES)"), col = COL.green,
             act = function() local m = ONLINE.leaveHub(); if m then flash(m) end end }
     elseif hub == false then
-        items[#items + 1] = { label = T("前往联机大厅（会先自动存档）", "GO TO THE ONLINE HALL (THE GAME SAVES FIRST)"), col = COL.green,
+        items[#items + 1] = { label = T("前往联机大厅（自动存档）", "GO TO THE ONLINE HALL (AUTOSAVES)"), col = COL.green,
             act = function() local m = ONLINE.goHub(); if m then flash(m) end end }
     end
     if on then
-        local n = #ONLINE.nearList()
+        local near = ONLINE.nearList()
+        local n, busy = #near, 0
+        for _, g in ipairs(near) do if g.inRoom then busy = busy + 1 end end
         items[#items + 1] = { label = string.format(T("邀请…（附近 %d 人）", "INVITE... (%d NEARBY)"), n),
             act = function() if NETUI then NETUI.page, NETUI.sel = ONLINE.PAGE_INV, 1 end end }
+        -- 12-24 用户"附近界面看到一个人，地图里没看到他"：在房间里的人（单人开的玩法也算）只列名字、不生成替身，写明白
+        if busy > 0 and ONLINE.show then
+            items[#items + 1] = { id = "busy", col = COL.gray, label = busy == n and string.format(T("（%d 人在房间中，地图上不可见）", "(%d IN A ROOM, NOT SHOWN ON THE MAP)"), busy)
+                or string.format(T("（其中 %d 人在房间中，地图上不可见）", "(%d OF THEM IN A ROOM, NOT SHOWN ON THE MAP)"), busy) }
+        end
         items[#items + 1] = { label = T("快捷短语…", "PHRASES..."),
             act = function() if NETUI then NETUI.page, NETUI.sel = ONLINE.PAGE_SAY, 1 end end }
     end
     -- 收到的邀请
     for _, inv in ipairs(ONLINE.invites) do
         local left = math.max(0, math.floor(ONLINE.INV_KEEP - (tn - inv.at)))
-        items[#items + 1] = { id = "inv", label = string.format(T("%s 邀请你进房间 %s（%d 秒）：加入", "%s INVITES YOU TO ROOM %s (%d S): JOIN"), inv.name, inv.room, left),
+        items[#items + 1] = { id = "inv", label = string.format(T("%s 邀请你加入房间 %s（%d 秒）：加入", "%s INVITES YOU TO ROOM %s (%d S): JOIN"), inv.name, inv.room, left),
             col = COL.green, act = function() ONLINE.accept(inv) end }
         items[#items + 1] = { id = "invno", label = string.format(T("　　拒绝 %s 的邀请", "    DECLINE %s"), inv.name),
             act = function() ONLINE.dropInvite(inv); flash(T("已拒绝", "DECLINED")) end }
     end
-    if ONLINE.pendHost then items[#items + 1] = { label = T("正在开房，房间号下来后自动发邀请…", "OPENING A ROOM..."), col = COL.gray } end
+    if ONLINE.pendHost then items[#items + 1] = { label = T("正在创建房间，完成后自动发出邀请…", "OPENING A ROOM..."), col = COL.gray } end
 end
 
 -- 邀请页：附近的人（按距离，点一下选中 / 取消）+ 开房并邀请 / 邀请进我的房间
 function ONLINE.buildInvPage(lb, tn, items, page)
     if not ONLINE.on then
-        items[#items + 1] = { label = T("「附近」关着，先在上一页打开", "NEARBY IS OFF; TURN IT ON ON THE PREVIOUS PAGE"), col = COL.gray }
+        items[#items + 1] = { label = T("「附近」未开启，请先在上一页开启", "NEARBY IS OFF; TURN IT ON ON THE PREVIOUS PAGE"), col = COL.gray }
         return
     end
     local list = ONLINE.nearList()
     if #list == 0 then
-        items[#items + 1] = { label = T("你在游戏地图里的位置附近，没有也开着「附近」的人", "NOBODY NEAR YOU IN GAME HAS NEARBY ON"), col = COL.gray }
+        items[#items + 1] = { label = T("周围没有同样开启「附近」的玩家", "NOBODY NEAR YOU IN GAME HAS NEARBY ON"), col = COL.gray }
     end
     for _, g in ipairs(list) do
         local picked = ONLINE.sel[g.id] == true
@@ -413,19 +431,19 @@ function ONLINE.buildInvPage(lb, tn, items, page)
     local room, why = ONLINE.roomForInvite(lb)
     local lbl, can
     if room then
-        lbl = n > 0 and string.format(T("邀请选中的 %d 人进我的房间 %s", "INVITE %d TO MY ROOM %s"), n, room)
-                    or string.format(T("邀请进我的房间 %s（先在上面点选，可以多选）", "INVITE TO MY ROOM %s (PICK ABOVE; MULTIPLE OK)"), room)
+        lbl = n > 0 and string.format(T("邀请选中的 %d 人加入房间 %s", "INVITE %d TO MY ROOM %s"), n, room)
+                    or string.format(T("邀请加入房间 %s（请先在上方选择，可多选）", "INVITE TO MY ROOM %s (PICK ABOVE; MULTIPLE OK)"), room)
         can = n > 0
     elseif why == "none" then
         lbl = n > 0 and string.format(T("创建房间并邀请选中的 %d 人", "OPEN A ROOM AND INVITE %d"), n)
-                    or T("创建房间并邀请（先在上面点选，可以多选）", "OPEN A ROOM AND INVITE (PICK ABOVE; MULTIPLE OK)")
+                    or T("创建房间并邀请（请先在上方选择，可多选）", "OPEN A ROOM AND INVITE (PICK ABOVE; MULTIPLE OK)")
         can = n > 0
     else
-        lbl, can = T("现在的房间不能邀请：", "THIS ROOM CANNOT INVITE: ") .. tostring(why), false
+        lbl, can = T("当前房间无法邀请：", "THIS ROOM CANNOT INVITE: ") .. tostring(why), false
     end
     items[#items + 1] = { label = lbl, col = can and COL.green or COL.gray,
         act = function() local m = ONLINE.inviteSelected(); if m then flash(m) end end }
-    if ONLINE.pendHost then items[#items + 1] = { label = T("正在开房，房间号下来后自动发邀请…", "OPENING A ROOM..."), col = COL.gray } end
+    if ONLINE.pendHost then items[#items + 1] = { label = T("正在创建房间，完成后自动发出邀请…", "OPENING A ROOM..."), col = COL.gray } end
 end
 
 -- 列表：编号 / 名字 / 距离 / 在不在房间里，按距离排
@@ -592,6 +610,20 @@ local function placeTag(g, pc, hide)
     G.nameTagPlace(g.tag, pc, (ok and l and not hide) and { X = l.X, Y = l.Y, Z = l.Z + ONLINE.TAG_UP } or nil)
 end
 
+-- 12-24 附近的人进出名单 / 进出房间各记一行（只在变化时）：查"名单里有、地图上没有"用
+local function noteGhost(g, p1)
+    if g.noted == g.inRoom then return end
+    local first = g.noted == nil
+    g.noted = g.inRoom
+    local d = "?"
+    pcall(function()
+        local l = p1:K2_GetActorLocation()
+        d = string.format("%.0f", math.sqrt((g.aim.X - l.X) ^ 2 + (g.aim.Y - l.Y) ^ 2) / 100)
+    end)
+    out("在线模式：附近%s #%s %s（%s 米，%s）", first and "多了" or "的", tostring(g.id), tostring(g.nm or ""), d,
+        g.inRoom and "在房间里，不生成替身" or "不在房间里")
+end
+
 -- 联机程序回的附近玩家 / 邀请（ol_in.txt 变了才解析）
 local function readIn(tn)
     local rev = PIPE.rev and PIPE.rev["ol_in.txt"] or 0
@@ -636,8 +668,8 @@ local function readIn(tn)
         if sent and ONLINE.invWait and seq ~= ONLINE.invSeqSeen then
             ONLINE.invSeqSeen = seq
             local k = tonumber(sent) or 0
-            flash(k > 0 and string.format(T("邀请已送到 %d 人（等对方确认）", "INVITE DELIVERED TO %d"), k)
-                or T("邀请没送到（对方走远了 / 关了「附近」）", "INVITE NOT DELIVERED (MOVED AWAY / NEARBY OFF)"))
+            flash(k > 0 and string.format(T("邀请已送达 %d 人，等待确认", "INVITE DELIVERED TO %d"), k)
+                or T("邀请未送达（对方已远离或关闭「附近」）", "INVITE NOT DELIVERED (MOVED AWAY / NEARBY OFF)"))
             ONLINE.invWait = nil
         end
     end
@@ -653,8 +685,8 @@ local function readIn(tn)
             if not ONLINE.seenInv[k .. "|" .. inv.stamp] then
                 ONLINE.seenInv[k .. "|" .. inv.stamp] = true
                 out("在线模式：%s 邀请进房间 %s", inv.name, inv.room)
-                notice(string.format(T("%s 邀请你进房间", "%s INVITES YOU TO A ROOM"), inv.name),
-                    (UI and UI.skin and UI.skin.want()) and T("按 Home → 江湖 → 加入（10 分钟内）", "HOME → PLAYERS → JOIN (WITHIN 10 MIN)") or T("按 Home → 标题栏「附近」→ 加入（10 分钟内）", "HOME → TITLE BAR NEARBY → JOIN (WITHIN 10 MIN)"), 5.0)
+                notice(string.format(T("%s 邀请你加入房间", "%s INVITES YOU TO A ROOM"), inv.name),
+                    (UI and UI.skin and UI.skin.want()) and T("Home → 江湖 → 加入（10 分钟内有效）", "HOME → PLAYERS → JOIN (WITHIN 10 MIN)") or T("Home → 标题栏「附近」→ 加入（10 分钟内有效）", "HOME → TITLE BAR NEARBY → JOIN (WITHIN 10 MIN)"), 5.0)
             end
         end
     end
@@ -730,10 +762,10 @@ function ONLINE.tick(p1, tn)
         if r and lb.role == "host" then
             ONLINE.pendHost = nil
             sendInvite(r, ph.ids, lb)
-            flash(string.format(T("房间 %s 开好了，已向 %d 人发出邀请", "ROOM %s READY, INVITED %d"), r, #ph.ids))
+            flash(string.format(T("房间 %s 已创建，已向 %d 人发出邀请", "ROOM %s READY, INVITED %d"), r, #ph.ids))
         elseif tn - ph.at > ONLINE.HOST_WAIT then
             ONLINE.pendHost = nil
-            flash(T("开房没成功，邀请没发（看看联机面板的提示）", "COULD NOT OPEN A ROOM, NO INVITES SENT"), COL.orange)
+            flash(T("房间创建失败，邀请未发出（详见联机面板提示）", "COULD NOT OPEN A ROOM, NO INVITES SENT"), COL.orange)
             out("在线模式：等房间号超时（%s / %s），邀请没发", tostring(lb.role), tostring(lb.room))
         end
     end
@@ -747,7 +779,9 @@ function ONLINE.tick(p1, tn)
     local pc = G.getP1PC and G.getP1PC() or nil
     local hide = UIM and UIM.hideMod and UIM.hideMod() or false
     for id, g in pairs(ONLINE.ghosts) do
+        noteGhost(g, p1)
         if tn - (g.seen or -100) > ONLINE.GONE_SEC then
+            if not g.pup then out("在线模式：附近少了 #%s %s（走远 / 关了；没有替身）", tostring(id), tostring(g.nm or "")) end
             ghostHide(g, "走远 / 关了")
             ONLINE.ghosts[id] = nil
             ONLINE.sel[id] = nil
@@ -756,7 +790,11 @@ function ONLINE.tick(p1, tn)
         else
             if not valid(g.pup) and tn >= (g.retryAt or 0) then
                 g.retryAt = tn + 2.0
-                ghostSpawn(g)
+                if ghostSpawn(g) then g.spawnFail = nil
+                else        -- 每 2 秒试一次：第 1 次和之后每 30 次记一行
+                    g.spawnFail = (g.spawnFail or 0) + 1
+                    if g.spawnFail % 30 == 1 then out("!! 在线模式：#%s %s 的替身没生成出来（第 %d 次，2 秒后再试）", tostring(id), tostring(g.nm or ""), g.spawnFail) end
+                end
             end
             if valid(g.pup) then
                 local okD, errD = pcall(function()

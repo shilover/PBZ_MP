@@ -159,6 +159,21 @@ function FOLLOWHOST.target(o)
     if not l then return nil end
     return { cross = false, map = o.hmap, pos = o.hpos, dist = math.sqrt((l.X - o.hpos.X) ^ 2 + (l.Y - o.hpos.Y) ^ 2) / 100.0 }
 end
+-- 传过去的落点只能用对方站稳过的地方（跳着 / 下落 / 被击飞时发来的坐标在半空，落在虚空上方或墙里会生不出角色，还写进自动存档）。
+-- 每收到一包调一次，st = 上次返回的；st.pos = 最近一次连续站在地上 STAND_SEC 秒以上时的位置（没有 = 还不能传）
+FOLLOWHOST.STAND_SEC, FOLLOWHOST.STAND_JUMP = 0.3, 500.0
+function FOLLOWHOST.stand(st, pos, air, map, tn)
+    if not st or st.map ~= map or tn < (st.at or tn) then st = { map = map } end      -- 换图 / 换世界时钟归零：重新认
+    local l = st.last
+    if l and (l.X - pos.X) ^ 2 + (l.Y - pos.Y) ^ 2 + (l.Z - pos.Z) ^ 2 > FOLLOWHOST.STAND_JUMP ^ 2 then st.pos, st.since = nil, nil end      -- 一下挪了 5 米：传送 / 换了人
+    st.last, st.at = { X = pos.X, Y = pos.Y, Z = pos.Z }, tn
+    if air then st.since = nil
+    else
+        st.since = st.since or tn
+        if tn - st.since >= FOLLOWHOST.STAND_SEC then st.pos = { X = pos.X, Y = pos.Y, Z = pos.Z, yaw = pos.yaw } end
+    end
+    return st
+end
 -- 离远 = 别的图 / 同图超过 near 米。返回 离远没有, tt
 function FOLLOWHOST.far(tt, near)
     if not tt then return false, nil end

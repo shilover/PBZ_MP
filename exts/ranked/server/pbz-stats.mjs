@@ -84,14 +84,6 @@ export function createStats({ data, names = loadNames(), webDir = '', log = () =
     if (!data.stats) data.stats = fresh(data.season);
     let webDirty = true, webAt = 0;
 
-    function rollSeason(season) {
-        if (data.stats.season === season) return;
-        (data.statsPast ||= []).push(data.stats);
-        if (data.statsPast.length > 24) data.statsPast.shift();
-        data.stats = fresh(season);
-        webDirty = true;
-    }
-
     // 一个人这局的统计算进本赛季（won = 这个人赢了）；返回这局算"用过"的武器（排行榜上的常用武器用）
     function add(stat, won) {
         const st = data.stats, s = parseStat(stat), used = [];
@@ -141,7 +133,7 @@ export function createStats({ data, names = loadNames(), webDir = '', log = () =
         const body = all.slice((page - 1) * PAGE, page * PAGE).map((r) => (kind === 'm'
             ? `${r.name}\t${r.uses}\t${r.hitPct}\t${r.deflectPct}\t${r.avgDmg}`
             : `${r.name}\t${r.n}\t${r.usePct}\t${r.winPct}`));
-        return `PBZS|RSTATSR|${kind}|${data.stats.season}|${page}|${pages}|${data.stats.people}` + (body.length ? '\n' + body.join('\n') : '');
+        return `PBZS|RSTATSR|${kind}||${page}|${pages}|${data.stats.people}` + (body.length ? '\n' + body.join('\n') : '');
     }
 
     function tick(force) {
@@ -163,5 +155,5 @@ export function createStats({ data, names = loadNames(), webDir = '', log = () =
         } catch (e) { log(`[stats] 写不了网页 ${webDir}：${e.message}`); }
     }
 
-    return { add, query, rows, tick, rollSeason, favWeapon, markDirty: () => { webDirty = true; } };
+    return { add, query, rows, tick, favWeapon, markDirty: () => { webDirty = true; } };
 }

@@ -85,7 +85,7 @@ local function guardPlayer()
     if not (hp and mx and mx > 0) or hp > mx * TT.HEAL_AT then return end
     if hp <= 1.5 and stat then
         stat.downs = stat.downs + 1
-        say(T("本来倒下了", "YOU WOULD BE DOWN"), string.format(T("第 %d 次，已补满继续", "%d time(s), refilled"), stat.downs), 1.5)
+        say(T("已触发免死", "YOU WOULD BE DOWN"), string.format(T("第 %d 次，状态已回满", "%d time(s), refilled"), stat.downs), 1.5)
     end
     -- 直接写内存只是看着满了，游戏那份血没变、一重算就掉回去（12-23 第四次：3085 → 18 → 3085 → 74 …，倒下次数因此虚高）
     local okM, r = pcall(G.attrModSet, p1, "Health", mx)
@@ -338,20 +338,20 @@ function TT.clear(why)
 end
 function TT.enter()
     local S = ROY.SAVE
-    if ROY.active and ROY.active() then say(T("里武林对局中，先打完", "FINISH THE HIDDEN WULIN MATCH FIRST")); return false end
-    if S.busy or S.post or S.lwait or S.inRoyale() then say(T("存档还在切换，稍等再点", "SAVE STILL SWITCHING, TRY AGAIN")); return false end
+    if ROY.active and ROY.active() then say(T("里武林对局中，请先结束对局", "FINISH THE HIDDEN WULIN MATCH FIRST")); return false end
+    if S.busy or S.post or S.lwait or S.inRoyale() then say(T("存档切换中，请稍候", "SAVE STILL SWITCHING, TRY AGAIN")); return false end
     local ok, msg = S.enter("登楼场地测试", true, { slot = TT.SLOT, level = TT.START.level, pos = TT.START, name = T("登楼：场地测试", "TOWER: ARENA TEST"),
         onLoaded = function()
             out("登楼测试：到场地了")
             say(T("登楼：场地测试", "TOWER: ARENA TEST"), T("Home 面板 → 场地测试 里刷怪", "Spawn monsters from the panel"), 5.0)
         end })
-    if not ok then say(T("没能切换", "NOT SWITCHED"), msg) end
+    if not ok then say(T("切换失败", "NOT SWITCHED"), msg) end
     return ok
 end
 function TT.leave()
     TT.clear("回到自己的存档")
     local ok, msg = ROY.SAVE.leave("登楼测试结束")
-    if not ok then say(T("没能切回", "NOT SWITCHED BACK"), msg) end
+    if not ok then say(T("切回失败", "NOT SWITCHED BACK"), msg) end
     return ok
 end
 
@@ -360,8 +360,8 @@ function TT.items(items, T_)
     T_ = T_ or T
     local function row(label, act) items[#items + 1] = { label = label, act = act } end
     if not trial() then
-        row(T_("进入场地测试（切到临时存档，不动你的进度）", "ENTER ARENA TEST (TEMPORARY SAVE)"), TT.enter)
-        row(T_("    要加载一次；用你自己的角色和装备，结束自动换回", "    One load; your own character, restored afterwards"))
+        row(T_("进入场地测试（使用临时存档，不影响原进度）", "ENTER ARENA TEST (TEMPORARY SAVE)"), TT.enter)
+        row(T_("    需载入一次；沿用当前角色与装备，结束后自动还原", "    One load; your own character, restored afterwards"))
         return
     end
     if not TT.ready() then row(T_("正在切换存档…", "SWITCHING SAVES...")); return end
@@ -386,7 +386,7 @@ function TT.items(items, T_)
     end
     row(string.format(T_("选 Boss 来刷…（%d 只，大体型的在第一页）", "SPAWN A BOSS... (%d, BIG ONES FIRST)"), #list), function() TT.picking = true end)
     row(string.format(T_("清场（现在 %d 只）", "CLEAR (%d ALIVE)"), #TT.live + #TT.queue), function() TT.clear("面板") end)
-    row(T_("结束测试，回到我的存档", "END TEST, BACK TO MY SAVE"), TT.leave)
+    row(T_("结束测试，返回我的存档", "END TEST, BACK TO MY SAVE"), TT.leave)
 end
 return TT
 end

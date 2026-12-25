@@ -21,7 +21,7 @@
 
 local UEHelpers = require("UEHelpers")
 
-local VERSION = "0.36.03"
+local VERSION = "0.36.05"
 local TAG = "[PBZ_MP] "
 -- v0.14.0：所有文件都放在模组自己的目录（…/Mods/PBZ_MP/），不再写死本机的游戏路径，别人的电脑上也能用。
 -- 从本脚本的路径推出模组目录（脚本在 PBZ_MP/Scripts/main.lua）；拿不到时退回 UE4SS 的工作目录（游戏 exe 所在的 platform/steam）下的相对路径
@@ -503,6 +503,14 @@ do
     end) end
     if not okS then UI.skin = nil; out("!! 图形界面载不进来：%s，用原来的鼠标面板", tostring(errS)) end
 end
+-- 12-24 手柄（全局 PAD，base_gamepad.lua；docs/GAMEPAD.md）。载不进来只记日志，键鼠照旧
+do
+    local okP, errP = pcall(BASEPARTS.part, "base_gamepad", { out = function(...) return out(...) end, T = T, G = G, UI = UI, NETUI = NETUI, GUI = GUI, valid = valid, getP1PC = getP1PC,
+        MATCH = MATCH, NET_DIR = NET_DIR, key = netuiKey, f1 = function() matchStart() end, saveArena = saveArena, chat = function() CHAT.open(true) end,
+        uiNext = function() UIM.next("手柄") end, uiName = function() return UIM.name() end,
+        inFight = function() return GUISKIN and GUISKIN.inFight and GUISKIN.inFight() or false end })
+    if not okP then UI.pad = nil; PAD = nil; out("!! 手柄模块载不进来：%s", tostring(errP)) end
+end
 -- ↓ 界面探针 / 自动出招 / 读动画 / 替身生成收起钩子 搬到 base_uiprobe.lua（拆分大文件，docs/SPLIT_FILES.md）
 local npcExperiment, zhanmaTest, zhanmaCheck, AUTOHIT, autoHitStep = BASEPARTS.part("base_uiprobe", {
     ROOT = ROOT, NET_DIR = NET_DIR, ST = ST, NET = NET,
@@ -604,6 +612,7 @@ local function onTick()
         local okP, errP = pcall(M4.medProbe2)
         if not okP then out("!! 药瓶探针2 -> %s", tostring(errP)) end
     end
+    if PAD then FMATCH.guard(PAD, "err", "手柄", PAD.step) end     -- 12-24 面板关着时只读一两个键
     M4.step(p1, tn)
     M4.zhanmaCheck()
     FMATCH.guard(ST, "ahErr", "自动出招", M4.autoHitStep)     -- §154 测试用自动出招（没有 autohit.on 时直接返回）

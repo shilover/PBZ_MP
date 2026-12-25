@@ -271,7 +271,9 @@ end
 -- 12-17：存档系统正忙（上一次写盘还没完）的那种失败——会自动 1 秒后重试，不算报错（ReplaceSaveString 返回 1 / JsonSaveToDisk false）
 function S.busyErr(err)
     local e = tostring(err or "")
-    return e:find("ReplaceSaveString 1", 1, true) ~= nil or e:find("JsonSaveToDisk false", 1, true) ~= nil
+    local yes = e:find("ReplaceSaveString 1", 1, true) ~= nil or e:find("JsonSaveToDisk false", 1, true) ~= nil
+    if yes then S.busySeen = true end
+    return yes
 end
 
 -- 剧情 = 已完成（11-30 用户，pbz_royale_story.lua）：读庞镇存档前把真实进度的剧情状态拷进去。
@@ -349,6 +351,10 @@ end
 -- 11-30 实测：ReplaceSaveString 是异步写盘的——同一帧紧接着 LoadGame 读到的还是旧内容（那次新号重读后剧情状态一样都没有）。
 -- 写完后每秒从盘上读回庞镇槽，看到这次新加的标签（sample）才算写好，再读档。
 S.STORY_TRIES, S.STORY_VERIFY = 5, 10
+-- 12-25 双开实测：两份游戏共用一个存档文件，开局同时写，第二份连着十几秒都是"正忙"；以前 5 次（约 5 秒）就放弃，躲猫猫直接退出这场。
+-- 正忙不算次数，最多等这么多秒
+S.BUSY_WAIT = 45
+S.REAL_FRESH = 90       -- 切到一半放弃后这么多秒以内再试：真实进度存不上（正忙）就用刚才存成的那份，人一直没离开
 function S.storyWritten(sample, slot, spawn)
     if not sample and not spawn then return true end
     local ok, written = pcall(function()
@@ -394,14 +400,26 @@ function S.storyStep(job, why, writer)
             return "done"
         end
         if job.vtries < S.STORY_VERIFY then return "wait" end
+        if S.trial and os.time() - (job.at or os.time()) < S.BUSY_WAIT then      -- 临时存档没有"照样读"的退路：重新写一遍（另一份游戏可能把整个文件盖回去了）
+            out("庞镇存档：%d 秒了临时槽还没落盘，重写一遍", job.vtries)
+            job.phase = nil
+            return "wait"
+        end
         out("!! 庞镇存档：%d 秒后%s写回还没落盘（%s），按原有流程读档", job.vtries, job.spawn and "出生点" or "剧情", tostring(why))
         return "fail"
     end
-    job.tries = (job.tries or 0) + 1
+    job.tries, job.at = (job.tries or 0) + 1, job.at or os.time()
+    S.busySeen = nil
     local ok, sample, spawn = (writer or S.applyStory)(why, job.slot)
     if ok then
         job.phase, job.sample, job.spawn, job.vtries = "verify", sample, spawn, 0
         return "wait"
+    end
+    if S.busySeen then
+        job.tries = job.tries - 1
+        if os.time() - job.at < S.BUSY_WAIT then return "wait" end
+        out("!! 庞镇存档：存档系统一直正忙，等了 %d 秒，不等了（%s）", S.BUSY_WAIT, tostring(why))
+        return "fail"
     end
     if job.tries < S.STORY_TRIES then return "wait" end
     return "fail"
@@ -594,7 +612,7 @@ end
 function S.enter(why, challenge, trial)
     if trial ~= nil then challenge = true end
     if S.busy then return false, T("正在切换存档", "Switching saves") end
-    if S.state == "royale" then return false, T("已经是庞镇存档", "Already on the royale save") end
+    if S.state == "royale" then return false, T("已处于庞镇存档", "Already on the royale save") end
     S.setChallenge(challenge, trial)
     -- 12-11 挑战模式：不读旧的，每次都拼一个全新角色写进 S.CHALLENGE；庞镇存档的核对 / 备份恢复全跳过
     local roy = (not S.challenge) and S.summary(S.ROYALE) or nil
@@ -632,17 +650,23 @@ function S.enter(why, challenge, trial)
     if roy and S.stamp and roy.gt and roy.gt - S.stamp > S.STAMP_TOL then
         S.refused = true
         out("!! 庞镇存档：%s 的游戏时长 %.0f 和模组记下的 %.0f 对不上（不是模组存的），不进", S.ROYALE, roy.gt, S.stamp)
-        if o.notice then o.notice(T("庞镇存档被改动过", "ROYALE SAVE WAS MODIFIED"), T("不是这个玩法存的进度，不能进入", "Progress not saved by this mode; entry refused"), 8.0) end
-        return false, T("庞镇存档被改动过", "Royale save was modified")
+        if o.notice then o.notice(T("庞镇存档已被改动", "ROYALE SAVE WAS MODIFIED"), T("非本玩法保存的进度，无法进入", "Progress not saved by this mode; entry refused"), 8.0) end
+        return false, T("庞镇存档已被改动", "Royale save was modified")
     end
-    if not S.saveTo(S.REAL) then
+    local saved = S.saveTo(S.REAL)
+    if saved then S.realSaved, S.realAt = os.time(), nil
+    elseif S.realAt and os.time() - S.realAt <= S.REAL_FRESH then      -- 上一次切到一半放弃的
+        out("庞镇存档：%d 秒前刚存过 %s，这次就用那份", os.time() - S.realAt, S.REAL)
+        saved = true
+    end
+    if not saved then
         -- 11-30 实测：切回后马上又开一局，倒计时只有 3 秒，第一次存撞上"刚写完一份"被拒，开打后模组给自己挂了战斗状态（§261），
         -- 游戏在战斗状态下一直不让存（ForceSave 返回 1），每秒重试两分钟都没进庞镇存档。
         -- 连着 S.REAL_FALLBACK 次没存上：拿最新的自动存档当真实进度（state = real 时自动存档就是真实角色；对局里没有新进度可丢）
         S.realFails = (S.realFails or 0) + 1
         if S.realFails < S.REAL_FALLBACK or not S.realFromAutosave() then
             if S.trial then S.setChallenge(false) end
-            return false, T("存真实进度失败，没切换", "Could not save your progress; not switched")
+            return false, T("原进度保存失败，未切换", "Could not save your progress; not switched")
         end
     end
     S.realFails = nil
@@ -663,9 +687,9 @@ function S.enter(why, challenge, trial)
     if S.trial then out("庞镇存档：临时存档（%s），用真实进度的拷贝 %s，不保存", tostring(why), S.ROYALE)
     elseif S.challenge then out("庞镇存档：挑战模式（%s），这局用一次性的新角色 %s，不保存", tostring(why), S.CHALLENGE) end
     if o.notice then
-        if S.trial then o.notice(tostring(S.trial.name or T("临时存档", "TEMPORARY SAVE")), T("切到临时存档，你的进度已另存，结束自动换回", "Temporary save; your progress is restored after"), 3.0)
-        elseif S.challenge then o.notice(T("挑战模式：全新角色", "CHALLENGE: FRESH CHARACTER"), T("不保存；你的进度已另存，结束自动换回", "Not saved; your progress is restored after"), 3.0)
-        else o.notice(T("切换到庞镇存档", "SWITCHING TO ROYALE SAVE"), T("你的进度已另存，这局结束自动换回", "Your progress is saved and restored after the match"), 3.0) end
+        if S.trial then o.notice(tostring(S.trial.name or T("临时存档", "TEMPORARY SAVE")), T("已切换至临时存档 · 原进度已保存，结束后自动还原", "Temporary save; your progress is restored after"), 3.0)
+        elseif S.challenge then o.notice(T("挑战模式：全新角色", "CHALLENGE: FRESH CHARACTER"), T("本角色不保留 · 原进度已保存，结束后自动还原", "Not saved; your progress is restored after"), 3.0)
+        else o.notice(T("切换到庞镇存档", "SWITCHING TO ROYALE SAVE"), T("原进度已保存，本局结束后自动还原", "Your progress is saved and restored after the match"), 3.0) end
     end
     return true
 end
@@ -691,9 +715,10 @@ end
 function S.abortTrial(why)
     out("!! 庞镇存档：%s，不切换，还在原来的存档", tostring(why))
     S.prep, S.busy, S.pendingCreate, S.entered = nil, nil, false, false
+    S.realAt = S.realSaved
     S.setChallenge(false)
     writeState("real")
-    if o.notice then o.notice(T("没能切到临时存档", "COULD NOT SWITCH"), T("还在原来的存档", "Still on your save"), 4.0) end
+    if o.notice then o.notice(T("未能切换至临时存档", "COULD NOT SWITCH"), T("仍处于原存档", "Still on your save"), 4.0) end
     return true
 end
 -- 进入的第二步（1 秒一次）：存可见保险档（没存上就再试，最多 5 次）→ 读庞镇存档 / 造空白新号
@@ -710,11 +735,11 @@ function S.step()
             S.stamp, S.clean = bk.gt, S.CLEAN_VER
             writeState(S.state)
             out("庞镇存档：从兜底备份 %s 恢复（%s，游戏时长 %.0f），这局结束存回 %s", S.BAK, tostring(bk.level), bk.gt, S.ROYALE)
-            if o.notice then o.notice(T("庞镇存档从备份恢复", "ROYALE SAVE RESTORED FROM BACKUP"), T("庞镇存档被盖掉了，用上次的备份", "The royale save was overwritten; using the last backup"), 6.0) end
+            if o.notice then o.notice(T("庞镇存档已从备份恢复", "ROYALE SAVE RESTORED FROM BACKUP"), T("庞镇存档已被覆盖，沿用上次备份", "The royale save was overwritten; using the last backup"), 6.0) end
         else
             out("!! 庞镇存档：兜底备份 %s 也用不了（%s），这局开一个新号覆盖 %s",
                 S.BAK, bk and string.format("关卡 %s、时长 %s、记下 %s", tostring(bk.level), tostring(bk.gt), tostring(S.bakGt)) or "没有 / 读不到", S.ROYALE)
-            if o.notice then o.notice(T("庞镇存档被盖掉了", "ROYALE SAVE WAS OVERWRITTEN"), T("这局开一个新号，你的真实进度不受影响", "Starting a fresh character; your real progress is untouched"), 6.0) end
+            if o.notice then o.notice(T("庞镇存档已被覆盖", "ROYALE SAVE WAS OVERWRITTEN"), T("本局创建新角色，原进度不受影响", "Starting a fresh character; your real progress is untouched"), 6.0) end
             S.refused, S.stamp, S.clean, S.forceNew = nil, nil, nil, true
             writeState(S.state)
         end
@@ -771,7 +796,7 @@ function S.step()
         S.busy, S.pendingCreate, S.entered = nil, false, false
         S.setChallenge(false)
         writeState("real")
-        if o.notice then o.notice(T("读庞镇存档失败", "Could not load the royale save"), T("还在原来的存档", "Still on your save"), 4.0) end
+        if o.notice then o.notice(T("读庞镇存档失败", "Could not load the royale save"), T("仍处于原存档", "Still on your save"), 4.0) end
         return true
     end
     out("庞镇存档：进入（%s）；真实进度在 %s（隐藏）和 %s（读档菜单可见）", tostring(p.why), S.REAL, tostring(S.SAFETY))
@@ -790,10 +815,10 @@ end
 
 function S.leave(why)
     if S.busy then return false, T("正在切换存档", "Switching saves") end
-    if S.state ~= "royale" and S.state ~= "leaving" then return false, T("不在庞镇存档里", "Not on the royale save") end
+    if S.state ~= "royale" and S.state ~= "leaving" then return false, T("未处于庞镇存档", "Not on the royale save") end
     if not S.summary(S.REAL) then
         out("!! 庞镇存档：找不到真实进度 %s，没切换；请从读档菜单读 %s", S.REAL, tostring(S.SAFETY))
-        if o.notice then o.notice(T("找不到你的存档备份", "Backup missing"), T("请从读档菜单读最新的手动存档", "Load your newest manual save from the menu"), 8.0) end
+        if o.notice then o.notice(T("未找到存档备份", "Backup missing"), T("请从读档菜单载入最新的手动存档", "Load your newest manual save from the menu"), 8.0) end
         return false
     end
     -- 只有这次游戏里由模组切进来的才存（S.entered）；重进游戏时状态还是 royale = 上次没正常切回（崩溃 / 中途退出），
@@ -871,7 +896,7 @@ function S.leaveStep()
             out("!! 庞镇存档：等了 %d 秒仍未确认 %s 写盘（盘上 %s / %s，原时长 %s%s），保留当前进度并重试",
                 w.tries, S.ROYALE, tostring(d and d.gt), tostring(d and d.level), tostring(w.beforeGt), derr and ("；" .. derr) or "")
             if o.notice and not w.warned then
-                o.notice(T("还在保存里武林进度", "Still saving Hidden Wulin progress"), T("正在重试写盘", "Retrying the save"), 5.0)
+                o.notice(T("正在保存里武林进度", "Still saving Hidden Wulin progress"), T("正在重试写入", "Retrying the save"), 5.0)
                 w.warned = true
             end
             w.tries, w.saved = 0, S.saveTo(S.ROYALE)
@@ -899,7 +924,7 @@ function S.leaveLoad(why)
     S.setChallenge(false)      -- 12-11：读回真实进度后槽名指回庞镇存档（自动档保护那段不分模式）
     writeState("leaving")      -- AutoSave0/1/2 换成真实角色以后（S.stepPost）才算 real
     out("庞镇存档：退出（%s），读回 %s%s", tostring(why), S.REAL, wasChal and "（挑战角色丢弃）" or "")
-    if o.notice then o.notice(T("切回你的存档", "BACK TO YOUR SAVE"), "", 3.0) end
+    if o.notice then o.notice(T("正在切回原存档", "BACK TO YOUR SAVE"), "", 3.0) end
     return true
 end
 
@@ -932,7 +957,7 @@ function S.afterLoad()
         if #extra > 0 then
             out("!! 庞镇存档：造出来的不是空白新号（有 %d 把别的主武器：%s），不存进 %s，读回真实进度", #extra, table.concat(extra, ","), S.ROYALE)
             S.refused, S.entered = true, false
-            if o.notice then o.notice(T("没能开新号", "COULD NOT CREATE A NEW CHARACTER"), T("已切回你的存档", "Back to your save"), 6.0) end
+            if o.notice then o.notice(T("未能创建新角色", "COULD NOT CREATE A NEW CHARACTER"), T("已切回原存档", "Back to your save"), 6.0) end
             S.leave("新号不是空白")
             return "refused"
         end

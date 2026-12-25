@@ -186,7 +186,7 @@ function R.roundEnd(id, tn)
     return true
 end
 local function editable(s, kind) return allowed(s) and s.kind == kind and s.authoritative == true end
-local function denied(items) items[#items + 1] = { label = T("仅非排位房主可设置", "UNRANKED HOST ONLY") } end
+local function denied(items) items[#items + 1] = { label = T("仅限非排位房间的房主设置", "UNRANKED HOST ONLY") } end
 local function toggles(items, flags, valid)
     local labels = { T("无限HP", "INFINITE HP"), T("无限杀气", "INFINITE SHACHI"), T("无限精纯杀气", "INFINITE ULTIMATE"), T("无限暗源", "INFINITE SPIRIT SHADOW") }
     for i, key in ipairs(keys) do

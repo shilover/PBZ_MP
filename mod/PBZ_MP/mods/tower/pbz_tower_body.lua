@@ -528,7 +528,7 @@ function B.dmgMul(kind)      -- 我这一下按三选一乘多少
 end
 function B.perkText(T)
     local t = {}
-    local short = { potion = { "血瓶", "Potion" }, spirit = { "暗源", "Shadow" }, deflect = { "精防回血", "Deflect heal" }, attack = { "普通招", "Weapon" },
+    local short = { potion = { "血瓶", "Potion" }, spirit = { "暗源", "Shadow" }, deflect = { "精防回血", "Deflect heal" }, attack = { "普通招式", "Weapon" },
                     shadow = { "影武", "Phantom edge" }, ult = { "大招", "Ultimate" } }
     for _, p in ipairs(R.PERKS) do
         local n = B.perkCount(p.id)

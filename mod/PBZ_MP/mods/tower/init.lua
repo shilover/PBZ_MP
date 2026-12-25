@@ -49,7 +49,7 @@ if UIS and UIS.addPage then
         if not okL then M.log("!! 登楼：本地关卡读不出来：%s", tostring(errL)) end
         MAPS.pageId = UIS.addPage({ id = "maps", title = "登楼 · 自定义关卡", titleEn = "TOWER LEVELS", room = true, back = "main", tab = "play",
                                     draw = function(U) MAPS.draw(U) end,
-                                    build = function(items, T) items[#items + 1] = { label = T("这一页要用图形面板：系统设置 → 界面与语言 → 面板样式", "THIS PAGE NEEDS THE GRAPHIC PANEL: SETTINGS → DISPLAY") } end }, M.name)
+                                    build = function(items, T) items[#items + 1] = { label = T("此页需使用图形面板：系统设置 → 界面与语言 → 面板样式", "THIS PAGE NEEDS THE GRAPHIC PANEL: SETTINGS → DISPLAY") } end }, M.name)
         if MAPS.pageId then TW.openMaps = function() MAPS.open(room() and "local" or nil) end; TW.MAPS = MAPS end
     end
     -- 场地测试是开发用的：和房间里的测试按钮一样，net/tower_test_on.txt 在才有（启动时看一次），发出去的包里没有

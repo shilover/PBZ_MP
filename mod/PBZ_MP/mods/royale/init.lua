@@ -78,6 +78,14 @@ end
 if M.keys and M.keys.bind and Key and Key.NUM_NINE and ROY.unstuck then
     M.keys.bind(Key.NUM_NINE, function() ROY.unstuck("小键盘 9") end, "庞镇：脱困（恢复操作 + 传送到最近的铃铛）")
 end
+-- 12-24 手柄轮盘「左」：对局里 = 脱困。act = false 只问有没有、叫什么（{ 中文, 英文 }）；true = 做
+if M.on and ROY.unstuck and ROY.fighting then
+    M.on("pad.left", function(act)
+        if not (ROY.active and ROY.active() and ROY.fighting()) then return nil end
+        if act then ROY.unstuck("手柄") end
+        return { "脱困", "Unstuck" }
+    end)
+end
 -- 12-17 测试掉落键：只在启动时有 royale_testdrop_on.txt 才绑（F3 精英 / F4 宝箱 / F5 Boss / F6 湮灭 Boss），开发工具开着时让给开发键
 if not ROY.DEV_TOOLS and ROY.testDropOn and ROY.testDropOn() and M.keys and M.keys.bind and Key then
     M.keys.bind(Key.F3, function() ROY.testDrop("elite", "F3") end, "庞镇：测试掉落 精英")

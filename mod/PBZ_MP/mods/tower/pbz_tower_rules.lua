@@ -370,18 +370,18 @@ end
 -- 能不能上传 / 开打；不行就说哪层什么问题：{ 层号, 中文, 英文 }
 function R.check(level)
     local C, kinds, n = R.catalog(), {}, 0
-    if #level.floors < 1 then return false, { 0, "还没有楼层", "No floors yet" } end
+    if #level.floors < 1 then return false, { 0, "尚无楼层", "No floors yet" } end
     if #level.floors > R.C_FLOORS then return false, { 0, "最多 " .. R.C_FLOORS .. " 层", "At most " .. R.C_FLOORS .. " floors" } end
     for f, fl in ipairs(level.floors) do
         local sum, boss = 0, 0
         for _, x in ipairs(fl.list) do
             local e = C.byKey[x[1]]
-            if not e then return false, { f, "有这个版本不认识的怪", "has an enemy this version does not know" } end
+            if not e then return false, { f, "含有当前版本不支持的怪物", "has an enemy this version does not know" } end
             if not kinds[x[1]] then kinds[x[1]] = true; n = n + 1 end
             sum = sum + x[2]
             if e.kind == "boss" then boss = boss + x[2] end
         end
-        if sum < 1 then return false, { f, "还没放怪", "has no enemies" } end
+        if sum < 1 then return false, { f, "尚未放置怪物", "has no enemies" } end
         if sum > R.C_MOBS then return false, { f, "最多 " .. R.C_MOBS .. " 只", "allows at most " .. R.C_MOBS .. " enemies" } end
         if boss > R.C_BOSSES then return false, { f, "最多 " .. R.C_BOSSES .. " 只 Boss", "allows at most " .. R.C_BOSSES .. " bosses" } end
     end
@@ -401,7 +401,7 @@ function R.encode(level)
     return (level.auto and "1;" or "2;") .. table.concat(keys, ",") .. ";" .. table.concat(fs, "/")
 end
 function R.decode(data, draft)      -- 别人传来的东西：每一项都查。draft = 自己没编完的（层可以空着）；返回 level 或 nil, 原因（同 R.check）
-    local BAD = { 0, "关卡文件不对", "Bad level data" }
+    local BAD = { 0, "关卡文件无效", "Bad level data" }
     data = tostring(data or "")
     if #data > R.C_BYTES then return nil, BAD end
     local ver, ks, body = data:match("^([12]);([%w_,]*);([%d%.%*chrp:/]+)$")
@@ -489,9 +489,9 @@ end
 
 -- ---------------------------------------------------------------- Boss 后三选一（选过的可以再出现、效果叠加，只在这一局有效）
 R.PERKS = {
-    { id = "potion", zh = "血瓶上限 +1（马上补 1 瓶）", en = "+1 max potion (and refill one)" },
+    { id = "potion", zh = "血瓶上限 +1（立即补充 1 瓶）", en = "+1 max potion (and refill one)" },
     { id = "spirit", zh = "暗源上限 +1", en = "+1 max shadow energy" },
-    { id = "deflect", zh = "精防成功回 2% 血", en = "Perfect deflects heal 2% HP" },
+    { id = "deflect", zh = "精防成功恢复 2% 生命", en = "Perfect deflects heal 2% HP" },
     { id = "attack", zh = "普通招式伤害 +10%", en = "+10% weapon skill damage" },
     { id = "shadow", zh = "影之武装伤害 +10%", en = "+10% phantom edge damage" },
     { id = "ult", zh = "大招伤害 +10%", en = "+10% ultimate damage" },
@@ -515,7 +515,7 @@ R.BINDS = {
     { id = "time", at = 4, zh = "加时", en = "BONUS TIME", steps = { 100, 75, 50, 25 }, add = { 0, 10, 25, 50 } },     -- 杀怪和无伤加的时间 %
     { id = "hp", at = 16, zh = "血量", en = "HEALTH", steps = { 100, 75, 50, 25 }, add = { 0, 10, 25, 50 } },           -- 自己的血上限 %
     { id = "acc", at = 64, zh = "饰品", en = "ACCESSORIES", steps = { 6, 4, 2, 0 }, add = { 0, 10, 25, 50 } },         -- 最多生效几件
-    { id = "med", at = 256, zh = "不喝药", en = "NO POTIONS", steps = { 0, 1 }, add = { 0, 25 } },
+    { id = "med", at = 256, zh = "禁药", en = "NO POTIONS", steps = { 0, 1 }, add = { 0, 25 } },
 }
 R.BIND = {}
 for _, b in ipairs(R.BINDS) do R.BIND[b.id] = b end

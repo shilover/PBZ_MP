@@ -73,6 +73,8 @@ function DUEL.allowSpawn(pid)
     if not DUEL.isDuel() then return true end
     -- 11-17 用户定（贴近旧版）：只看不上场的人全程不出现；待机 / 即将对决 / 一场结束时其他人都可见；
     -- 两人按 F1 开打（倒计时 / 交手 / 回合之间）才只留两位选手
+    -- 12-24 场上的选手打到一半点了「仅观战」也照样留到这场打完，不然对手那边 15 秒后就看不见他、打不到他
+    if pid and pid > 0 and (pid == DUEL.fa or pid == DUEL.fb) and (DUEL.state == "cd" or DUEL.state == "fight" or DUEL.state == "rend") then return true end
     if pid and DUEL.isWatch(pid) then return false end
     if DUEL.state == "idle" or DUEL.state == "ready" or DUEL.state == "end" then return true end
     return pid ~= nil and pid > 0 and (pid == DUEL.fa or pid == DUEL.fb)
@@ -140,6 +142,7 @@ function DUEL.setWatchOnly(on)
 end
 
 function DUEL.stopRotation(why)
+    if DUEL.rank.on() and DUEL.liveMatch() then return end      -- 盟主房开打后房主不能取消
     if mp.isHost() then
         resetToIdle(why or "停止轮换", nowFn())
     end
@@ -190,7 +193,7 @@ function DUEL.f1()
                 DUEL.loop = true
                 callNextMatch(tn, "自动叫号")
             else
-                mp.notice(T("能上场的不到 2 人，等人进来", "NEED AT LEAST 2 PLAYERS"), "", 2.5)
+                mp.notice(T("等待对手", "AWAITING OPPONENT"), "", 2.5)
             end
             return true
         elseif DUEL.state == "ready" then
@@ -203,9 +206,11 @@ function DUEL.f1()
             end
             if (me == DUEL.fa or me == DUEL.fb) and not DUEL.readySet[me] then
                 if wbanBlockSelf() then return false end                    -- §307 D2：自己装着禁用的不让准备
+                local rwhy = DUEL.rank.selfWhy()
+                if rwhy then mp.notice(rwhy, rwhy, 4.0); return false end
                 local ref = oppOf(me)
                 if ref > 0 and not mp.sameMapAs(ref) then                   -- §307 D1：对手不在房主（我）这张图
-                    mp.notice(string.format(T("对手 %s 不在同图，等他过来再按 F1", "OPPONENT %s IS NOT ON YOUR MAP - WAIT, THEN PRESS F1"), mp.nameOf(ref)), "", 4.0)
+                    mp.notice(string.format(T("等待 %s 到场", "WAITING FOR %s"), mp.nameOf(ref)), "", 4.0)
                     return false
                 end
                 DUEL.readySet[me] = true
@@ -224,16 +229,20 @@ function DUEL.f1()
                         finishMatch(opp, me, "认输", tn)
                     end
                 else
-                    mp.notice(T("再按一次 F1 认输", "PRESS F1 AGAIN TO SURRENDER"), "", 2.5)
+                    mp.notice(T("再按 F1 认输", "F1 AGAIN TO SURRENDER"), "", 2.5)
                 end
+                return true
+            end
+            if DUEL.rank.on() then      -- 12-24 盟主房：不上场的房主不能替快输的人取消
+                mp.notice(T("排位对决不可取消", "RANKED MATCH CAN'T BE CANCELLED"), "", 2.5)
                 return true
             end
             -- §307 D3：房主不是选手：3 秒内按两次取消这一场（不计胜负），之后照常叫下一组
             if f1ArmCheck("stop", tn) then
                 finishMatch(0, 0, "房主取消了这一场（不计）", tn)
-                mp.notice(T("已取消这一场", "MATCH CANCELLED"), "", 2.5)
+                mp.notice(T("对决已取消", "DUEL CANCELLED"), "", 2.5)
             else
-                mp.notice(T("再按一次 F1 取消这一场（不计胜负）", "PRESS F1 AGAIN TO CANCEL THIS MATCH (NOT COUNTED)"), "", 3.0)
+                mp.notice(T("再按 F1 取消对决", "F1 AGAIN TO CANCEL"), "", 3.0)
             end
             return true
         elseif DUEL.state == "end" then
@@ -251,9 +260,10 @@ function DUEL.f1()
             if me == DUEL.fa or me == DUEL.fb then
                 if f1ArmCheck("surrender", tn) then
                     mp.relChat(string.format("q|%d|%d", me, DUEL.mid))
-                    mp.notice(T("已认输，等房主结算", "SURRENDERED - WAITING FOR THE HOST"), "", 2.5)
+                    DUEL.rank.mark("surr", me)      -- 当场记：房主的"打完"状态包常比 t|surr 广播先到，等广播会把自己认输复核成争议（12-24 双开实测）
+                    mp.notice(T("已认输", "SURRENDERED"), "", 2.5)
                 else
-                    mp.notice(T("再按一次 F1 认输", "PRESS F1 AGAIN TO SURRENDER"), "", 2.5)
+                    mp.notice(T("再按 F1 认输", "F1 AGAIN TO SURRENDER"), "", 2.5)
                 end
                 return true
             end
@@ -274,10 +284,12 @@ function DUEL.f1()
             -- 11-17 实测：离房主 120 米时第一下 F1 提示"再按一次传送"，第二下赶上叫号就成了准备。离得远（别的图 / 50 米外）F1 先管传送
             if mp.travelF1 and mp.travelF1() then return true end
             if wbanBlockSelf() then return false end                        -- §307 D2
+            local rwhy = DUEL.rank.selfWhy()
+            if rwhy then mp.notice(rwhy, rwhy, 4.0); return false end
             local hp = mp.hostPid()
             if hp and hp > 0 and not mp.sameMapAs(hp) then                  -- §307 D1
                 if mp.travelF1 and mp.travelF1() then return true end      -- 11-17 连按两次 F1 去房主那里
-                mp.notice(T("不在对决地图：连按两次 F1 去房主那，到了再按 F1", "NOT ON THE DUEL MAP: PRESS F1 TWICE TO GO TO THE HOST'S MAP, THEN F1 TO READY"), "", 4.0)
+                mp.notice(T("不在对决地图 · 双击 F1 前往", "WRONG MAP · F1 x2 TO TRAVEL"), "", 4.0)
                 return false
             end
             DUEL.readySet[me] = true
@@ -362,7 +374,7 @@ function DUEL.wire(tn)
         s = s .. string.format("mpd=%d:%d\n", DUEL.mid, DUEL.round)
     end
     if mp.isHost() then
-        s = s .. "mdr=" .. tostring(mp.cfg() and mp.cfg().duelRot or "loser") .. "\n"
+        s = s .. "mdr=" .. tostring(DUEL.rot()) .. "\n"
               .. "mdu=" .. formatMdu(tn or nowFn()) .. "\n"
               .. "mdq=" .. formatMdq() .. "\n"
               .. "mdw=" .. string.format("%d:%d", DUEL.lastWinPid or 0, DUEL.lastLoserPid or 0) .. "\n"
@@ -374,7 +386,7 @@ function DUEL.wire(tn)
         -- 11-18：我选的只看不上场跟着每包状态走（房主认 dwo=；不靠可靠聊天那一条，丢了就永远卡在观众）
         s = s .. "dwo=" .. (DUEL.myWatch and "1" or "0") .. "\n"
     end
-    return s
+    return s .. DUEL.rank.wire(tn or nowFn())      -- 12-24 盟主房：排位编号 / 命中统计 / 我多久没收到对手
 end
 
 function DUEL.onPacket(t, tn)
@@ -387,6 +399,7 @@ function DUEL.onPacket(t, tn)
             hp = tonumber(t.hp),
             hpm = tonumber(t.hpm),
             mpd = t.mpd,
+            at = tn,
             nm = t.nm and WORDS and WORDS.mask(t.nm) or t.nm,
         }
         -- §307 D5：对手本回合掉的血（旧版没有 dtk= → 这个表里就没有）
@@ -398,6 +411,7 @@ function DUEL.onPacket(t, tn)
         elseif DUEL.peerDtk[src] then
             DUEL.peerDtk[src] = nil
         end
+        DUEL.rank.onPacket(src, t, tn)
     end
     if t.mdr and t.mdr ~= "" and not mp.isHost() and src == mp.hostPid() then
         DUEL.remoteRot = t.mdr      -- 11-18 房主的轮换规则（fixed = 只有前两位上场），客机自己算谁被排除
@@ -446,7 +460,7 @@ function DUEL.onChat(rest)
 
     if kind == "s" and not mp.isHost() then
         local mdu, mdq = data:match("^([^|]+)|(.*)$")
-        if mdu then applyNetState(mdu, mdq, tn) end
+        if mdu then applyNetState(mdu, mdq, tn, nil, nil, true) end
     elseif kind == "a" and not mp.isHost() then
         -- §307 D1：场地（可靠聊天这一路；状态包 mda= 是另一路）。data = 局号|cx:cy:cz:yaw:radius|地图
         local midStr, tok, map = data:match("^(%d+)|(.-)|(.*)$")
@@ -463,20 +477,23 @@ function DUEL.onChat(rest)
             DUEL.readySet[pid] = nil
             duelUiSync("对决 准备被撤")
             if code == "map" then
-                mp.notice(T("不在对决地图：连按两次 F1 去房主那，到了再按 F1", "NOT ON THE DUEL MAP: PRESS F1 TWICE TO GO TO THE HOST'S MAP, THEN F1 TO READY"), "", 4.0)
+                mp.notice(T("不在对决地图 · 双击 F1 前往", "WRONG MAP · F1 x2 TO TRAVEL"), "", 4.0)
+            elseif code == "rank" then
+                mp.notice(T("排位账号未就绪 · 请稍后再试", "RANKED ACCOUNT NOT READY · TRY AGAIN"), "", 4.0)
             elseif code == "wban" then
-                mp.notice(T("房主复核：装着禁用武器，换掉再准备", "HOST CHECK: YOU HAVE A BANNED WEAPON / PHANTOM EDGE - SWAP IT OUT, THEN READY"), "", 4.0)
+                mp.notice(T("携带禁用兵器 · 请更换", "BANNED GEAR EQUIPPED · SWAP IT"), "", 4.0)
             end
         end
     elseif kind == "t" and not mp.isHost() then
         -- §307 D3 / D8：认输 / 掉线的广播提示
         local code, pidStr = data:match("^(%a+)|(%d+)$")
-        if code and pidStr then showAnnounce(code, tonumber(pidStr)) end
+        if code and pidStr then DUEL.rank.mark(code, tonumber(pidStr)); showAnnounce(code, tonumber(pidStr)) end
     elseif kind == "o" and not mp.isHost() then
         -- §307 D7 / D8：这一回合 / 这一场的赢家 + 输家；各端据此播倒地（平局 = 两边都倒）
         local w, l, mid, rd = data:match("^(%d+)|(%d+)|(%d+)|(%d+)$")
         if w then
             DUEL.lastWinPid, DUEL.lastLoserPid = tonumber(w), tonumber(l)
+            DUEL.rank.outcome(tonumber(w), tonumber(l), tonumber(mid), tonumber(rd), tn)
             if tonumber(mid) == DUEL.mid and tonumber(rd) == (DUEL.round or 0) then
                 applyRoundFall(DUEL.lastWinPid, tonumber(mid), tonumber(rd))
             end
@@ -574,10 +591,11 @@ function DUEL.onHostChanged(newHost, isNowHost, tn, oldHost)
     syncRoster(mp.roster())
 
     local hName = mp.nameOf(newHost)
-    local msg = string.format(T("%s 成为房主", "%s IS NOW THE HOST"), hName)
+    local msg = string.format(T("%s 成为房主", "NEW HOST: %s"), hName)
     if ctx.notice then ctx.notice(msg, "", 2.0) end
     out("对决：%s", msg)
 
+    if isNowHost then DUEL.rank.hostAt = tn end
     local inFight = (DUEL.state == "cd" or DUEL.state == "fight" or DUEL.state == "rend")
     local wasFighter = oldHost and (oldHost == DUEL.fa or oldHost == DUEL.fb)
 
@@ -585,6 +603,7 @@ function DUEL.onHostChanged(newHost, isNowHost, tn, oldHost)
         -- 房主是上场选手时走了：这场按他认输结束、对手赢、接着叫下一位
         local survivor = (oldHost == DUEL.fa) and DUEL.fb or DUEL.fa
         out("对决：选手房主 pid=%d 离开，对手 pid=%d 获胜", oldHost, survivor)
+        DUEL.rank.mark("left", oldHost)
         if isNowHost then
             DUEL.loop = true
             finishMatch(survivor, oldHost, "选手离开，对手获胜", tn)
@@ -627,7 +646,7 @@ function DUEL.onHostChanged(newHost, isNowHost, tn, oldHost)
             sendDuelCmd(0, 0, false)
             mp.notifyTag("idle")
             broadcastHostState(tn, true)
-            local msg2 = T("你已成为新房主", "YOU ARE NOW HOST")
+            local msg2 = T("你已成为房主", "YOU ARE NOW THE HOST")
             if ctx.notice then ctx.notice(msg2, "", 2.0) end
             out("对决：%s", msg2)
         end
@@ -636,6 +655,7 @@ end
 
 function DUEL.onLeave(why, tn)
     tn = tn or nowFn()
+    DUEL.rank.onLeave(why)
     fireMatchEnd(why or "离开房间")
     cleanupFighter(why or "离开房间")
     mp.specStop(why or "离开房间")
@@ -677,8 +697,8 @@ end
 -- 旧版 1v1 准备面板房主有"按 F2 把这里设为场地"，新版对决 / 多人房没有。等人 / 即将对决时加一行小字：
 -- 房主写 F2（场地以房主存的为准，§476 叫号 / 开打时用）+ Insert，其他人只写 Insert（Insert 三档里前两档会把这行也藏掉）
 function DUEL.tipRow()
-    local c = mp.isHost() and T("F2 把这里设为场地    Insert 隐藏模组文字", "F2: SET ARENA HERE    INSERT: HIDE MOD TEXT")
-                          or T("Insert 隐藏模组文字", "INSERT: HIDE MOD TEXT")
+    local c = mp.isHost() and T("F2 设为场地  Insert 隐藏文字", "F2 SET ARENA  INS HIDE TEXT")
+                          or T("Insert 隐藏文字", "INS HIDE TEXT")
     return { c = c, col = { R = 170, G = 170, B = 170, A = 255 }, size = 0.7 }
 end
 
@@ -695,21 +715,20 @@ function DUEL.hudRows(tn)
     local nA = DUEL.fa > 0 and mp.nameOf(DUEL.fa) or "-"
     local nB = DUEL.fb > 0 and mp.nameOf(DUEL.fb) or "-"
     local nxt = DUEL.getQueueNext()
-    local nxtName = nxt and mp.nameOf(nxt) or T("无", "NONE")
+    local nxtName = nxt and mp.nameOf(nxt)
     local rem = remSecInt(tn)
     local isF = DUEL.isFighter()
+    -- 选手自己看：对面就一个人，不带编号和称号（右侧窄，带上会折成两行）
+    local function foeName(pid) return (mp.nameOf(pid):gsub("^【.-】", ""):gsub("（%d+号）$", ""):gsub(" %(#%d+%)$", "")) end
+    local function nextRow(size) if nxt then rows[#rows + 1] = { c = T("下一位：", "NEXT: ") .. nxtName, col = colMute, size = size } end end
+    local rkOn = DUEL.rank.on()
+    local modeZh, modeEn = rkOn and "武林盟主" or "1v1 对决", rkOn and "RANKED" or "1V1 DUEL"
 
     if DUEL.state == "idle" then
         local q = activeQueue()
-        local roleTxt = (#q < 2) and T("等人进来（够 2 人自动叫号）", "WAITING FOR PLAYERS")
-                        or T("马上叫号…", "CALLING THE NEXT PAIR...")
-        -- 11-17 用户："1v1 对决 · 可上场 4 人"读着像 4 个人上场：人数不写，只有不够 2 人开不了时提示
-        rows[#rows + 1] = { c = (#q < 2) and T("1v1 对决 · 还差人（能上场的不到 2 人）", "1V1 DUEL · NEED AT LEAST 2 PLAYERS")
-                                       or T("1v1 对决", "1V1 DUEL"), col = colTitle }
-        rows[#rows + 1] = { c = roleTxt .. (DUEL.myWatch and T("  [只看不上场]", "  [WATCH ONLY]") or ""), col = colInfo }
-        if nxt then
-            rows[#rows + 1] = { c = T("下一位：", "NEXT: ") .. nxtName, col = colMute }
-        end
+        -- 12-24 用户"文案太啰嗦太口语化，不像一个游戏措辞"：一行一件事，不带括号说明
+        rows[#rows + 1] = { c = T(modeZh, modeEn), col = colTitle }
+        rows[#rows + 1] = { c = DUEL.myWatch and T("观战中", "SPECTATING") or #q < 2 and T("等待对手", "AWAITING OPPONENT") or T("即将对决", "UP NEXT"), col = colInfo }
         rows[#rows + 1] = DUEL.tipRow()          -- §478
     elseif DUEL.state == "ready" then
         -- 11-17 用户"能换成以前的布局 / 颜色区分么，然后移到右边"：同旧版 1v1 的准备面板（main.lua idleRows）——
@@ -720,20 +739,21 @@ function DUEL.hudRows(tn)
             local ok = DUEL.readySet[pid] and true or false
             return { l = name .. T("：", ":"), v = ok and T("已准备", "READY") or T("未准备", "NOT READY"), col = ok and colGreen or colRed }
         end
-        rows[#rows + 1] = { c = T("1v1 对决 · 即将对决", "1V1 DUEL · UP NEXT"), col = colTitle }
+        rows[#rows + 1] = { c = T(modeZh .. " · 即将对决", modeEn .. " · UP NEXT"), col = colTitle }
         if isF then
             local opp = oppOf(me)
             rows[#rows + 1] = readyRow(me, T("我方", "YOU"))
-            rows[#rows + 1] = readyRow(opp, mp.nameOf(opp))
+            rows[#rows + 1] = readyRow(opp, foeName(opp))
             if not DUEL.readySet[me] then
-                rows[#rows + 1] = { c = T("按 F1 准备", "PRESS F1 TO READY"), col = colInfo, size = 0.75 }
+                rows[#rows + 1] = { c = T("F1 准备", "F1 READY"), col = colInfo, size = 0.75 }
             else
-                rows[#rows + 1] = { c = T("再按 F1 取消准备", "PRESS F1 AGAIN TO CANCEL"), col = colInfo, size = 0.75 }   -- §476
+                rows[#rows + 1] = { c = T("F1 取消准备", "F1 CANCEL"), col = colInfo, size = 0.75 }   -- §476
             end
         else
             rows[#rows + 1] = readyRow(DUEL.fa, nA)
             rows[#rows + 1] = readyRow(DUEL.fb, nB)
-            rows[#rows + 1] = { c = T("等两人按 F1 开打  下一位：", "WAITING FOR F1  NEXT: ") .. nxtName, col = colMute, size = 0.75 }
+            rows[#rows + 1] = { c = T("等待双方准备", "WAITING FOR BOTH TO READY"), col = colMute, size = 0.75 }
+            nextRow(0.75)
         end
         rows[#rows + 1] = DUEL.tipRow()          -- §478
     elseif DUEL.state == "fight" and isF then
@@ -748,7 +768,7 @@ function DUEL.hudRows(tn)
         -- 11-17 用户"新的提示也压缩在右边"：以前一行写满"第 N 回合（抢 K） A 0 : 0 B [时间]"再加一长行观看 / 下一位，
         -- 现在拆成短行：回合 + 时间 / 每人一行比分（同旧版 1v1 面板的"名字：值"）/ 小字提示
         local bo = mp.bestOf()
-        local head = string.format(T("第 %d 回合（抢 %d）", "ROUND %d (FT%d)"), math.max(1, DUEL.round), mp.toWin(bo))
+        local head = string.format(T("第 %d 回合 · 抢 %d", "ROUND %d · FT%d"), math.max(1, DUEL.round), mp.toWin(bo))
         if (DUEL.state == "cd" or DUEL.state == "fight") and rem > 0 then
             head = head .. "  " .. remText(rem)
         end
@@ -759,7 +779,7 @@ function DUEL.hudRows(tn)
         if isF then
             local meIsA = (me == DUEL.fa)
             rows[#rows + 1] = scoreRow(me, T("我方", "YOU"), meIsA and DUEL.winsA or DUEL.winsB)
-            rows[#rows + 1] = scoreRow(oppOf(me), mp.nameOf(oppOf(me)), meIsA and DUEL.winsB or DUEL.winsA)
+            rows[#rows + 1] = scoreRow(oppOf(me), foeName(oppOf(me)), meIsA and DUEL.winsB or DUEL.winsA)
         else
             rows[#rows + 1] = scoreRow(DUEL.fa, nA, DUEL.winsA)
             rows[#rows + 1] = scoreRow(DUEL.fb, nB, DUEL.winsB)
@@ -767,33 +787,34 @@ function DUEL.hudRows(tn)
         local small = 0.75
         if DUEL.state == "cd" then
             if isF then
-                rows[#rows + 1] = { c = T("准备开打！", "GET READY!"), col = colWarn, center = true }
+                rows[#rows + 1] = { c = T("准备开战", "GET READY"), col = colWarn, center = true }
             else
-                rows[#rows + 1] = { c = T("PgUp / PgDn 换视角", "PGUP / PGDN: CAMERA"), col = colMute, size = small }
+                rows[#rows + 1] = { c = T("PgUp / PgDn 切换视角", "PGUP / PGDN CAMERA"), col = colMute, size = small }
             end
         elseif DUEL.state == "fight" then
             -- 选手交手中走上面那个分支（只留时间）；这里是观众
-            rows[#rows + 1] = { c = T("PgUp / PgDn 换视角", "PGUP / PGDN: CAMERA"), col = colMute, size = small }
-            rows[#rows + 1] = { c = T("下一位：", "NEXT: ") .. nxtName, col = colMute, size = small }
+            rows[#rows + 1] = { c = T("PgUp / PgDn 切换视角", "PGUP / PGDN CAMERA"), col = colMute, size = small }
+            nextRow(small)
         elseif DUEL.state == "rend" then
-            local msg = (DUEL.lastWinPid == 0) and T("本回合平局，准备重打", "ROUND DRAW, REPLAY")
-                        or string.format(T("%s 赢下本回合", "%s WINS THE ROUND"), mp.nameOf(DUEL.lastWinPid))
+            local w = DUEL.lastWinPid
+            local msg = w == 0 and T("平局 · 重赛", "DRAW · REMATCH") or isF and (w == me and T("本回合胜", "ROUND WON") or T("本回合负", "ROUND LOST"))
+                        or string.format(T("%s 胜此回合", "%s TAKES THE ROUND"), mp.nameOf(w))
             rows[#rows + 1] = { c = msg, col = colInfo }
         elseif DUEL.state == "end" then
             -- 实测（11-14）：客机拿不到房主的结束原因，以前显示成"胜者：你 ()"；没原因就不带括号
-            local why = (DUEL.lastEndWhy or "") ~= "" and ("  (" .. DUEL.lastEndWhy .. ")") or ""
-            local msg = (DUEL.lastWinPid > 0)
-                        and (string.format(T("胜者：%s", "WINNER: %s"), mp.nameOf(DUEL.lastWinPid)) .. why)
-                        or (DUEL.lastEndWhy ~= "" and DUEL.lastEndWhy or T("本场结束", "MATCH ENDED"))
+            local why, w = DUEL.whyText(DUEL.lastEndWhy), DUEL.lastWinPid
+            local msg = w > 0 and (isF and (w == me and T("胜利", "VICTORY") or T("败北", "DEFEAT")) or string.format(T("%s 胜", "%s WINS"), mp.nameOf(w))) .. (why ~= "" and " · " .. why or "")
+                        or why ~= "" and why or T("对决结束", "DUEL OVER")
             rows[#rows + 1] = { c = msg, col = colTitle }
             if DUEL.stateTill or DUEL.remSync > 0 then
-                rows[#rows + 1] = { c = string.format(T("%d 秒后下一场", "NEXT MATCH IN %ds"), rem), col = colMute, size = small }
-                rows[#rows + 1] = { c = T("下一位：", "NEXT: ") .. nxtName, col = colMute, size = small }
+                rows[#rows + 1] = { c = string.format(T("下一场 %d 秒", "NEXT DUEL %ds"), rem), col = colMute, size = small }
+                nextRow(small)
             else
-                rows[#rows + 1] = { c = T("等人进来（够 2 人自动叫号）", "WAITING FOR PLAYERS"), col = colMute, size = small }
+                rows[#rows + 1] = { c = T("等待对手", "AWAITING OPPONENT"), col = colMute, size = small }
             end
         end
     end
+    for _, r in ipairs(DUEL.rank.rows(tn)) do rows[#rows + 1] = r end      -- 12-24 武林盟主：积分 / 对手积分 / 上一场结算
     return rows
 end
 
@@ -852,7 +873,7 @@ function DUEL.queueRows(items, pT)
     local isH = mp.isHost()
     syncRoster(mp.roster())
     if isH and #DUEL.order > 1 then
-        items[#items + 1] = { label = T_("（房主：点一个人选中，再调上场顺序）", "(HOST: CLICK A PLAYER, THEN REORDER)") }
+        items[#items + 1] = { label = T_("点选成员 · 调整出场顺序", "SELECT A PLAYER TO REORDER") }
     end
     if DUEL.selPid and not listHas(DUEL.order, DUEL.selPid) then DUEL.selPid = nil end
     for i = 1, #DUEL.order do
@@ -860,8 +881,8 @@ function DUEL.queueRows(items, pT)
         local st = DUEL.stats[pid] or { w = 0, l = 0 }
         local tag
         if pid == DUEL.fa or pid == DUEL.fb then tag = T_("[在场]", "[IN]")
-        elseif DUEL.watch[pid] then tag = T_("[只看]", "[WATCH]")          -- 11-18 mdq 里是"自己选的只看"（fixed 排除的不算）
-        elseif DUEL.isWatch(pid) then tag = T_("[轮换外]", "[PARKED]")     -- 房主设了"只有前两位上场"，排在前两位之外
+        elseif DUEL.watch[pid] then tag = T_("[观战]", "[WATCH]")          -- 11-18 mdq 里是"自己选的只看"（fixed 排除的不算）
+        elseif DUEL.isWatch(pid) then tag = T_("[候补]", "[BENCH]")     -- 房主设了"只有前两位上场"，排在前两位之外
         else tag = "#" .. i end
         local meMark = (pid == me) and T_("（我）", " (ME)") or ""
         local sel = isH and DUEL.selPid == pid
@@ -871,9 +892,9 @@ function DUEL.queueRows(items, pT)
         end
         items[#items + 1] = it
         if sel and not fighterLocked(pid) then
-            items[#items + 1] = { label = T_("      ↑ 往前一位", "      ↑ MOVE UP"), act = function() DUEL.moveInQueue(pid, "up") end }
-            items[#items + 1] = { label = T_("      ↓ 往后一位", "      ↓ MOVE DOWN"), act = function() DUEL.moveInQueue(pid, "down") end }
-            items[#items + 1] = { label = T_("      设为下一位上场", "      MAKE NEXT UP"), act = function() DUEL.moveInQueue(pid, "next") end }
+            items[#items + 1] = { label = T_("      ↑ 前移", "      ↑ MOVE UP"), act = function() DUEL.moveInQueue(pid, "up") end }
+            items[#items + 1] = { label = T_("      ↓ 后移", "      ↓ MOVE DOWN"), act = function() DUEL.moveInQueue(pid, "down") end }
+            items[#items + 1] = { label = T_("      下一位出场", "      NEXT UP"), act = function() DUEL.moveInQueue(pid, "next") end }
         end
     end
 end
@@ -888,32 +909,33 @@ function DUEL.panel(items, pT, part, entry)
     local c = mp.cfg() or {}
 
     if part == "settings" then     -- 房间人数是三个玩法共用的一行（MP.rulesRows），这里只有轮换规则
-        local rotName = (c.duelRot == "both") and T_("两人都下场", "BOTH ROTATE")
-                        or (c.duelRot == "fixed") and T_("只有前两位上场（其他人只观战）", "FIRST TWO ONLY (OTHERS WATCH)")
-                        or T_("败者下场（胜者守擂）", "LOSER ROTATES")
+        local rot = DUEL.rot()
+        local rotName = (rot == "both") and T_("双方轮换", "BOTH ROTATE")
+                        or (rot == "fixed") and T_("固定两人", "FIXED PAIR")
+                        or T_("胜者守擂", "WINNER STAYS")
         items[#items + 1] = {
-            label = string.format(T_("轮换规则：< %s >", "ROTATION: < %s >"), rotName),
-            act = isH and function() mp.stepCfg("duelRot", DUEL.ROTS) end or nil
+            label = string.format(T_("轮换：< %s >", "ROTATION: < %s >"), rotName),
+            act = isH and function() mp.stepCfg("duelRot", DUEL.rank.on() and { "loser", "fixed" } or DUEL.ROTS) end or nil
         }
         return
     end
 
     local watchName = DUEL.myWatch and T_("开", "ON") or T_("关", "OFF")
     items[#items + 1] = {
-        id = "watch", label = string.format(T_("只观战：< %s >", "WATCH ONLY: < %s >"), watchName),
+        id = "watch", label = string.format(T_("仅观战：< %s >", "WATCH ONLY: < %s >"), watchName),
         act = function() DUEL.setWatchOnly(not DUEL.myWatch) end
     }
     -- 11-18：轮换规则写出来（以前客机只能看到自己 [只看]，不知道是房主设的"只有前两位上场"）
-    local rot = isH and (c.duelRot or "loser") or DUEL.remoteRot
-    local rotName = (rot == "both") and T_("两人都下场", "BOTH ROTATE")
-                    or (rot == "fixed") and T_("只有前两位上场（其他人一直观战）", "FIRST TWO ONLY (OTHERS WATCH)")
-                    or (rot == "loser") and T_("败者下场（胜者守擂）", "LOSER ROTATES")
+    local rot = isH and DUEL.rot() or DUEL.remoteRot
+    local rotName = (rot == "both") and T_("双方轮换", "BOTH ROTATE")
+                    or (rot == "fixed") and T_("固定两人", "FIXED PAIR")
+                    or (rot == "loser") and T_("胜者守擂", "WINNER STAYS")
                     or nil
     if rotName and (not isH or rot == "fixed") then
-        items[#items + 1] = { label = T_("房主轮换规则：", "HOST ROTATION: ") .. rotName }
+        items[#items + 1] = { label = T_("轮换：", "ROTATION: ") .. rotName }
     end
     if not DUEL.myWatch and DUEL.isWatch(me) then
-        items[#items + 1] = { label = T_("你在轮换外：请房主改规则或把你调成下一位", "OUTSIDE THE ROTATION: ASK THE HOST TO CHANGE IT OR MOVE YOU UP") }
+        items[#items + 1] = { label = T_("候补中 · 由房主安排出场", "ON THE BENCH · THE HOST SETS THE ORDER") }
     end
 
     if DUEL.fa and DUEL.fa ~= 0 and DUEL.fb and DUEL.fb ~= 0 then

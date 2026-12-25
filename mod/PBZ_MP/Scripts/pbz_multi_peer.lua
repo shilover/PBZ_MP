@@ -903,6 +903,13 @@ function MP.hideStep(s, tn)
     s.posAt = tn
     pcall(function() s.pup:K2_SetActorLocation({ X = a.X, Y = a.Y, Z = a.Z + 20.0 }, false, {}, true) end)
 end
+-- 12-25 扩展玩法指定这个人的替身一直藏着（hidePeer(编号) 钩子；躲猫猫：变成物件的人）。不看距离、不看"远处玩家简化显示"
+function MP.hideWant(s)
+    local x = MODEX.cur()
+    if not (x and type(x.hidePeer) == "function") then return false end
+    local ok, v = pcall(x.hidePeer, s.idx)
+    return ok and v == true
+end
 function MP.lodStep(tn)
     local cfg = MP.LOD
     if tn - (NETP.lodAt or -1e9) < cfg.EVERY then return end
@@ -938,7 +945,7 @@ function MP.lodStep(tn)
         end
         local n = ctx.lod.decide(rs, tn, off, simple, cfg)
         for _, r in ipairs(rs) do
-            local s, tier = r.s, r.newTier
+            local s, tier = r.s, MP.hideWant(r.s) and "hide" or r.newTier
             if tier ~= (s.lodTier or "full") then MP.lodSwitch(s, s.lodTier or "full", tier, tn) end
             s.lodTier = tier
             s.peer.lod = ctx.lod.frameCfg(tier, cfg)
@@ -967,6 +974,7 @@ function MP.lodStep(tn)
             elseif r.d <= cfg.NEAR_R then tier = "near"
             else tier = "far" end
         end
+        if MP.hideWant(s) then tier = "hide" end
         if tier ~= (s.lodTier or "full") then MP.lodSwitch(s, s.lodTier or "full", tier, tn) end
         s.lodTier = tier
         s.peer.lod = tier == "near" and cfg.NEAR or (tier == "far" and cfg.FAR or nil)
@@ -1109,7 +1117,7 @@ local function netEnsureLoop()
     NETP.gen = NETP.gen + 1
     local gen = NETP.gen
     out("多人联机开始：收到别的玩家的包，开始驱动替身")
-    if ctx.notice then ctx.notice("多人联机", "收到别的玩家了；按 F1 开局（庞镇等玩法要全员按 F1 准备）", 4.0) end     -- §316 写明不用每人同意
+    if ctx.notice and not inMatch() then ctx.notice("多人联机", "已连接其他玩家 · F1 开局（部分玩法需全员准备）", 4.0) end     -- §316 写明不用每人同意；12-25 双开：对局打到一半有人进来观战，正在打的人不该看到"F1 开局"
     -- 12-08 §521 2d 基础包的每帧循环（关了 / 代数变了 / 切图就停，pcall + 出错走 nfErr 限频）；老基础包没有 = 下面照旧
     if ctx.loop and ctx.loop("多人联机", function() return NETP.on and NETP.gen == gen end,
                              function() return MP.netFrameP() end, { err = function(err) nfErr("整拍", err) end }) then
@@ -1150,7 +1158,7 @@ function MP.feed(t, tn)
     if t.mwo == "0" or t.mwo == "1" then RULE.peerWatch[pid] = t.mwo == "1" end
     -- 12-01 全员确认（readyCheck）：在别的图也要记（庞镇可以从任何地图开局），所以放在同图门槛前面
     if t.mrdy then MP.RDY.peer[pid] = (t.mrdy ~= "-" and t.mrdy ~= "") and t.mrdy or nil end
-    if t.mrs and pid == hostPid() and not isHost() then MP.RDY.host = { seq = tonumber(t.mrs) or 0, cnt = t.mrc, at = tn } end
+    if t.mrs and pid == hostPid() and not isHost() then MP.RDY.host = { seq = tonumber(t.mrs) or 0, cnt = t.mrc, cap = tonumber(t.mrn), at = tn } end
     -- 扩展玩法：对方装了哪些（mxm=，开局 / 中途加入时房主只让装了这个玩法的人上场）
     if t.mxm ~= nil then
         RULE.peerModes = RULE.peerModes or {}
@@ -1198,13 +1206,20 @@ function MP.feed(t, tn)
                     RULE.fullNotified = RULE.fullNotified or {}
                     if not RULE.fullNotified[pid] then
                         RULE.fullNotified[pid] = true
-                        local msg = string.format(T("本局名额已满（最多 %d 人，离开不回收），新加入者本局观战", "ROUND FULL (%d UNIQUE PLAYERS; DEPARTURES DO NOT FREE SLOTS), NEW ARRIVALS SPECTATE"), limit)
+                        local msg = string.format(T("本局名额已满（上限 %d 人），新加入者本局观战", "ROUND FULL (%d UNIQUE PLAYERS; DEPARTURES DO NOT FREE SLOTS), NEW ARRIVALS SPECTATE"), limit)
                         out("%s：%d 号未入场；%s", MP.modeTitle(RULE.mode), pid, msg)
                         if ctx.notice then ctx.notice(MP.modeTitle(RULE.mode), msg, 5.0) end
                     end
                 end
                 break
             end
+        end
+    end
+    if t.mbv then      -- 12-25 怪物的位置包：和有没有替身 / 在不在同一张图无关，放在前面
+        local pr = MP.modeHook("poseRecv")
+        if pr then
+            local okP, errP = pcall(pr, pid, t, tn)
+            if not okP and not NETP.poseWarn then NETP.poseWarn = true; out("!! 多人：玩法位置包 -> %s", tostring(errP)) end
         end
     end
     if t.mtp then
@@ -1219,6 +1234,8 @@ function MP.feed(t, tn)
     if t.mpo and not isHost() then MP.hostTeams = tonumber(t.mpo) end      -- §317 房主对局外的分队设置
     if t.mpv and not isHost() and pid == hostPid() then MP.onHostTeams(pid, t.mpv) end      -- 12-22 房主分好的队
     if t.mpmo and not isHost() and t.mpmo:match("^[%a_]+$") then MP.hostIdleMode = t.mpmo end      -- 12-02 房主对局外选的玩法
+    if t.mpmc and not isHost() and pid == hostPid() and #t.mpmc <= 300 then MP.hostModeCfg = t.mpmc end      -- 12-25 房主这个玩法的设置（接任时沿用）
+    if t.msz and not isHost() and pid == hostPid() then MP.hostSize = tonumber(t.msz) end      -- 12-25 房间几个位置（客机面板画空位）
     if t.rfp ~= nil then
         RULE.peerRfp = RULE.peerRfp or {}
         local mid, fp = t.rfp:match("^(%d+):(%x+)$")
@@ -1229,7 +1246,7 @@ function MP.feed(t, tn)
             local key = tostring(mid) .. ":" .. pid
             if not RULE.rfpWarned[key] then
                 RULE.rfpWarned[key] = true
-                local msg = string.format(T("%s 的规则和你不一致", "%s'S RULES DO NOT MATCH YOURS"), nameOf(pid))
+                local msg = string.format(T("%s 的规则与你不一致", "%s'S RULES DO NOT MATCH YOURS"), nameOf(pid))
                 if ctx.notice then ctx.notice(msg, "", 3.0) end
                 out("多人对局：%s（对局 #%s）", msg, tostring(mid))
             end
@@ -1288,6 +1305,8 @@ function MP.feed(t, tn)
             NETP.pstand = NETP.pstand or {}
             NETP.pstand[pid] = NETP.ppos[pid]
         end
+        local FH = ctx.followHost
+        if FH and FH.stand then NETP.pland = NETP.pland or {}; NETP.pland[pid] = FH.stand(NETP.pland[pid], NETP.ppos[pid], t.air == "1", t.map, tn) end      -- 12-24 传到他那里的落点
         if pid == hostPid() and MP.travelOnHostPkt then MP.travelOnHostPkt(tn) end
     end
     -- detached 扩展玩法：参赛者可在别的图等待进场，不能让替身的同图门槛吞掉房主规则。

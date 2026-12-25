@@ -7,10 +7,52 @@
 --   停 AI / 叫醒 AI / 组件 tick / "常驻技能不取消"：里武林 stop / compTick / notResident、基础包召唤物木偶、斩马刀实测怪 → LO.aiStop / aiWake / compTick / notResident
 --   游戏正在加载关卡 / 过场镜头：里武林 ROY.gameLoading / ROY.inScene → LO.gameLoading / inCutscene（菜单早就有 E.menuOpen）
 --   读档后冻住新角色（停在原地不掉、挂无敌）/ 放开：里武林 ROY.freeze / unfreeze → LO.freezePawn / unfreezePawn
+--   给模组刷的怪补上刷怪点：登楼 / 里武林 Boss → LO.spawnHome（12-24）
 --   原生函数钩子只挂一次（挂到退出为止，运行中撤钩子会崩）：里武林铃铛 / 铃铛菜单 / 存档防护 → LO.hookOnce
 -- 规矩：只搬家；各调用方的秒数 / 阈值 / 日志照旧自己传、自己写。玩法 mod 拿不到（老基础包）就退回自己原来那份。
 return function(P__)
 local LO, valid, rawProp, E, traceHit, UEHelpers = P__.LO, P__.valid, P__.rawProp, P__.E, P__.traceHit, P__.UEHelpers
+
+-- ---------------------------------------------------------------- 刷怪点
+-- 原版的怪是刷怪器刷的，黑板 SpawnerLocation 记着它的位置；模组直接 SpawnActor 的没有，读出来是无效值（3.4e38）。
+-- 灭法之法（炎茹 / 雷婷 / 寒岁 / 蛊鹤）的飞行、分身、毒雾按它算：GA_Qishu_Passive_UpdateLocation 激活时读一次存进 Origin，
+-- 空中落点 = Origin + 朝目标 ±60° × Radious(2500) + 高 1200；空中横移（AirMoving）再按黑板那个点转着圈飞，没有就沿直线飞走。
+-- 12-24 用户"焰茹完全消失了"就是这样；登楼实测两处都要改，只改一处照样飞出去。
+-- st = 调用方给这只怪留的表（换了实例要换表）；path = 蓝图路径；at = { X, Y, Z }；r = 飞行半径（nil = 不改，原版 25 米）
+-- 半秒试一次，AI / 被动可能晚一点才起来，最多 20 次。返回 要记的日志 / nil, 是不是出错
+-- 【适配】Controller.SGameAIComponent.BlackboardComponent 的 SpawnerLocation；GA_Qishu_Passive_UpdateLocation_C 的 Origin / Radious
+LO.HOME = { SEC = 0.5, TRIES = 20, GA = "GA_Qishu_Passive_UpdateLocation_C" }
+local function homeNear(v, w) return v ~= nil and math.abs((tonumber(v.X) or 1e18) - w.X) < 1 and math.abs((tonumber(v.Y) or 1e18) - w.Y) < 1 end
+function LO.spawnHome(st, a, path, at, r, tn)
+    if st.homed or tn - (st.homeAt or -1e9) < LO.HOME.SEC then return nil end
+    st.homeAt, st.homeN = tn, (st.homeN or 0) + 1
+    local want, qishu, note = { X = at.X, Y = at.Y, Z = at.Z }, tostring(path):find("QiShu", 1, true) ~= nil, nil
+    if not st.homeBB then
+        pcall(function()
+            local bb, k = a.Controller.SGameAIComponent.BlackboardComponent, FName("SpawnerLocation")
+            local was = tonumber(bb:GetValueAsVector(k).X)
+            bb:SetValueAsVector(k, want)
+            st.homeBB = homeNear(bb:GetValueAsVector(k), want)
+            if st.homeBB and qishu then note = string.format("刷怪点补上了（原来 X = %.3g）", was or 0 / 0) end
+        end)
+    end
+    if qishu and not st.homeGA then
+        pcall(function()
+            local ga = LO.activeInstance(a, LO.HOME.GA, true)
+            local was = tonumber(ga.Origin.X)
+            ga.Origin = want
+            if r then ga.Radious = r end
+            st.homeGA = homeNear(ga.Origin, want)
+            if st.homeGA then note = (note and note .. "；" or "") .. string.format("飞行圆心补上了（原来 X = %.3g，半径 %.0f）", was or 0 / 0, tonumber(ga.Radious) or 0) end
+        end)
+    end
+    st.homed = st.homeBB and (st.homeGA or not qishu)
+    if not st.homed and st.homeN >= LO.HOME.TRIES then      -- 雷婷 / 蛊鹤没有那个被动，等满次数算完
+        st.homed = true
+        if qishu and not st.homeBB then return "刷怪点写不进黑板", true end
+    end
+    return note
+end
 
 -- ---------------------------------------------------------------- 退避重试
 -- rec = 调用方自己的记录表；opt.n / opt.at = 记在 rec 的哪两个字段（默认 n / at，里武林小怪用 failN / retryAt）。

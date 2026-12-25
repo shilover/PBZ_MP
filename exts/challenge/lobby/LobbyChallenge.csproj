@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 约战页的联机程序插件 lobby_challenge.dll（NativeAOT 原生库）。编：build_challenge.bat；写法同 exts\ranked\lobby\LobbyRanked.csproj。 -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <AssemblyName>lobby_challenge</AssemblyName>
+    <RootNamespace>ForNet</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Version>1.0.0</Version>
+    <Product>PBZ_MP</Product>
+    <Company>PBZ_MP</Company>
+    <AssemblyTitle>PBZ_MP challenge board plugin</AssemblyTitle>
+    <Description>Challenge board plugin for the PBZ_MP online panel</Description>
+    <Copyright>PBZ_MP authors, GPL-3.0</Copyright>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <DebugType>none</DebugType>
+    <NativeDebugSymbols>false</NativeDebugSymbols>
+    <!-- 12-25：不写版本信息、按默认优化编时 ESET 误报 Win64/Aotera.HC；这样编不报 -->
+    <OptimizationPreference>Size</OptimizationPreference>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+  </PropertyGroup>
+  <ItemGroup>
+    <LinkerArg Include="/Brepro" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="ChallengePlugin.cs" />
+  </ItemGroup>
+</Project>

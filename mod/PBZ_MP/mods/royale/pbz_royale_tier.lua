@@ -46,8 +46,8 @@ function R.easeOk(i) i = tonumber(i); return i and R.EASE[i] and i or 1 end
 function R.easeName(i, en) return R.EASE[R.easeOk(i)][en and 3 or 2] end
 function R.easeText(i, T)      -- "简单 · 怪物血量 75% · 不上榜"
     local e = R.EASE[R.easeOk(i)]
-    if e[1] == 100 then return T(e[2] .. " · 上榜", e[3] .. " · RANKED") end
-    return string.format(T("%s · 怪物血量 %d%% · 不上榜", "%s · ENEMY HP %d%% · NOT RANKED"), T(e[2], e[3]), e[1])
+    if e[1] == 100 then return T(e[2] .. " · 计入排行", e[3] .. " · RANKED") end
+    return string.format(T("%s · 怪物生命 %d%% · 不计入排行", "%s · ENEMY HP %d%% · NOT RANKED"), T(e[2], e[3]), e[1])
 end
 function R.valid(n) n = tonumber(n); return n ~= nil and n % 1 == 0 and n >= 1 and n <= R.N end
 function R.name(n, en)

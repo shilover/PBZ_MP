@@ -921,7 +921,7 @@ function NET.mpHudRows(tn)
         local d = sm.duelInfo and sm.duelInfo()
         local inCd = (d and d.fighter and d.state == "cd") or (sm.cdActive and sm.cdActive())
         if inCd then
-            for _, r in ipairs(NET.rulesRows(0.75, true)) do rows[#rows + 1] = r end     -- 这里看不见下面的 T / COL_* / CFG，全在 NET.rulesRows 里拼
+            for _, r in ipairs(NET.rulesRows(0.75, true, rows)) do rows[#rows + 1] = r end     -- 这里看不见下面的 T / COL_* / CFG，全在 NET.rulesRows 里拼
         end
     end
     for _, r in ipairs(rows or {}) do if not r.center then r.side = true end end
@@ -1107,7 +1107,9 @@ function NET.recvOne(p1, tn, t)
         list[#list + 1] = { id = tonumber(id), name = name, rcv = tn, age = ets and LAT.age(ets, tn) or pktAge }
     end
     table.sort(list, function(a, b) return a.id < b.id end)
+    local oldPos = NET.pos
     NET.pos = { X = tonumber(t.x) or 0, Y = tonumber(t.y) or 0, Z = tonumber(t.z) or 0 }
+    if FOLLOWHOST and FOLLOWHOST.stand then NET.pos.st = FOLLOWHOST.stand(oldPos and oldPos.st, NET.pos, t.air == "1", t.map, tn) end      -- 传到他那里的落点（MAPGO.landPos）
     NET.yaw = tonumber(t.yaw) or 0.0
     local vel = { X = tonumber(t.vx) or 0, Y = tonumber(t.vy) or 0 }
     LAT.onVel(NET.vel, vel, tn)                                                -- v0.27.0 急转 → 暂不外推

@@ -166,7 +166,7 @@ function ROY.onChat(rest)
         local pid = tonumber(data:match("^(%d+)|final$"))
         if pid and pid == from and not ROY.outPids[pid] then
             ROY.outPids[pid] = "clear"
-            if ctx.notice then ctx.notice(T("有人离开战场", "A PLAYER LEFT"), string.format(T("%d 号是旧版，打完湮灭 Boss 就离场了", "#%d (OLD VERSION) LEFT AFTER THE FINAL BOSS"), pid), 4.0) end
+            if ctx.notice then ctx.notice(T("有玩家离开战场", "A PLAYER LEFT"), string.format(T("%d 号版本过低，击败湮灭 Boss 后离场", "#%d (OLD VERSION) LEFT AFTER THE FINAL BOSS"), pid), 4.0) end
         end
     end
     return true
@@ -295,13 +295,13 @@ function ROY.onFight(tn)
     out("庞镇生存：计时开始（%s时钟，已过 %.1f 秒；到出生点后等了 %.1f 秒）", ROY.clock.src == "host" and "主机" or "本机",
         tn - ROY.startAt, tn - ROY.arrived)
     if ctx.notice and ROY.infinite() then ctx.notice(T("里武林 · 开始（无限）", "HIDDEN WULIN · ENDLESS"),
-        T(string.format("每 3 分钟一个 Boss，第 %d 个是湮灭 Boss；每 30 分钟小怪复活、宝箱可重开%s", ROY.INF_FINAL_EVERY,
-              ROY.chalRules() and "；倒下会掉装备、可能被捡走" or ""),      -- 12-22 局域网开房不再弹协议，这条改在开局说
+        T(string.format("每 3 分钟一名 Boss，第 %d 名为湮灭 Boss；每 30 分钟小怪与宝箱重置%s", ROY.INF_FINAL_EVERY,
+              ROY.chalRules() and "；倒下后遗落装备，可能被他人拾取" or ""),      -- 12-22 局域网开房不再弹协议，这条改在开局说
           string.format("A BOSS EVERY 3 MIN, EVERY %dTH IS A FINAL BOSS; MOBS AND CHESTS REFRESH EVERY 30 MIN%s", ROY.INF_FINAL_EVERY,
               ROY.chalRules() and "; FALLING DROPS YOUR GEAR" or "")), 5.0)
     elseif ctx.notice then ctx.notice(T("里武林 · 开始", "HIDDEN WULIN"),
-        string.format((TEAMS and TEAMS.isCoop and TEAMS.isCoop()) and T("打精英 / Boss 得分；%d 分钟到时分数最高者获胜", "SCORE ON ELITES / BOSSES; TOP SCORE AT %d MIN WINS")
-                      or T("打精英 / Boss / 玩家得分；%d 分钟到时分数最高者获胜", "SCORE ON ELITES / BOSSES / PLAYERS; TOP SCORE AT %d MIN WINS"), ROY.runMin()), 4.0) end
+        string.format((TEAMS and TEAMS.isCoop and TEAMS.isCoop()) and T("击败精英与 Boss 得分 · %d 分钟后分数最高者获胜", "SCORE ON ELITES / BOSSES; TOP SCORE AT %d MIN WINS")
+                      or T("击败精英、Boss 与玩家得分 · %d 分钟后分数最高者获胜", "SCORE ON ELITES / BOSSES / PLAYERS; TOP SCORE AT %d MIN WINS"), ROY.runMin()), 4.0) end
 end
 local function statusTick(tn)
     if not isHost() and haveTiers() and not ROY.tier() and ROY.active() and rule().st ~= "end"
@@ -886,7 +886,7 @@ function PORTAL.interact(e, p1, pc, tn)
     if down == nil then return end
     if not input.prompted and not ROY.dead and not ROY.uiBusy() and ctx.notice then
         input.prompted = true
-        local hint = input.defaults and T("按 E / 手柄 B 传送", "PRESS E / GAMEPAD B TO TELEPORT")
+        local hint = input.defaults and T("E / 手柄 B 传送", "PRESS E / GAMEPAD B TO TELEPORT")
             or T("按交互键传送", "PRESS INTERACT TO TELEPORT")
         ctx.notice(T("传送门", "PORTAL"), hint, 2.0)
     end
@@ -895,7 +895,7 @@ function PORTAL.interact(e, p1, pc, tn)
     local hitAge = tn - (r.lastHitAt or -1e9)
     local recentPvpHit = (r.lastHitBy or 0) > 0 and hitAge >= 0 and hitAge < 3.0
     if recentPvpHit or G.canPortalInteract(p1) ~= true then
-        if ctx.notice then ctx.notice(T("传送已锁定", "PORTAL LOCKED"), T("脱战后重新按交互键", "PRESS INTERACT AGAIN AFTER COMBAT"), 2.0) end
+        if ctx.notice then ctx.notice(T("传送已锁定", "PORTAL LOCKED"), T("脱离战斗后再按交互键", "PRESS INTERACT AGAIN AFTER COMBAT"), 2.0) end
         return
     end
     local d = e.to
@@ -1054,7 +1054,7 @@ function BOUND.step(tn)
     local d = BOUND.distOut(l.X, l.Y)
     if tn - BOUND.warnAt >= 2.0 and ctx.notice then
         BOUND.warnAt = tn
-        ctx.notice(T("超出范围", "OUT OF BOUNDS"), T("回到光柱围起来的区域里", "go back inside the beams"), 1.5)
+        ctx.notice(T("超出范围", "OUT OF BOUNDS"), T("请返回光柱范围之内", "go back inside the beams"), 1.5)
     end
     if tn - BOUND.outAt < ROY.BOUND_GRACE and d < ROY.BOUND_HARD then return end
     local back = BOUND.inside
@@ -1394,7 +1394,7 @@ function ROY.planBosses(tn)
     out("庞镇生存（Boss 预载）：按种子定好这局的 Boss（%s），先生成 %d 只藏起来，最慢的先读：%s", tostring(tier), #recs, loadOrderText(recs))
     if ctx.notice then
         ctx.notice(T("正在载入本局 Boss", "LOADING BOSSES"),
-                   string.format(T("共 %d 个，会卡几秒，之后不再卡", "%d BOSSES · A FEW SECONDS"), #recs), 6.0)
+                   string.format(T("共 %d 名，期间可能短暂卡顿", "%d BOSSES · A FEW SECONDS"), #recs), 6.0)
     end
 end
 

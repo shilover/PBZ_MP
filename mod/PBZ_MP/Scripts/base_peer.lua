@@ -532,6 +532,7 @@ function BASEX.multiCtx()
                 readKV = fileReadKV, writeFile = fileWrite, mpFile = NET_DIR .. "/mp.txt",     -- ②d 多人房间设置（人数 / 命数 / 时限）
                 hasAi = function() local X = EXTCTX; local N = X and X.NETUI; return N and N.lobby and N.lobby.hasai == "1" end,
                 aiLevel = function() local X = EXTCTX; local N = X and X.NETUI; return tonumber(N and N.lobby and N.lobby.ailevel) end,
+                lobbyErr = function() local X = EXTCTX; local N = X and X.NETUI; return N and N.lobby and N.lobby.err or "" end,     -- 联机程序拒绝 / 断开的原因（只留 10 秒）
                 tenAttach = function(pup) return BLK and BLK.tenAttach and BLK.tenAttach(pup) end,     -- §533.1 倒计时给每个替身接输入（张力会话）
                 myAtkInfo = function() local id = NET.myAtkId or 0; return id, NET.myAtkAt or 0, NET.evName and NET.evName[id] end,
                 -- §357 我最近这一招的技能还挂在我身上（还在放）：多人房 AI 掉血归属用，起手慢 / 后段才打到的招不再过了 0.6 秒就不算

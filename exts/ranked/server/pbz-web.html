@@ -78,11 +78,11 @@ let data = null, tab = 'top';
 try { tab = localStorage.getItem('pbz-rank-tab') || 'top'; } catch (e) {}
 
 const NOTES = {
-  top: '只算武林盟主排位的计分局（两边上报对上、同一对人每天前 3 场）。打满 5 场计分局的第一名是武林盟主。每月换赛季，分数回到 1000。',
-  weapons: '使用率 = 用这把武器的人次 ÷ 本赛季计分局的总人次（一局里拿着超过 20% 时间才算用过，一局可能算两把）。胜率 = 用它的那些局里赢的比例。',
+  top: '只算武林盟主排位的计分局（两边上报对上、同一对人每天前 3 场）。打满 5 场计分局的第一名是武林盟主。积分一直累计，不清零。',
+  weapons: '使用率 = 用这把武器的人次 ÷ 计分局的总人次（一局里拿着超过 20% 时间才算用过，一局可能算两把）。胜率 = 用它的那些局里赢的比例。',
   edges: '按每局装着的影之武装算。',
   moves: '招式名是按游戏内部名字拼出来的，不是官方译名。命中率 = 打中 ÷ 放出；被格挡 = 被对方格挡 / 弹反的比例；平均伤害只算打中的。',
-  champions: '每个赛季结束时的前三名。',
+  champions: '以前按月换赛季时，每个赛季结束时的前三名。现在不换赛季了，积分一直累计。',
   rules: '',
 };
 
@@ -116,11 +116,11 @@ const RULES_HTML = `<div class="rules">
 <li>每回合由主机判胜负；客机这边会对照自己看到的（自己有没有倒下、时间到时自己受的伤）复核，对不上会记一笔"争议"留给管理员看，这一局积分照常。</li>
 <li>同一对人每天（北京时间）只记前 3 场，之后照样能打，但不计分。</li>
 </ul>
-<h2>排行榜、盟主、赛季</h2>
+<h2>排行榜、盟主</h2>
 <ul>
 <li>打过 1 场计分局就上榜：按分数排，同分比胜场多、再比负场少。</li>
-<li>第一名并且本赛季打满 5 场计分局 = <span class="title">武林盟主</span>：名字前加【武林盟主】，房间在列表里置顶。第一名不满 5 场时这个赛季暂时没有盟主（不会让给第二名）。</li>
-<li>每月 1 日（北京时间）换赛季：所有人回到 1000 分、胜负清零，上赛季前三名进"历届盟主"。</li>
+<li>第一名并且打满 5 场计分局 = <span class="title">武林盟主</span>：名字前加【武林盟主】，房间在列表里置顶。第一名不满 5 场时暂时没有盟主（不会让给第二名）。</li>
+<li>积分、胜负一直累计，不按月清零。"历届盟主"是以前换赛季时留下的前三名。</li>
 <li>不计分 / 作废的局不算胜负，也不进武器 / 招式统计。作废次数显示在排行榜和游戏里"我"那一行，只显示、不扣分。</li>
 <li>隐私（0.34）：昵称请勿填写真实姓名 / 手机号 / QQ；排行榜上的昵称默认打星号显示；要改名或删除自己的记录，请到下载页留言联系作者。服务器只保存排位账号号（本机密钥的哈希）、昵称、胜负 / 积分 / 常用武器，不保存 SteamID / IP。</li>
 <li>排位账号是本机的一串密钥（不用 Steam）。换电脑在游戏联机面板 → 武林盟主 → 排行榜 → 排位账号里导出 / 导入。</li>
@@ -150,11 +150,11 @@ const RULES_HTML = `<div class="rules">
 <li>The host decides each round; the guest checks those calls against what it saw (did I really fall, how much damage did I take at time-out). Mismatches are logged as disputes for the admin; the rating is unaffected.</li>
 <li>The same two players get at most 3 rated matches per day (Beijing time); further matches are unrated.</li>
 </ul>
-<h2>Leaderboard, champion, seasons</h2>
+<h2>Leaderboard and champion</h2>
 <ul>
 <li>One rated match puts you on the board, sorted by rating, then more wins, then fewer losses.</li>
-<li>#1 with at least 5 rated matches this season is the Champion (title before the name, room listed first). If #1 has fewer than 5, there is no champion for now — it is not passed to #2.</li>
-<li>A new season starts on the 1st of each month (Beijing time): everyone goes back to 1000 and the top 3 enter the hall of fame.</li>
+<li>#1 with at least 5 rated matches is the Champion (title before the name, room listed first). If #1 has fewer than 5, there is no champion for now — it is not passed to #2.</li>
+<li>Rating, wins and losses keep adding up; there is no monthly reset. The hall of fame lists the top 3 of the past monthly seasons.</li>
 <li>Unrated / void matches don't count for wins, losses or stats. Your void count is shown on the board, with no penalty.</li>
 <li>Your ranked account is a key stored on your PC; export / import it from the Ranked Account page in the in-game panel.</li>
 </ul>
@@ -182,7 +182,7 @@ function render() {
   if (!data) return;
   let head = '', rows = [];
   if (tab === 'top') {
-    head = '<th>名次</th><th class="name">昵称</th><th class="name hide-sm">常用武器</th><th>分数</th><th>胜</th><th>负</th><th class="hide-sm">胜率</th><th class="hide-sm" title="本赛季作废的局数（只显示、不扣分）">作废</th>';
+    head = '<th>名次</th><th class="name">昵称</th><th class="name hide-sm">常用武器</th><th>分数</th><th>胜</th><th>负</th><th class="hide-sm">胜率</th><th class="hide-sm" title="作废的局数（只显示、不扣分）">作废</th>';
     rows = data.top.map((p) => `<tr class="${p.title ? 'champ' : ''}"><td>${p.rank}</td><td class="name">${p.title ? `<span class="title">【${esc(p.title)}】</span>` : ''}${esc(mask(p.nick))}</td>`
       + `<td class="name hide-sm">${esc(p.weapon || '—')}</td><td>${p.rating}</td><td class="win">${p.w}</td><td class="lose">${p.l}</td><td class="hide-sm">${p.w + p.l ? Math.round(p.w * 100 / (p.w + p.l)) : 0}%</td><td class="hide-sm">${p.v || 0}</td></tr>`);
   } else if (tab === 'weapons' || tab === 'edges') {
@@ -199,7 +199,7 @@ function render() {
     }).join('') + '</tr>');
   }
   v.innerHTML = rows.length ? `<table><thead><tr>${head}</tr></thead><tbody>${rows.join('')}</tbody></table>`
-    : '<div class="empty">这个赛季还没有数据</div>';
+    : '<div class="empty">还没有数据</div>';
 }
 
 async function load() {
@@ -207,7 +207,7 @@ async function load() {
     const r = await fetch('ranked.json?t=' + Date.now(), { cache: 'no-store' });
     data = await r.json();
     const t = new Date(data.updated);
-    document.getElementById('meta').textContent = `赛季 ${data.season} · 本赛季计分局 ${Math.round(data.people / 2)} 场 · 更新于 ${t.toLocaleString('zh-CN', { hour12: false })}`;
+    document.getElementById('meta').textContent = `计分局 ${Math.round(data.people / 2)} 场 · 更新于 ${t.toLocaleString('zh-CN', { hour12: false })}`;
   } catch (e) {
     document.getElementById('meta').textContent = '读取失败：' + e.message;
   }

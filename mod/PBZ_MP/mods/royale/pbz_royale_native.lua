@@ -576,17 +576,17 @@ function ROY.out(why, title, sub)
     rel(string.format("ry|o|%d|%s", myPid(), tostring(why or "time")))
     ROY.outPids[myPid()] = why or "time"
     -- 12-01 文案：倒下不出局（复活），出局只剩 弃权 / 房主没结算 / 旧版多人模块被击败 三种
-    local msg = title or (why == "time") and T("时间到 · 房主没结算", "TIME UP · NO RESULT FROM HOST")
+    local msg = title or (why == "time") and T("时间到 · 房主未结算", "TIME UP · NO RESULT FROM HOST")
                 or (why == "pvp") and T("被击败", "DEFEATED")
                 or T("已弃权", "YOU FORFEITED")
-    if ctx.notice then ctx.notice(msg, sub or T("观战到这局结束，这局不能再进", "SPECTATING TILL THE END; YOU CAN'T REJOIN THIS MATCH"), sub and 8.0 or 4.0) end
+    if ctx.notice then ctx.notice(msg, sub or T("观战至本局结束，不可重返", "SPECTATING TILL THE END; YOU CAN'T REJOIN THIS MATCH"), sub and 8.0 or 4.0) end
     out("庞镇生存：%s（%s）", msg, tostring(why))
 end
 -- 12-02：庞镇存档被拒（对不上）→ 这局观战（房主那边按出局记，和弃权同一条 ry|o）
 function ROY.saveOut()
     ROY.saveRefusedOut = true
-    ROY.out("out", T("庞镇存档有问题 · 这局只能观战", "ROYALE SAVE PROBLEM · SPECTATING THIS MATCH"),
-        T("需要重置：Home 面板 → 点「重置庞镇存档」（点两次确认），下一局开新号上场", "RESET NEEDED: HOME PANEL → RESET ROYALE SAVE (CLICK TWICE), NEW CHARACTER NEXT MATCH"))
+    ROY.out("out", T("庞镇存档异常 · 本局仅可观战", "ROYALE SAVE PROBLEM · SPECTATING THIS MATCH"),
+        T("请于 Home 面板选择「重置庞镇存档」（点击两次确认），下一局以新角色参战", "RESET NEEDED: HOME PANEL → RESET ROYALE SAVE (CLICK TWICE), NEW CHARACTER NEXT MATCH"))
 end
 
 function ROY.clear(why)
@@ -597,7 +597,7 @@ function ROY.clear(why)
     setOutState()
     if mp.specStart then pcall(mp.specStart) end
     rel(string.format("ry|c|%d|%s", myPid(), tostring(why or "final")))
-    if ctx.notice then ctx.notice(T("通关 · 已离开战场", "EXTRACTED"), T("带着本局战利品离开", "YOU LEAVE WITH YOUR LOOT"), 5.0) end
+    if ctx.notice then ctx.notice(T("通关 · 已离开战场", "EXTRACTED"), T("携本局战利品离场", "YOU LEAVE WITH YOUR LOOT"), 5.0) end
     out("庞镇生存：通关并离开战场")
 end
 
@@ -851,7 +851,7 @@ function ROY.chalDropNotice(n)
     out("庞镇生存（挑战）：有人倒下，世界等级 -%d（现在 %s，第 %d 次）", ROY.chalLvDrop() * (n or 1), tostring(lv), #(ROY.chalDrops or {}))
     if ctx.notice then
         ctx.notice(string.format(T("世界等级 -%d", "WORLD LEVEL -%d"), ROY.chalLvDrop() * (n or 1)),
-            lv and string.format(T("现在 %d 级", "NOW LEVEL %d"), lv) or "", 3.0)
+            lv and string.format(T("当前 %d 级", "NOW LEVEL %d"), lv) or "", 3.0)
     end
 end
 -- 房主：一次倒下记进表、广播
@@ -946,8 +946,8 @@ function ROY.onSeatMsg(data)
     out("庞镇生存：接回原来的位置（原来 %d 号）：倒过 %d 次，击杀 %d / %d / %d，%s", old, d, ROY.myKills.b, ROY.myKills.e, ROY.myKills.m,
         kp and "本机还记着离开时的样子" or "本机没有记录（重开过游戏）")
     if ctx.notice then
-        ctx.notice(T("欢迎回来，接着打", "WELCOME BACK"), ROY.chalOn() and string.format(T("分数保留 · 还剩 %d 条命", "SCORE KEPT · %d LIVES LEFT"), math.max(0, ROY.CHAL_LIVES - ROY.chalLivesUsed))
-            or T("分数接着算", "YOUR SCORE IS KEPT"), 4.0)
+        ctx.notice(T("欢迎归来 · 继续征战", "WELCOME BACK"), ROY.chalOn() and string.format(T("分数保留 · 剩余 %d 条命", "SCORE KEPT · %d LIVES LEFT"), math.max(0, ROY.CHAL_LIVES - ROY.chalLivesUsed))
+            or T("分数继续累计", "YOUR SCORE IS KEPT"), 4.0)
     end
 end
 function ROY.seatKeep(why)      -- 退出房间那一下（角色还在庞镇存档里）
@@ -1060,13 +1060,13 @@ function ROY.deathBegin(killer, why)
     if chal and livesLeft <= 0 then
         out("庞镇生存（挑战）：%d 条命用完，这局结束", ROY.CHAL_LIVES)
         ROY.chalSubmit("命用完")
-        ROY.out("out", T("挑战结束 · 3 条命用完", "CHALLENGE OVER · NO LIVES LEFT"),
-            ROY.ease() > 1 and T("这个难度不上榜；你的存档马上切回", "THIS DIFFICULTY IS NOT RANKED; BACK TO YOUR SAVE")
-                or T("战绩已交挑战排行榜；你的存档马上切回", "RESULT SENT TO THE CHALLENGE BOARD; BACK TO YOUR SAVE"))
+        ROY.out("out", T("挑战结束 · 3 条命耗尽", "CHALLENGE OVER · NO LIVES LEFT"),
+            ROY.ease() > 1 and T("此难度不计入排行；即将切回原存档", "THIS DIFFICULTY IS NOT RANKED; BACK TO YOUR SAVE")
+                or T("战绩已提交排行榜；即将切回原存档", "RESULT SENT TO THE CHALLENGE BOARD; BACK TO YOUR SAVE"))
         return true
     elseif chal then
         if ctx.notice then
-            ctx.notice(T("你倒下了", "YOU DIED"), string.format(T("还剩 %d 条命 · 世界等级 -%d · 分数保留", "%d LIVES LEFT · WORLD LEVEL -%d · SCORE KEPT"),
+            ctx.notice(T("你倒下了", "YOU DIED"), string.format(T("剩余 %d 条命 · 世界等级 -%d · 分数保留", "%d LIVES LEFT · WORLD LEVEL -%d · SCORE KEPT"),
                 livesLeft, ROY.chalLvDrop()), 4.0)
         end
     elseif ctx.notice then
@@ -1280,7 +1280,7 @@ function ROY.respawnStep(tn)
     if c then
         how = (d.pvp and T("最远的铃铛", "FARTHEST BELL") or T("最近的铃铛", "NEAREST BELL")) .. " · " .. tostring(ROY.dispName(c.name) or c.name)
     else
-        how = d.native and T("已在游戏复活点站起", "AT THE GAME RESPAWN POINT") or T("原地复活", "IN PLACE")
+        how = d.native and T("已于游戏复活点复活", "AT THE GAME RESPAWN POINT") or T("原地复活", "IN PLACE")
         out("!! 庞镇生存（复活）：没有能摆上的已加载铃铛，%s", d.native and "留在游戏复活点" or "原地站起")
     end
     out("庞镇生存（复活）：%s（倒下 %.1f 秒）", how, tn - d.at)
@@ -1300,8 +1300,8 @@ ROY.RGUARD_HARD_MAX = 150.0    -- 从站起算的保护上限
 -- 复活提示：落点 · 自动装上几件（ROY.CORPSE.reequip 之后再写一次，gear 才有） · 复活保护
 function ROY.respawnNotice(gear)
     if not ctx.notice then return end
-    ctx.notice(T("复活", "RESPAWNED"), tostring(ROY.respawnHow or "") .. (gear and gear > 0 and string.format(T(" · 已装上 %d 件", " · %d EQUIPPED"), gear) or "")
-        .. string.format(T(" · %d 秒内怪不会发现你，出手即取消", " · UNSEEN BY MOBS FOR %d S, ENDS WHEN YOU ATTACK"), math.floor(ROY.VEIL_SEC)), 4.0)
+    ctx.notice(T("复活", "RESPAWNED"), tostring(ROY.respawnHow or "") .. (gear and gear > 0 and string.format(T(" · 已装备 %d 件", " · %d EQUIPPED"), gear) or "")
+        .. string.format(T(" · %d 秒内不会被怪物察觉，出手即解除", " · UNSEEN BY MOBS FOR %d S, ENDS WHEN YOU ATTACK"), math.floor(ROY.VEIL_SEC)), 4.0)
 end
 function ROY.rguardBegin(tn)
     if ROY.rguard then ROY.rguardEnd("又一次复活") end
@@ -1449,7 +1449,7 @@ local function winPrize(list)
     return ok
 end
 local function winText(list, best)
-    if #list == 0 then return T("时间到 · 没有人得分", "TIME UP · NO SCORE"), "" end
+    if #list == 0 then return T("时间到 · 无人得分", "TIME UP · NO SCORE"), "" end
     local names, me = {}, false
     for _, pid in ipairs(list) do names[#names + 1] = pidName(pid); if pid == myPid() then me = true end end
     return me and T("你获胜了！", "YOU WIN!") or string.format(T("%s 获胜", "%s WINS"), table.concat(names, "、")),

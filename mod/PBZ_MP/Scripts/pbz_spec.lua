@@ -1278,7 +1278,7 @@ function SP.feed(t, tn)
         if ctx.mapGo and not ST.travel and (lv.mapGoN or 0) < 3 and (not lv.mapGo or tn - (lv.mapGoAt or 0) > 15.0) then
             lv.mapGo, lv.mapGoAt, lv.mapGoN = true, tn, (lv.mapGoN or 0) + 1
             lv.groundAt, lv.groundOk = nil, nil
-            ctx.notice("主机在另一张地图，传送过去观战", "会出加载画面、自动存档", 5.0)
+            ctx.notice("房主位于其他地图，前往观战", "将载入地图并自动存档", 5.0)
             out("观战：主机在 %s，自动前往（会先自动存档；第 %d 次）", tostring(NETT.rmap), lv.mapGoN)
             ctx.mapGo()
         end
@@ -1295,7 +1295,7 @@ function SP.feed(t, tn)
         if (lv.tpN or 0) < 3 and tn - (lv.tpAt or 0) > 15.0 then
             lv.tpAt, lv.tpN = tn, (lv.tpN or 0) + 1
             out("观战：离主机 %.0f 米，走游戏传送过去（会先自动存档；第 %d 次）", d, lv.tpN)
-            ctx.notice(string.format("离主机 %.0f 米，传送过去观战", d), "会出加载画面、自动存档", 5.0)
+            ctx.notice(string.format("距房主 %.0f 米，前往观战", d), "将载入地图并自动存档", 5.0)
             lv.groundAt, lv.groundOk = nil, nil
             ctx.toHost()
         end
@@ -1315,7 +1315,7 @@ function SP.feed(t, tn)
             if fl == false and waited < SP.LOAD_WAIT then
                 if tn - (lv.groundMsgAt or 0) >= 1.0 then
                     lv.groundMsgAt = tn
-                    ctx.notice("正在加载观战场地…", string.format("地图还在加载，最多再等 %d 秒", math.max(0, math.ceil(SP.LOAD_WAIT - waited))), 1.5)
+                    ctx.notice("正在载入观战场地…", string.format("地图载入中，最多等待 %d 秒", math.max(0, math.ceil(SP.LOAD_WAIT - waited))), 1.5)
                 end
                 return
             end

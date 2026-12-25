@@ -166,7 +166,7 @@ function TM.downHold(killer)
     local tn = now()
     TM.down = { at = tn, last = tn, prog = 0.0, killer = killer, noneSince = nil }
     notice(T("你倒下了", "YOU ARE DOWN"),
-           string.format(T("%d 秒内队友站到身边 %d 秒可救起", "A TEAMMATE CAN REVIVE YOU WITHIN %d S (STAND CLOSE %d S)"),
+           string.format(T("%d 秒内由队友近身 %d 秒可救起", "A TEAMMATE CAN REVIVE YOU WITHIN %d S (STAND CLOSE %d S)"),
                          math.floor(TM.BLEED_SEC), math.floor(TM.REVIVE_SEC)), 4.0)
     out("庞镇（合作）：我倒地等救（凶手 %s，能救的队友 %s）", tostring(killer), table.concat(rs, ","))
     return true
@@ -216,7 +216,7 @@ function TM.downStep(tn)
         TM.down = nil
         local ok = mp.reviveSelf and mp.reviveSelf(TM.REVIVE_HP, "队友救起")
         out("庞镇（合作）：被 %s 救起%s（倒地 %.1f 秒）", nameOf(by), ok and "" or "（!! 多人模块没接受）", tn - d.at)
-        notice(T("被救起了", "REVIVED"), string.format(T("%s 把你救起", "%s REVIVED YOU"), nameOf(by)), 2.5)
+        notice(T("已被救起", "REVIVED"), string.format(T("%s 把你救起", "%s REVIVED YOU"), nameOf(by)), 2.5)
     end
 end
 
@@ -249,9 +249,9 @@ function TM.winStep(tn)
     local win = list[1]
     local mine = TM.teamOf(myPid())
     -- 12-01 文案：获胜按时间到的分数定，这里只提示别的队都走了
-    local sub = (participant(myPid()) and mine == win) and T("其他队都弃权 / 离开了；时间到按分数定获胜者", "OTHER TEAMS LEFT; TOP SCORE AT TIME-UP WINS")
-                or T("时间到按分数定获胜者", "TOP SCORE AT TIME-UP WINS")
-    notice(string.format(T("只剩 %d 队在场", "ONLY TEAM %d LEFT"), win), sub, 6.0)
+    local sub = (participant(myPid()) and mine == win) and T("其他队伍均已退出；时间到后依分数定胜负", "OTHER TEAMS LEFT; TOP SCORE AT TIME-UP WINS")
+                or T("时间到后依分数定胜负", "TOP SCORE AT TIME-UP WINS")
+    notice(string.format(T("仅剩 %d 队在场", "ONLY TEAM %d LEFT"), win), sub, 6.0)
     out("庞镇（对抗）：只剩 %d 队，宣布获胜（对局继续，全员出局 / 通关才收场）", win)
 end
 
@@ -279,7 +279,7 @@ function TM.hudRows(tn)
     if d then
         local left = math.max(0, TM.BLEED_SEC - (tn - d.at))
         local pct = math.floor(math.min(1, d.prog / TM.REVIVE_SEC) * 100)
-        rows[#rows + 1] = { c = string.format(T("倒地 · 队友站到身边可救起 · 救起 %d%% · %d 秒后改为铃铛复活", "DOWN · TEAMMATE NEARBY REVIVES · %d%% · BELL RESPAWN IN %d S"), pct, math.ceil(left)),
+        rows[#rows + 1] = { c = string.format(T("倒地 · 等待队友救援 · 救援 %d%% · %d 秒后于铃铛复活", "DOWN · TEAMMATE NEARBY REVIVES · %d%% · BELL RESPAWN IN %d S"), pct, math.ceil(left)),
                             col = COL_RED, size = 0.8, center = true, nolog = true }
         return rows
     end
@@ -291,12 +291,12 @@ function TM.hudRows(tn)
             local p = pos(pid)
             local txt
             if me and p and near(me, p) then
-                txt = string.format(T("正在救 %s，别走开", "REVIVING %s - STAY CLOSE"), nameOf(pid))
+                txt = string.format(T("正在救援 %s，请勿离开", "REVIVING %s - STAY CLOSE"), nameOf(pid))
             elseif me and p then
                 local m = math.sqrt((me.X - p.X) ^ 2 + (me.Y - p.Y) ^ 2) / 100.0
-                txt = string.format(T("%s 倒地 · %d 米 · 站到身边救起", "%s IS DOWN · %d M · STAND CLOSE TO REVIVE"), nameOf(pid), math.floor(m + 0.5))
+                txt = string.format(T("%s 倒地 · %d 米 · 近身救援", "%s IS DOWN · %d M · STAND CLOSE TO REVIVE"), nameOf(pid), math.floor(m + 0.5))
             else
-                txt = string.format(T("%s 倒地 · 站到身边救起", "%s IS DOWN · STAND CLOSE TO REVIVE"), nameOf(pid))
+                txt = string.format(T("%s 倒地 · 近身救援", "%s IS DOWN · STAND CLOSE TO REVIVE"), nameOf(pid))
             end
             rows[#rows + 1] = { c = txt, col = COL_GREEN, size = 0.75, center = true, nolog = true }
         end
@@ -311,8 +311,8 @@ function TM.panel(items, T_, idle)
     items[#items + 1] = { label = string.format(T_("合作 / 对抗：< %s >", "CO-OP / VERSUS: < %s >"), TM.coop and T_("合作", "CO-OP") or T_("对抗", "VERSUS")),
                           act = act(function() TM.setCoop(not TM.coop) end) }
     if TM.coop then
-        items[#items + 1] = { label = T_("合作：所有人一队，互相打不到", "CO-OP: EVERYONE ON ONE TEAM, NO FRIENDLY FIRE") }
-        items[#items + 1] = { label = string.format(T_("倒地 %d 秒内队友站到身边 %d 秒救起，没人救就铃铛复活", "DOWNED: WITHIN %d S A TEAMMATE CLOSE FOR %d S REVIVES; ELSE BELL RESPAWN"),
+        items[#items + 1] = { label = T_("合作：全员同队，互不伤害", "CO-OP: EVERYONE ON ONE TEAM, NO FRIENDLY FIRE") }
+        items[#items + 1] = { label = string.format(T_("倒地 %d 秒内由队友近身 %d 秒救起，否则于铃铛复活", "DOWNED: WITHIN %d S A TEAMMATE CLOSE FOR %d S REVIVES; ELSE BELL RESPAWN"),
                                                     math.floor(TM.BLEED_SEC), math.floor(TM.REVIVE_SEC)) }
         if not idle then return end
         return
@@ -323,7 +323,7 @@ function TM.panel(items, T_, idle)
     items[#items + 1] = { label = string.format(T_("分队：< %s >", "TEAMS: < %s >"), name),
                           act = act(function() if mp.stepCfg then mp.stepCfg("teams", TM.TEAMS_LIST) end end) }
     if k > 0 then
-        items[#items + 1] = { label = T_("同队打不到；时间到按个人分数定获胜者", "NO FRIENDLY FIRE; TOP PERSONAL SCORE AT TIME-UP WINS") }
+        items[#items + 1] = { label = T_("同队互不伤害；时间到后依个人分数定胜负", "NO FRIENDLY FIRE; TOP PERSONAL SCORE AT TIME-UP WINS") }
     end
 end
 

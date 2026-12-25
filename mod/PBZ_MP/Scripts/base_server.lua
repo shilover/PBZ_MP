@@ -38,11 +38,13 @@ end
 -- ---------------------------------------------------------------- 命令闸门
 local NEED = { host = true, mphost = true, join = true, mpjoin = true, spectate = true }
 local WHY = { host = { "创建房间", "HOST A ROOM" }, mphost = { "创建房间", "HOST A ROOM" }, join = { "加入房间", "JOIN A ROOM" },
-              mpjoin = { "加入房间", "JOIN A ROOM" }, spectate = { "观战", "SPECTATE" }, airoom = { "同时开房等真人", "HOST A ROOM DURING THE AI FIGHT" },
-              airoommode = { "同时开房等真人", "HOST A ROOM DURING THE AI FIGHT" }, cfgfetch = { "获取服务器数值表", "GET THE SERVER TABLE" } }
+              mpjoin = { "加入房间", "JOIN A ROOM" }, spectate = { "观战", "SPECTATE" }, airoom = { "同时开放房间", "HOST A ROOM DURING THE AI FIGHT" },
+              airoommode = { "同时开放房间", "HOST A ROOM DURING THE AI FIGHT" }, cfgfetch = { "获取服务器数值表", "GET THE SERVER TABLE" } }
 -- 这条命令要不要服务器：返回 要不要, 是不是武林盟主
+local function rkOf(extra) return ("\n" .. (extra or "")):find("\nrk=1", 1, true) ~= nil end      -- 12-24 新版盟主房（服务器大厅里的多人房，带 rk=1）
 function SRV.wants(cmd, extra, lb)
     extra = extra or ""
+    if NEED[cmd] and rkOf(extra) then return true, true end
     if cmd == "cfgfetch" then return true, false end
     if cmd == "airoom" then
         return extra:find("on=1", 1, true) ~= nil and NETUI.viaServer(lb.airoommode or "lan"), false
@@ -62,22 +64,25 @@ function CONSENT.gate(cmd, extra, replay)
         local go = replay
         replay = function()
             if lobby().mode ~= "ranked" then
-                netuiFlash(T("这台服务器没开武林盟主", "THIS SERVER HAS NO RANKED MODE"))
+                netuiFlash(T("此服务器未开启武林盟主", "THIS SERVER HAS NO RANKED MODE"))
                 out("!! 武林盟主：等确认时连接方式变成了 %s，这次不开房", tostring(lobby().mode))
                 return
             end
             go()
         end
     end
+    local rk = NEED[cmd] and rkOf(extra)
+    if rk and lb.mode ~= "server" then netuiFlash(T("武林盟主仅限「服务器大厅」方式", "RANKED ROOMS NEED THE LOBBY SERVER CONNECTION")); return false end
     local want, ranked = SRV.wants(cmd, extra, lb)
     if want and SRV.missing() then SRV.open(replay, WHY[cmd]); return false end
     local old = (want or NEED[cmd] and lb.mode == "lan") and CONSENT.stale and CONSENT.stale()      -- 协议是一份：有一项没同意 / 有更新就问
     if old then return CONSENT.ask(old, replay) end
+    if rk and not CONSENT.has("ranked") then return CONSENT.ask("ranked", replay) end
     if not gate0(cmd, extra, replay) then return false end
     if not want then return true end
     if ranked and not SRV.go and (lb.rkme or "") == "" then     -- 刚同意 / 刚换服务器：排位账号还没登记，等一下再开
         SRV.open(replay, WHY[cmd], true)
-        SRV.pend.setAt = now()
+        SRV.pend.setAt, SRV.pend.rk = now(), rk
         return false
     end
     return true
@@ -87,6 +92,20 @@ end
 -- 局域网不用填服务器，协议一样问（12-22 用户：三种方式统一规则）；真发命令时 CONSENT.gate 还会兜底查一次
 function NETUI.ready(cmd, extra, fn)
     if CONSENT.gate(cmd, extra, function() NETUI.ready(cmd, extra, fn) end) then fn() end
+end
+
+-- ---------------------------------------------------------------- 12-25 用户：没设置服务器、这间房的成绩能计入排行（局域网 / 桥接）→ 房间页底部一个按钮
+-- （先做过创建房间时弹窗，用户嫌烦换成按钮）。能不能计入排行由玩法说（多人模块 MP.ranks → 玩法钩子 ranks）；
+-- 排位模块没启用、仅本地模式时填了也交不上，不出。填好后还要对这台服务器同意排位条款，不然成绩一样交不上
+function SRV.upItem(lb)
+    if not SRV.missing() or lb.safe == "1" or not ("," .. (lb.extp or "") .. ","):find(",ranked,", 1, true) then return nil end
+    local mp = BASEHOOK and BASEHOOK.mp
+    if not (mp and mp.ranks and mp.ranks() == true) then return nil end
+    return { id = "srvup", label = T("输入大厅服务器参与排行", "SET A LOBBY SERVER TO BE RANKED"), act = function()
+        SRV.open(function()
+            CONSENT.ask("ranked", function() netuiFlash(T("已设置，本局起参与排行", "SET: YOUR RESULTS NOW COUNT")) end)
+        end, { "参与排行", "BEING RANKED" })
+    end }
 end
 
 -- 房间列表自己问协议（不走 CONSENT.gate）：没填服务器时按服务器绑定的那条永远记不上，会一直重复问（12-22 进游戏查出）
@@ -104,6 +123,11 @@ end
 NETUI.modesRaw = NETUI.modes
 function NETUI.modes()
     local l, lb = NETUI.modesRaw(), lobby()
+    if NETUI.rankNew and NETUI.rankNew(lb) then      -- 12-24 盟主不再是单独的连接方式
+        local r = {}
+        for _, m in ipairs(l) do if m ~= "ranked" then r[#r + 1] = m end end
+        return r
+    end
     if lb.safe == "1" or not ("," .. (lb.extp or "") .. ","):find(",ranked,", 1, true) or not (UI.MODE_HOST_LABEL or {}).ranked then return l end
     local r = {}
     for _, m in ipairs(l) do if m == "ranked" then return l end end
@@ -125,9 +149,14 @@ function SRV.step(tn)
     end
     if p.ranked then
         p.till = p.till or tn + SRV.RANK_WAIT
-        if lb.mode ~= "ranked" then     -- 联机程序发现这台服务器没开排位，自己换回了服务器大厅
+        if p.rk then
+            if NETUI.rankUse then NETUI.rankUse(lb) end
+            local why = (lb.rksup == "0" or lb.mode ~= "server") and T("此服务器未开启武林盟主", "THIS SERVER HAS NO RANKED MODE")
+                        or lb.rkold == "1" and string.format(T("武林盟主需 v%s 或更高版本，请先更新", "RANKED NEEDS v%s OR NEWER - PLEASE UPDATE"), lb.rkminver or "?")
+            if why then SRV.close(); netuiFlash(why); return end
+        elseif lb.mode ~= "ranked" then     -- 联机程序发现这台服务器没开排位，自己换回了服务器大厅
             SRV.close()
-            netuiFlash(T("这台服务器没开武林盟主", "THIS SERVER HAS NO RANKED MODE"))
+            netuiFlash(T("此服务器未开启武林盟主", "THIS SERVER HAS NO RANKED MODE"))
             return
         end
         if (lb.rkme or "") == "" and tn < p.till then return end
@@ -146,18 +175,18 @@ function SRV.items(lb, tn, items)
     local why = p.why and T(p.why[1], p.why[2])
     if not SRV.missing() or p.setAt then
         items[#items + 1] = { label = T("大厅服务器：", "LOBBY SERVER: ") .. (SRV.addr() ~= "" and SRV.addr() or "…") }
-        items[#items + 1] = { label = p.ranked and T("正在登记排位账号，好了自动继续…", "REGISTERING YOUR RANKED ACCOUNT, PLEASE WAIT...")
-                                      or T("正在保存服务器，好了自动继续…", "SAVING THE SERVER, PLEASE WAIT..."), col = COL.orange }
+        items[#items + 1] = { label = p.ranked and T("正在登记排位账号，完成后自动继续…", "REGISTERING YOUR RANKED ACCOUNT, PLEASE WAIT...")
+                                      or T("正在保存服务器，完成后自动继续…", "SAVING THE SERVER, PLEASE WAIT..."), col = COL.orange }
         items[#items + 1] = { label = T("取消", "CANCEL"), act = SRV.close }
         return
     end
-    items[#items + 1] = { label = why and string.format(T("「%s」要先填大厅服务器", "\"%s\" NEEDS A LOBBY SERVER"), why) or T("要先填大厅服务器", "A LOBBY SERVER IS NEEDED"), col = COL.orange }
+    items[#items + 1] = { label = why and string.format(T("「%s」需先设置大厅服务器", "\"%s\" NEEDS A LOBBY SERVER"), why) or T("需先设置大厅服务器", "A LOBBY SERVER IS NEEDED"), col = COL.orange }
     items[#items + 1] = { label = T("使用测试专用服务器（", "USE THE TEST SERVER (") .. SRV.DEFAULT .. T("）", ")"), col = COL.green, act = function() set(SRV.DEFAULT) end }
-    items[#items + 1] = { label = T("自己填服务器地址…", "ENTER ANOTHER SERVER..."),
+    items[#items + 1] = { label = T("自定义服务器地址…", "ENTER ANOTHER SERVER..."),
                           act = function() UI.editStart("server", T("大厅服务器 域名或 IP[:端口]", "LOBBY SERVER HOST[:PORT]"), "", "1.2.3.4:27020") end }
     items[#items + 1] = { label = T("取消", "CANCEL"), act = SRV.close }
 end
-UI.page(SRV.PAGE, SRV.items, { "联机 · 填大厅服务器", "ONLINE · LOBBY SERVER" })
+UI.page(SRV.PAGE, SRV.items, { "联机 · 设置大厅服务器", "ONLINE · LOBBY SERVER" })
 
 UI.needServer = SRV.need      -- 玩法 mod（排位的排行榜等）用
 end

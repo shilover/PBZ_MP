@@ -155,11 +155,14 @@ function LOOP.start(name, alive, fn, opt)
     local c = LOOP.n[name]
     if not c then c = { starts = 0, errs = 0 }; LOOP.n[name] = c end
     c.starts = c.starts + 1
-    local travel, onErr = opt.travel or "stop", opt.err
+    local travel, onErr, dead = opt.travel or "stop", opt.err, false
+    -- 这个接口只认 CancelDelayedAction(句柄)，回调返回 true 停不掉（12-25 躲猫猫日志：上一局停了的循环还每帧进来，
+    -- 每次都把"在跑"的标记清掉，于是越开越多，一帧跑几百遍）。所以停过就记下，以后进来什么都不做
     LoopInGameThreadAfterFrames(opt.frames or 1, function()
-        if alive and not alive() then return true end
+        if dead then return true end
+        if alive and not alive() then dead = true; return true end
         if ST.travel then
-            if travel == "stop" then return true end
+            if travel == "stop" then dead = true; return true end
             if travel == "skip" then return end
         end
         local r
@@ -170,7 +173,7 @@ function LOOP.start(name, alive, fn, opt)
         else
             r = fn()
         end
-        if opt.result and r == true then return true end
+        if opt.result and r == true then dead = true; return true end
     end)
     return true
 end

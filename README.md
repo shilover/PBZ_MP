@@ -2,7 +2,7 @@
 
 [中文](README.zh.md)
 
-An unofficial online-play mod for Phantom Blade Zero (Steam, UE4SS): 1v1, spectating, multiplayer (elimination / points / duel), Hidden Wulin (random PvPvE), ranked client, local AI practice.
+An unofficial online-play mod for Phantom Blade Zero (Steam, UE4SS): 1v1, spectating, multiplayer (elimination / points / duel), Hidden Wulin (random PvPvE), Tower, Prop Hunt, ranked client, local AI practice.
 It is also an **example for [4net](https://github.com/shilover/fornet)**: how a mod that real players already use is built on 4net.
 
 > This repository restarted on 2026-11-16 (old history removed). This edition has no Steam plugin. The ranked mode is included: client mod, lobby plugin source (`exts/ranked/lobby`) and ranked server (`exts/ranked/server`: copy `pbz-ranked.mjs` next to `server/pbz-lobby-server.mjs` and start the lobby server with `--ranked <data file>`).
@@ -31,7 +31,7 @@ deploy.bat          rem builds the lobby helper (.NET 8 SDK + MSVC build tools) 
 |---|---|---|
 | 4net itself | `fornet/` (submodule) | Host, network layer, lobby helper, lobby server. Deployed as `Scripts\main.lua` + `fornet_lobby.dll` |
 | Adapter | `mod/PBZ_MP/games/pbz/` + `Scripts/pbz_game.lua` etc. | Touches game objects: spawn puppets, play moves, read / write health and attributes, block input, teleport |
-| Play mods | `mod/PBZ_MP/mods/base`, `spec`, `multi`, `royale`, `tower`, `ranked` | Base play (panel, 1v1, local AI, room settings), spectating, multiplayer, Hidden Wulin (random PvPvE), Tower (51 floors, solo / co-op), ranked client (plugin source in `exts/ranked/lobby`, ranked server in `exts/ranked/server`). Sources live in `Scripts/`; `deploy.bat` copies each into its mod folder |
+| Play mods | `mod/PBZ_MP/mods/base`, `spec`, `multi`, `royale`, `tower`, `prophunt`, `ranked`, `challenge` | Base play (panel, 1v1, local AI, room settings), spectating, multiplayer, Hidden Wulin (random PvPvE), Tower (51 floors, solo / co-op), Prop Hunt, challenge board (client only, plugin source in `exts/challenge/lobby`), ranked client (plugin source in `exts/ranked/lobby`, ranked server in `exts/ranked/server`). Sources live in `Scripts/`; `deploy.bat` copies each into its mod folder |
 | The game's data for the lobby helper | `mod/PBZ_MP/games/pbz/manifest.txt` | Game name, process name, save backup before a match, version, **wire names**, local-AI plugin name. Read at run time: `fornet_lobby.dll` is the same file for every game |
 | Local AI plugin | `mod/PBZ_MP/lobby/` | `LocalAi*.cs` built into `games/pbz/pbz_localai.dll` (`build_localai.bat`), loaded through 4net's local-AI plugin interface |
 | Lobby server | `server/` | Generated from `fornet/server` by `tools/gen_pbz_server.py`; only the wire-names line differs |

@@ -13,18 +13,20 @@ CONSENT.ONE = {
     zh = { "同房玩家和观众会收到你的昵称、位置、出招、血量、外观、快捷语和随机安装号；局域网方式会广播昵称、房间名和地图。",
            "直连时对方能看到你的 IP（多人房里所有人、附近的玩家），可以在系统设置里隐藏。",
            "大厅服务器会收到你的昵称、安装号哈希、房间信息和 IP，开「附近」时还有你在游戏地图里的大概位置。模组无法验证它由谁运营、是否安全，连接前请确认它可信；因连接第三方服务器造成的风险和损失由你自行承担，模组作者不负责。",
-           "武林盟主和排行榜会上传战绩、积分、常用武器和本地生成的排位身份，公开显示昵称。",
+           "武林盟主和排行榜会上传战绩、积分、常用武器和本地生成的排位身份，公开显示昵称；盟主房里的人能看到你的积分。",
            "里武林用单独存档；挑战 / 六十六天倒下会掉装备，可能被捡走。",
            "直连不通时会改走桥接，对方能看到你的桥接平台账号；打开好友显示会读取好友列表，好友能看到你在开房。",
+           "约战会把你的昵称、附言和约定时间公开显示在大厅服务器的约战页和网页上，约定时间过后 2 小时删除。",
            "附近、UPnP（自动端口映射）、好友显示默认关闭，要自己打开。" },
     en = { "Your room gets your name, position, moves, health, outfit, phrases and an install id; LAN mode broadcasts name, room and map.",
            "Direct connections show your IP to everyone in the room, or to nearby players in Nearby; you can hide it in system settings.",
            "The lobby server gets your name, install id hash, room info and IP, plus your rough in-game position while Nearby is on. The mod cannot verify who runs it: make sure you trust it. You use third-party servers at your own risk; the mod author is not liable.",
-           "Ranked / leaderboards upload results, rating, weapons and a local ranked id, and show your name.",
+           "Ranked / leaderboards upload results, rating, weapons and a local ranked id, and show your name; ranked rooms show your rating.",
            "Hidden Wulin uses a separate save; falling in Challenge / 66 Days drops your gear, and others may take it.",
            "If direct fails the bridge is used and shows your bridge account; showing friends reads your list and shows them you host.",
+           "Challenges show your name, note and time on the lobby server's board and web page; deleted 2 hours after the set time.",
            "Nearby, UPnP (port mapping), friend display: off by default." },
-    needs = { [4] = "ranked", [5] = "royale", [6] = "bridge_match" },
+    needs = { [4] = "ranked", [5] = "royale", [6] = "bridge_match", [7] = "challenge" },
 }
 -- 折行：面板一屏放得下的正文约 16 行（每行 W 个半角）；面板自带的折行遇逗号就断，太费行
 CONSENT.ONE_W = { zh = 64, en = 68 }
@@ -110,14 +112,14 @@ function CONSENT.items(lb, items, page)
         items[#items + 1] = { label = T("换了大厅服务器：", "NEW LOBBY SERVER: ") .. CONSENT.serverAddr(), col = COL.orange }
         items[#items + 1] = { label = CONSENT.oneWrap(T("你的昵称、房间信息和 IP 会发给这台服务器。模组无法验证它是否安全，请确认你信得过它，风险由你自行承担。", "Your name, room info and IP will be sent to this server. The mod cannot verify it; make sure you trust it. You connect at your own risk."), LANG.zh and CONSENT.ONE_W.zh or CONSENT.ONE_W.en) }
     else
-        items[#items + 1] = { label = PREF.get("consent_play") and T("协议有更新，请再看一下：", "THE TERMS HAVE CHANGED, PLEASE READ AGAIN:")
-                                              or T("使用联机功能前请先看一下（只问这一次）：", "PLEASE READ BEFORE USING ONLINE FEATURES (ASKED ONCE):"), col = COL.orange }
+        items[#items + 1] = { label = PREF.get("consent_play") and T("协议已更新，请重新阅读：", "THE TERMS HAVE CHANGED, PLEASE READ AGAIN:")
+                                              or T("使用联机功能前，请阅读以下内容（仅提示一次）：", "PLEASE READ BEFORE USING ONLINE FEATURES (ASKED ONCE):"), col = COL.orange }
         oneRows(items)
     end
     items[#items + 1] = { label = pd.kind == "all" and T("全部同意并继续", "AGREE TO ALL AND CONTINUE") or T("同意并继续", "AGREE AND CONTINUE"), col = COL.green, act = function() agree(pd) end }
     items[#items + 1] = { label = T("取消", "CANCEL"),
                           act = function() CONSENT.pending = nil; NETUI.page, NETUI.sel = pd.back or "main", 1; out("统一协议：取消") end }
-    if pd.kind == "all" then items[#items + 1] = { label = T("看每一项的完整条款…", "READ THE FULL TERMS..."), act = function() NETUI.page, NETUI.sel = FULL, 1 end } end
+    if pd.kind == "all" then items[#items + 1] = { label = T("查看完整条款…", "READ THE FULL TERMS..."), act = function() NETUI.page, NETUI.sel = FULL, 1 end } end
 end
 
 -- 12-22 用户："设置里的隐私说明，是不是可以改成统一协议界面"：系统设置里打开的也是这一页，多标一行现在的状态，能同意也能撤回。
@@ -130,12 +132,12 @@ end
 UI.page(VIEW, function(lb, tn, items)
     local ok = CONSENT.stale() == nil
     items[#items + 1] = { label = ok and T("你已同意以下全部内容：", "YOU HAVE AGREED TO ALL OF THIS:")
-                                  or PREF.get("consent_play") and T("协议有更新，还没重新同意：", "THE TERMS HAVE CHANGED, NOT AGREED YET:")
-                                  or T("还没同意：", "NOT AGREED YET:"), col = ok and COL.green or COL.orange }
+                                  or PREF.get("consent_play") and T("协议已更新，尚未重新同意：", "THE TERMS HAVE CHANGED, NOT AGREED YET:")
+                                  or T("尚未同意：", "NOT AGREED YET:"), col = ok and COL.green or COL.orange }
     oneRows(items)
     if ok then
         local sure = NETUI.revokeAt and now() - NETUI.revokeAt < 5
-        items[#items + 1] = { label = sure and T("再点一次撤回（会断开当前房间）", "CLICK AGAIN TO WITHDRAW (LEAVES THE ROOM)") or T("撤回全部同意…", "WITHDRAW ALL CONSENT..."),
+        items[#items + 1] = { label = sure and T("再次点击撤回（将断开当前房间）", "CLICK AGAIN TO WITHDRAW (LEAVES THE ROOM)") or T("撤回全部同意…", "WITHDRAW ALL CONSENT..."),
                               col = sure and COL.orange or nil, act = function()
             if not (NETUI.revokeAt and now() - NETUI.revokeAt < 5) then NETUI.revokeAt = now(); return end
             NETUI.revokeAt = nil
@@ -145,7 +147,7 @@ UI.page(VIEW, function(lb, tn, items)
     else
         items[#items + 1] = { label = T("全部同意", "AGREE TO ALL"), col = COL.green, act = function() agree({ kind = "all", back = VIEW }) end }
     end
-    items[#items + 1] = { label = T("看每一项的完整条款…", "READ THE FULL TERMS..."), act = function() NETUI.page, NETUI.sel = FULL, 1 end }
+    items[#items + 1] = { label = T("查看完整条款…", "READ THE FULL TERMS..."), act = function() NETUI.page, NETUI.sel = FULL, 1 end }
     items[#items + 1] = { label = T("返回", "BACK"), act = function() NETUI.revokeAt = nil; NETUI.page, NETUI.sel = "settings", 1 end }
 end, { "联机 · 联机协议", "ONLINE · AGREEMENT" })
 

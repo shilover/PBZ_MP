@@ -559,6 +559,23 @@ function ROY.veilStep(tn)
         end
     end
 end
+-- 12-25 怪物的位置包（多人模块的 poseWire / poseRecv 挂接点）：mbv=1 我会收，mb= 我当主人的怪
+ROY.posePeer = {}
+function ROY.poseWire()
+    local m = BOX__.services and BOX__.services.mobs
+    local line = m and m.poseWire and m.poseWire()
+    return line and ("mbv=1\nmb=" .. line .. "\n") or "mbv=1\n"
+end
+function ROY.poseRecv(from, pkt, tn)
+    ROY.posePeer[from] = now()
+    local m = BOX__.services and BOX__.services.mobs
+    if pkt.mb and m and m.poseRecv then m.poseRecv(from, pkt.mb) end
+end
+function ROY.poseAll()
+    local me, tn = myPid(), now()
+    for _, q in ipairs(memberIds()) do if q ~= me and tn - (ROY.posePeer[q] or -1e9) > 10 then return false end end
+    return true
+end
 function ROY.makeMobSync(engine)
     local okM, mk = pcall(require, "pbz_royale_mobsync")
     if not okM or type(mk) ~= "function" then out("!! 庞镇生存：怪物同步模块读不到（%s）", tostring(mk)); return nil end
@@ -581,9 +598,14 @@ function ROY.makeMobSync(engine)
         actorOf = function(pid) local okA, a = pcall(mp.actorOf or function() end, pid); return okA and a and valid(a) and a or nil end,
         pidOf = function(a) local okP, p = pcall(mp.pidOf or function() end, a); return okP and p or nil end,
         send = function(op, data) return rel("ry|" .. op .. "|" .. data) end,
+        -- 12-25 位置包：哪一局 / 房里的人是不是都会收 / 这一帧是不是发包帧
+        poseKey = function() return tostring(rule().mid or 0) end,
+        poseAll = function() return ROY.poseAll() end,
+        isSendFrame = mp.isSendFrame,
         -- 12-01 四档难度：名单按这局难度现取（六十六天 = 逆天者），种子带难度，一到三档用原版怪物等级（level）不乘 mult
         mobs = function() return ROY.mobList() end, points = function() return ROY.mobPools() end,
         bosses = function() return ROY.bossList() end, bossEngine = engine.boss,
+        spawnHome = G.LO and G.LO.spawnHome or nil,      -- 12-24 给模组刷的 Boss 补刷怪点（老基础包没有 = 不补）
         tier = haveTiers() and function() return ROY.tier() end or nil,
         spotR = function() return ROY.spotM() end,      -- 12-03 小怪密度（米，各台一样；0 = 不限制）
         spawnChance = function() return ROY.chanceP() end,      -- 12-03 每个点刷几成（%，各台一样）

@@ -148,7 +148,7 @@ end
 local function fixedPair()
     -- 11-18 客机也一直知道房主的轮换规则（状态包 mdr=），不靠房主发来的 mdq 里"被 fixed 排除"的标记
     if not mp.isHost() and DUEL.remoteRot ~= nil then return DUEL.remoteRot == "fixed" end
-    return mp.isHost() and mp.cfg() and mp.cfg().duelRot == "fixed"
+    return mp.isHost() and DUEL.rot() == "fixed"
 end
 local function personalQueue()
     local q = {}
@@ -363,7 +363,7 @@ local function placeFighterRound(tn)
     local me = mp.myPid()
     if me ~= DUEL.fa and me ~= DUEL.fb then return false end
     if not sameArenaMap() then
-        mp.notice(T("不在对决地图：连按两次 F1 去房主那，到了再按 F1", "NOT ON THE DUEL MAP: PRESS F1 TWICE TO GO TO THE HOST'S MAP, THEN F1 TO READY"), "", 4.0)
+        mp.notice(T("不在对决地图 · 双击 F1 前往", "WRONG MAP · F1 x2 TO TRAVEL"), "", 4.0)
         return false
     end
     local rad = math.rad(a.yaw or 0.0)
@@ -386,7 +386,7 @@ local function placeSpectatorRound(tn)
     if me == DUEL.fa or me == DUEL.fb then return end
     local myMap = mp.mapName()
     if a.map and myMap and a.map ~= myMap then
-        mp.notice(T("对决在另一张地图（连按两次 F1 前往）", "THE DUEL IS ON ANOTHER MAP (PRESS F1 TWICE TO GO)"), "", 4.0)
+        mp.notice(T("对决在其他地图 · 双击 F1 前往", "DUEL ON ANOTHER MAP · F1 x2 TO TRAVEL"), "", 4.0)
         return
     end
     local x, y = mp.selfPos()
@@ -436,7 +436,9 @@ local function announceText(kind, pid)
     if kind == "surr" then
         return string.format(T("%s 认输", "%s SURRENDERS"), nm)
     elseif kind == "leave" then
-        return string.format(T("%s 掉线，这一场不计", "%s DISCONNECTED; THIS MATCH DOES NOT COUNT"), nm)
+        return string.format(T("%s 掉线 · 不计胜负", "%s DISCONNECTED · NO CONTEST"), nm)
+    elseif kind == "left" then      -- 12-24 武林盟主：离开 / 掉线的判负
+        return string.format(T("%s 离场 · 判负", "%s LEFT · DEFEAT"), nm)
     end
     return nil
 end
@@ -445,6 +447,7 @@ local function showAnnounce(kind, pid)
     if msg then mp.notice(msg, msg, 3.5) end
 end
 local function announce(kind, pid)
+    if DUEL.rank then DUEL.rank.mark(kind, pid) end
     showAnnounce(kind, pid)
     mp.relChat(string.format("t|%s|%d", kind, tostring(pid or 0)))
 end
@@ -482,9 +485,9 @@ local function mapWarnReady()
     local ref = mp.isHost() and oppOf(me) or mp.hostPid()
     if ref and ref > 0 and not mp.sameMapAs(ref) then
         if mp.isHost() then     -- 11-17：房主自己就在对决地图，以前也提示"去房主所在地图"
-            mp.notice(string.format(T("对手 %s 不在同图，等对方过来", "OPPONENT %s IS NOT ON YOUR MAP - WAIT FOR THEM"), mp.nameOf(ref)), "", 4.0)
+            mp.notice(string.format(T("等待 %s 到场", "WAITING FOR %s"), mp.nameOf(ref)), "", 4.0)
         else
-            mp.notice(T("不在对决地图：连按两次 F1 去房主那，到了再按 F1", "NOT ON THE DUEL MAP: PRESS F1 TWICE TO GO TO THE HOST'S MAP, THEN F1 TO READY"), "", 4.0)
+            mp.notice(T("不在对决地图 · 双击 F1 前往", "WRONG MAP · F1 x2 TO TRAVEL"), "", 4.0)
         end
     end
 end
@@ -550,6 +553,7 @@ local function applyLocalPhase(tn)
     local myPid = mp.myPid()
     local fighter = myPid > 0 and (myPid == fa or myPid == fb)
     duelUiSync("对决 " .. tostring(st))     -- §260 进 / 出对局阶段
+    DUEL.rank.phase(tn)                     -- 12-24 武林盟主：开局 / 比分 / 打完报给排位插件（普通对决不做）
     -- §450 观众：交手中两位选手互为敌对（factionFor），进 / 出交手都重排一次（选手自己仍由下面 setPeerFaction 切）
     if not fighter and mp.syncFactions then pcall(mp.syncFactions) end
 
@@ -583,13 +587,14 @@ local function applyLocalPhase(tn)
             if fighter then
                 if ctx.notice then
                     ctx.notice(DUEL.lastWinPid == myPid and T("胜利", "VICTORY") or T("败北", "DEFEAT"),
-                               DUEL.lastWinPid == myPid and T("你赢下了这一场", "YOU WON THIS MATCH") or T("这一场输了", "YOU LOST THIS MATCH"), 4.0)
+                               DUEL.lastWinPid == myPid and T("技高一筹", "WELL FOUGHT") or T("来日再战", "ANOTHER DAY"), 4.0)
                 end
             else
-                mp.notice(string.format(T("%s 获胜", "%s WINS"), nm), "", 4.0)
+                mp.notice(string.format(T("%s 胜", "%s WINS"), nm), "", 4.0)
             end
         else
-            mp.notice(DUEL.lastEndWhy ~= "" and T(DUEL.lastEndWhy, DUEL.lastEndWhy) or T("本场结束", "MATCH ENDED"), "", 4.0)
+            local w = DUEL.whyText(DUEL.lastEndWhy)
+            mp.notice(w ~= "" and w or T("对决结束", "DUEL OVER"), "", 4.0)
         end
         return
     end
@@ -630,7 +635,7 @@ local function applyLocalPhase(tn)
         end
         -- §307 D7：cd 开始（选手和观众都提示）
         if ctx.notice then
-            ctx.notice(string.format(T("第 %d 回合", "ROUND %d"), rd), T("3 秒后开打", "STARTS IN 3 S"), 2.5)
+            ctx.notice(string.format(T("第 %d 回合", "ROUND %d"), rd), "", 2.5)
         end
     elseif st == "fight" then
         fireMatchStart(mid)
@@ -671,14 +676,14 @@ local function applyLocalPhase(tn)
                     mp.notice(T("本回合负", "ROUND LOST"), "", 2.5)
                 end
             else
-                mp.notice(T("平局，重打", "DRAW - REPLAY"), "", 2.5)
+                mp.notice(T("平局 · 重赛", "DRAW · REMATCH"), "", 2.5)
             end
         else
             mp.specStart({ fa, fb }, tn)
             if DUEL.lastWinPid and DUEL.lastWinPid > 0 then
-                mp.notice(string.format(T("%s 赢下本回合", "%s WINS THE ROUND"), mp.nameOf(DUEL.lastWinPid)), "", 2.5)
+                mp.notice(string.format(T("%s 胜此回合", "%s TAKES THE ROUND"), mp.nameOf(DUEL.lastWinPid)), "", 2.5)
             else
-                mp.notice(T("本回合平局，重打", "ROUND DRAW - REPLAY"), "", 2.5)
+                mp.notice(T("平局 · 重赛", "DRAW · REMATCH"), "", 2.5)
             end
         end
     end
@@ -776,7 +781,18 @@ local function parseMdq(str)
     end
 end
 
-local function applyNetState(mduStr, mdqStr, tn, mdaStr, mdmStr)
+-- 12-24 双开实测：状态包和可靠消息是两条路，刚换阶段那一两秒旧的那份还会到（倒计时 → 又变回即将对决 → 又倒计时），
+-- 盟主记分会以为这场没了、当场报结束。同一个房主、更早的那份，在换阶段后 STALE_SEC 内不认；真退回去的（取消 / 停止）房主会一直发，过了就认
+local ORD, STALE_SEC = { idle = 0, ready = 1, cd = 2, fight = 3, rend = 4, ["end"] = 5 }, 2.0
+local function staleState(nMid, nRd, st, tn, rel)
+    if DUEL.stateFrom ~= mp.hostPid() then return false end      -- 换了房主：照新房主的
+    local mid, rd = DUEL.mid or 0, DUEL.round or 0
+    local older = nMid < mid or nMid == mid and (nRd < rd or nRd == rd and (ORD[st] or 0) < (ORD[DUEL.state] or 0))
+    if not older then return false end
+    return tn - (DUEL.stateAt or 0) < STALE_SEC or (rel and tn - (DUEL.mduAt or -100) < 1.0)      -- 可靠消息重发会晚好几秒：房主的状态包还在到就听状态包的
+end
+
+local function applyNetState(mduStr, mdqStr, tn, mdaStr, mdmStr, rel)
     if mdqStr ~= nil then parseMdq(mdqStr) end
     if not mduStr or mduStr == "" then return false end
     local mid, fa, fb, rd, wa, wb, st, rem = mduStr:match("^(%d+):(%d+):(%d+):(%d+):(%d+):(%d+):(%a+):(%d+)$")
@@ -788,6 +804,9 @@ local function applyNetState(mduStr, mdqStr, tn, mdaStr, mdmStr)
     local nWa = tonumber(wa) or 0
     local nWb = tonumber(wb) or 0
     local nRem = tonumber(rem) or 0
+    if staleState(nMid, nRd, st, tn, rel) then return false end
+    DUEL.stateFrom = mp.hostPid()
+    if not rel then DUEL.mduAt = tn end
 
     local changed = (DUEL.mid ~= nMid or DUEL.fa ~= nFa or DUEL.fb ~= nFb or DUEL.round ~= nRd or DUEL.state ~= st)
     DUEL.mid, DUEL.fa, DUEL.fb = nMid, nFa, nFb
@@ -890,6 +909,9 @@ local function startRoundCd(rd, tn)
     DUEL.state = "cd"
     DUEL.stateAt = tn
     DUEL.stateTill = tn + CD_SEC
+    -- 12-25 先定下这一场的规则再取时限：对局中的取值函数读的是快照，不先换掉就拿到上一场的（改了时限晚一场才生效；
+    -- 改过再开盟主房时带着旧时限进去，两边指纹对不上、整场不计分）。房主只观战时也要换
+    if rd == 1 and DUEL.rulesSnappedMid ~= DUEL.mid then BC.rulesSnapshot(); DUEL.rulesSnappedMid = DUEL.mid end
     DUEL.tlSec = mp.tlLimit()
     if rd == 1 and mp.isHost() and not (DUEL.arena and DUEL.arenaMid == DUEL.mid) then pickArenaHost(tn, true) end      -- §307 D1：房主第 1 回合定场地（11-17 起叫号时已定，这里兜底）
     -- 11-17：倒计时起就算开打（联机程序 live=1 → 只有两位选手发包、其他人看不到也不发），以前到交手才 live
@@ -911,13 +933,23 @@ local function startFight(tn)
     broadcastHostState(tn, true)
 end
 
+-- 结束原因内部一直用中文串（日志 / 判断用），上屏在这里换成短词；以前英文界面直接显示中文
+local WHY = { ["击倒"] = { "击倒", "KO" }, ["认输"] = { "认输", "SURRENDER" }, ["对手离开，判胜"] = { "对手离场", "OPPONENT LEFT" }, ["选手离开，对手获胜"] = { "对手离场", "OPPONENT LEFT" },
+              ["选手离开，本场取消"] = { "对决取消", "DUEL CANCELLED" }, ["房主取消了这一场（不计）"] = { "对决取消", "DUEL CANCELLED" }, ["房主切换模式"] = { "玩法已更换", "MODE CHANGED" } }
+function DUEL.whyText(w)
+    if not w or w == "" then return "" end
+    local t = WHY[w]
+    if t then return T(t[1], t[2]) end
+    return (w:find("^时间到") or w:find("^TIME UP")) and w or ""
+end
+
 local function finishMatch(winnerPid, loserPid, why, tn)
     local mid, rd = DUEL.mid, DUEL.round
     if winnerPid and winnerPid > 0 and loserPid and loserPid > 0 then
         local sw, sl = ensureStats(winnerPid), ensureStats(loserPid)
         if sw then sw.w = sw.w + 1 end
         if sl then sl.l = sl.l + 1 end
-        local rot = (mp.cfg() and mp.cfg().duelRot) or "loser"
+        local rot = DUEL.rot()
         if rot ~= "fixed" then         -- fixed：前两位一直是这两位，不轮换
             moveToTail(loserPid)
             if rot == "both" then moveToTail(winnerPid) end
@@ -979,6 +1011,7 @@ end
 local function tryStartCd(tn)
     if not (DUEL.readySet[DUEL.fa] and DUEL.readySet[DUEL.fb]) then return false end
     if not wbanGateBeforeCd(tn) then return false end
+    if not DUEL.rank.gate(tn) then duelUiSync("对决 准备被撤"); broadcastHostState(tn, true); return false end
     if mp.isHost() then pickArenaHost(tn, true) end        -- §476 每场开打那一刻按最后站的位置重定
     startRoundCd(1, tn)
     return true
@@ -1051,6 +1084,13 @@ local function tickHost(tn)
                 local leaver = aOk and DUEL.fb or DUEL.fa
                 -- §307 D8：选手中途离开（MP.members 名单里没了）= 这一场不计胜负（同旧版"对方掉线，对局取消"），
                 -- 留下的选手留在队首，8 秒后叫下一位（finishMatch 0/0 不记战绩、不轮换）
+                -- 12-24 武林盟主：离开 / 掉线的判负；只有我（房主）收不到他、对手还收得到 = 不计（docs/RANKED_DUEL.md 第 2 节第 1 条）
+                if DUEL.rank.on() and DUEL.rank.leaverLoses(leaver, survivor, tn) then
+                    out("对决：选手 pid=%d 离开房间，判负（留下的 pid=%d）", leaver, survivor)
+                    announce("left", leaver)
+                    finishMatch(survivor, leaver, "对手离开，判胜", tn)
+                    return
+                end
                 out("对决：选手 pid=%d 离开房间，这一场不计（留下的 pid=%d）", leaver, survivor)
                 announce("leave", leaver)
                 finishMatch(0, 0, "选手离开，本场取消", tn)
@@ -1098,11 +1138,11 @@ local function tickHost(tn)
             local ta, tb = takenOf(DUEL.fa, pktA), takenOf(DUEL.fb, pktB)
             if ta and tb then
                 if ta < tb - HP_TIE_EPS then
-                    roundWin, why = DUEL.fa, string.format(T("时间到，本回合受伤少者胜（%.0f : %.0f）", "TIME UP, LESS DAMAGE TAKEN WINS (%.0f : %.0f)"), ta, tb)
+                    roundWin, why = DUEL.fa, string.format(T("时间到 · 伤势 %.0f : %.0f", "TIME UP · DAMAGE %.0f : %.0f"), ta, tb)
                 elseif tb < ta - HP_TIE_EPS then
-                    roundWin, why = DUEL.fb, string.format(T("时间到，本回合受伤少者胜（%.0f : %.0f）", "TIME UP, LESS DAMAGE TAKEN WINS (%.0f : %.0f)"), tb, ta)
+                    roundWin, why = DUEL.fb, string.format(T("时间到 · 伤势 %.0f : %.0f", "TIME UP · DAMAGE %.0f : %.0f"), tb, ta)
                 else
-                    roundWin, why = 0, string.format(T("时间到，本回合受伤一样（%.0f），平局重打", "TIME UP, SAME DAMAGE TAKEN (%.0f) - REPLAY"), ta)
+                    roundWin, why = 0, string.format(T("时间到 · 伤势相同（%.0f）", "TIME UP · EVEN DAMAGE (%.0f)"), ta)
                 end
             else
                 local missA = not ta and ((DUEL.fa == mp.myPid()) and "自己" or "对方")
@@ -1166,6 +1206,9 @@ local function tickHost(tn)
 
     broadcastHostState(tn, false)
 end
+
+-- 12-24 武林盟主跑在对决房里的部分（记分 / 离开算谁的 / 复核 / 命中统计）
+PART("pbz_duel_rank", { ctx = ctx, mp = mp, out = out, T = T, nowFn = nowFn, DUEL = DUEL, BC = BC, oppOf = oppOf })
 
 -- ↓ 这一段搬到 pbz_duel_room.lua（拆分大文件，docs/SPLIT_FILES.md）
 PART("pbz_duel_room", {

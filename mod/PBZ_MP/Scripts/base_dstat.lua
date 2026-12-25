@@ -158,7 +158,7 @@ function D.hudRows(tn)
         rows[#rows + 1] = { l = T("上一局：", "PREVIOUS ROUND:"), v = D.previous.summary, side = true, nolog = true }
     end
     local cleared = D.clearedAt and tn - D.clearedAt < D.CLEARED_SHOW
-    rows[#rows + 1] = { c = cleared and T("已清零", "CLEARED") or T("End 清零 · Home 看每招明细", "END: RESET · HOME: PER-MOVE TABLE"),
+    rows[#rows + 1] = { c = cleared and T("已清零", "CLEARED") or T("End 清零 · Home 查看明细", "END: RESET · HOME: PER-MOVE TABLE"),
                         col = cleared and col("GREEN") or col("GRAY"), size = 0.7, side = true, nolog = true }
     return rows
 end
@@ -205,7 +205,7 @@ function D.items(lb, items, toPage, flash)
     items[#items + 1] = { label = (D.opp and (T("对手：", "VS: ") .. tostring(D.opp) .. "  ") or "") .. D.summary() }
     local l = D.sorted()
     if #l == 0 then
-        items[#items + 1] = { label = T("（还没有命中。打中对手后这里按招式列出伤害；多段招合成一招算）", "(NO HITS YET. MULTI-HIT MOVES COUNT AS ONE)") }
+        items[#items + 1] = { label = T("（暂无命中记录。命中对手后按招式统计，多段招式合并计算）", "(NO HITS YET. MULTI-HIT MOVES COUNT AS ONE)") }
     end
     local pages = math.max(1, math.ceil(#l / D.PER_PAGE))
     D.page = math.min(math.max(D.page or 1, 1), pages)
@@ -215,9 +215,9 @@ function D.items(lb, items, toPage, flash)
         items[#items + 1] = { label = string.format(T("下一页（%d / %d）", "NEXT PAGE (%d / %d)"), D.page, pages),
                               act = function() D.page = D.page % pages + 1 end }
     end
-    items[#items + 1] = { label = T("写进日志（mp_probe.log）", "WRITE TO THE LOG"),
-                          act = function() D.dump(); if flash then flash(T("已写进日志", "WRITTEN TO THE LOG")) end end }
-    items[#items + 1] = { label = T("清零（对手是木桩时面板关着按 End 也行）", "RESET (OR END WITH THE PANEL CLOSED, VS THE DUMMY)"), act = function() D.reset("面板清零") end }
+    items[#items + 1] = { label = T("导出至日志（mp_probe.log）", "WRITE TO THE LOG"),
+                          act = function() D.dump(); if flash then flash(T("已导出至日志", "WRITTEN TO THE LOG")) end end }
+    items[#items + 1] = { label = T("清零（木桩练习时可直接按 End）", "RESET (OR END WITH THE PANEL CLOSED, VS THE DUMMY)"), act = function() D.reset("面板清零") end }
     items[#items + 1] = { label = T("返回", "BACK"), act = toPage("main") }
 end
 

@@ -35,6 +35,9 @@ call fornet\lobby\aot\build_aot.bat
 if errorlevel 1 exit /b 1
 call exts\ranked\lobby\build_ranked.bat
 if errorlevel 1 exit /b 1
+rem Challenge board plugin
+if exist exts\challenge\lobby\build_challenge.bat call exts\challenge\lobby\build_challenge.bat
+if errorlevel 1 exit /b 1
 call mod\PBZ_MP\lobby\build_localai.bat
 if errorlevel 1 exit /b 1
 rem Tests / tools that run the lobby helper outside the game set FORNET_GAME_MANIFEST to mod\PBZ_MP\games\pbz\manifest.txt (red line: nothing of PBZ goes into fornet\)
@@ -45,8 +48,8 @@ if not exist "%DST%\rec" mkdir "%DST%\rec"
 rem Layout (docs/FORNET_LAYERS.md): Scripts\ = 4net, games\pbz\ = adapter, mods\<name>\ = gameplay mods.
 rem First install of a mod (no manifest yet) gets on.txt = enabled; later deploys never touch on.txt.
 if not exist "%DST%\games\pbz" mkdir "%DST%\games\pbz"
-for %%M in (base spec multi ranked royale tower) do if not exist "%DST%\mods\%%M" mkdir "%DST%\mods\%%M"
-for %%M in (base spec multi royale tower ranked) do if not exist "%DST%\mods\%%M\manifest.txt" type nul > "%DST%\mods\%%M\on.txt"
+for %%M in (base spec multi ranked royale tower prophunt) do if not exist "%DST%\mods\%%M" mkdir "%DST%\mods\%%M"
+for %%M in (base spec multi royale tower prophunt ranked) do if not exist "%DST%\mods\%%M\manifest.txt" type nul > "%DST%\mods\%%M\on.txt"
 rem Ranked used to be ext\ranked: keep its enabled state when migrating to mods\ranked.
 if exist "%DST%\ext\ranked\on.txt" if not exist "%DST%\mods\ranked\manifest.txt" type nul > "%DST%\mods\ranked\on.txt"
 
@@ -136,6 +139,7 @@ copy /y "mod\PBZ_MP\mods\royale\pbz_royale_clock.lua" "%DST%\mods\royale\pbz_roy
 copy /y "mod\PBZ_MP\mods\royale\pbz_royale_endless.lua" "%DST%\mods\royale\pbz_royale_endless.lua" >nul || goto :copyfail
 copy /y "mod\PBZ_MP\mods\royale\pbz_royale_dev.lua" "%DST%\mods\royale\pbz_royale_dev.lua" >nul || goto :copyfail
 copy /y "mod\PBZ_MP\mods\royale\pbz_royale_engine2.lua" "%DST%\mods\royale\pbz_royale_engine2.lua" >nul || goto :copyfail
+copy /y "mod\PBZ_MP\mods\royale\pbz_royale_follow.lua" "%DST%\mods\royale\pbz_royale_follow.lua" >nul || goto :copyfail
 copy /y "mod\PBZ_MP\mods\royale\pbz_royale_mobsync2.lua" "%DST%\mods\royale\pbz_royale_mobsync2.lua" >nul || goto :copyfail
 copy /y "mod\PBZ_MP\mods\royale\PRIVACY.md" "%DST%\mods\royale\PRIVACY.md" >nul || goto :copyfail
 copy /y "mod\PBZ_MP\mods\royale\PRIVACY.en.md" "%DST%\mods\royale\PRIVACY.en.md" >nul || goto :copyfail
@@ -145,6 +149,9 @@ for %%F in (pbz_royale pbz_royale_data pbz_royale_journal pbz_royale_engine pbz_
 rem Tower (mods\tower): 51-floor climb, needs royale; no consent item of its own
 copy /y "mod\PBZ_MP\mods\tower\manifest.txt" "%DST%\mods\tower\manifest.txt" >nul || goto :copyfail
 for %%F in (mod\PBZ_MP\mods\tower\*.lua) do copy /y "%%F" "%DST%\mods\tower\%%~nxF" >nul || goto :copyfail
+rem Hide and seek (mods\prophunt): needs royale (temporary save); no consent item of its own
+copy /y "mod\PBZ_MP\mods\prophunt\manifest.txt" "%DST%\mods\prophunt\manifest.txt" >nul || goto :copyfail
+for %%F in (mod\PBZ_MP\mods\prophunt\*.lua) do copy /y "%%F" "%DST%\mods\prophunt\%%~nxF" >nul || goto :copyfail
 
 rem Ranked mod (formerly ext\ranked)
 copy /y "mod\PBZ_MP\mods\ranked\manifest.txt" "%DST%\mods\ranked\manifest.txt" >nul || goto :copyfail
@@ -155,6 +162,18 @@ copy /y "mod\PBZ_MP\mods\ranked\PRIVACY.en.md" "%DST%\mods\ranked\PRIVACY.en.md"
 copy /y "exts\ranked\lobby\out\lobby_ranked.dll" "%DST%\mods\ranked\lobby_ranked.dll" >nul || goto :dllfail
 if exist "%DST%\ext\ranked" rmdir /s /q "%DST%\ext\ranked" >nul 2>&1
 if exist "%DST%\ext\ranked" echo WARN: old ext\ranked could not be deleted (game running?); the ranked mod is refused while it exists
+
+rem Challenge board (mods\challenge), only when this source tree has it
+if not exist "mod\PBZ_MP\mods\challenge\manifest.txt" goto :nochallenge
+if not exist "%DST%\mods\challenge" mkdir "%DST%\mods\challenge"
+if not exist "%DST%\mods\challenge\manifest.txt" type nul > "%DST%\mods\challenge\on.txt"
+copy /y "mod\PBZ_MP\mods\challenge\manifest.txt" "%DST%\mods\challenge\manifest.txt" >nul || goto :copyfail
+copy /y "mod\PBZ_MP\mods\challenge\init.lua" "%DST%\mods\challenge\init.lua" >nul || goto :copyfail
+copy /y "mod\PBZ_MP\mods\challenge\pbz_challenge.lua" "%DST%\mods\challenge\pbz_challenge.lua" >nul || goto :copyfail
+copy /y "mod\PBZ_MP\mods\challenge\PRIVACY.md" "%DST%\mods\challenge\PRIVACY.md" >nul || goto :copyfail
+copy /y "mod\PBZ_MP\mods\challenge\PRIVACY.en.md" "%DST%\mods\challenge\PRIVACY.en.md" >nul || goto :copyfail
+copy /y "exts\challenge\lobby\out\lobby_challenge.dll" "%DST%\mods\challenge\lobby_challenge.dll" >nul || goto :dllfail
+:nochallenge
 
 rem PBZ_MP loads through enabled.txt (mods.txt is optional)
 if not exist "%DST%\enabled.txt" findstr /b /c:"PBZ_MP : 1" "%MODS%\mods.txt" >nul 2>&1 || if not exist "%DST%\enabled.txt" echo WARN: neither enabled.txt nor "PBZ_MP : 1" in mods.txt, UE4SS may not load the mod

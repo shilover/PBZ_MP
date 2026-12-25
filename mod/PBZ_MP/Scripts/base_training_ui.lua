@@ -87,11 +87,11 @@ function U.setHp(lb, mode)
     send("trainHpRegen", mode == "drain" and "0" or "1")
     return true
 end
--- 杀气：脱战回杀气（refill）/ 无限杀气（locked，原"无限且不减少"）/ 破防（empty）/ 损耗后不恢复（normal，原"通常"）
+-- 杀气：脱战回杀气（refill）/ 无限杀气（locked，原"无限且不减少"）/ 破防（empty）/ 损耗后不恢复（normal，原"通常状态"）
 U.CHI = { {"refill", "脱战回杀气", "REGEN OUT OF COMBAT"}, {"locked", "无限杀气", "INFINITE CHI"},
           {"empty", "破防", "GUARD BREAK"}, {"normal", "损耗后不恢复", "NO RECOVERY"} }
 U.GUARD = { {"none", "通常状态", "NORMAL"}, {"hold", "按住格挡", "HOLD GUARD"}, {"perfect", "完美招架", "PERFECT PARRY"} }
--- §462（用户 11-29）：严格按用户给的顺序，第一档 = 默认；"通常"撤掉，改成"清空"（0 个）
+-- §462（用户 11-29）：严格按用户给的顺序，第一档 = 默认；"通常状态"撤掉，改成"清空"（0 个）
 U.ULT = { {"0", "清空", "EMPTY"}, {"3", "3个", "3"}, {"2", "2个", "2"}, {"1", "1个", "1"}, {"inf", "无限", "INFINITE"} }
 U.SP = { {"3", "3个", "3"}, {"2", "2个", "2"}, {"1", "1个", "1"}, {"6", "6个", "6"}, {"0", "清空", "EMPTY"}, {"inf", "无限", "INFINITE"} }
 -- §462 默认值（= 每项第一档，和联机程序 LocalAi.TrainingDefaults 一致）；"全部恢复到默认值"按这张表发
@@ -159,7 +159,7 @@ function U.common(lb, items, page)
         act = function() ctx.command("aiload", "fol=" .. (fol and "0" or "1") .. "\n") end}
     items[#items + 1] = {label = T("AI装备设置…", "AI LOADOUT..."), act = page("aiload")}     -- §114
     if not fol then
-        items[#items + 1] = {label = T("（不跟随：AI 原地不动、离多远都不瞬移过来）", "(NO FOLLOW: THE AI STAYS PUT, NEVER TELEPORTS)")}
+        items[#items + 1] = {label = T("（不跟随：AI 留在原地，不会传送至你身边）", "(NO FOLLOW: THE AI STAYS PUT, NEVER TELEPORTS)")}
     end
     return lv
 end
@@ -187,13 +187,13 @@ function U.items(lb, items, page)
     items[#items + 1] = {label = T("AI对手的设定全部恢复到默认值", "RESET ALL AI DUMMY SETTINGS"), act = function() U.resetAll(lb) end}
     -- 说明行都控制在半角 56 格以内（§398）
     if lb.trainGuard == "hold" or lb.trainGuard == "perfect" then
-        items[#items + 1] = {label = T("（红光 / L1 特殊技等不可防御的招挡不住）", "(UNBLOCKABLE MOVES STILL HIT)")}
+        items[#items + 1] = {label = T("（红光、L1 特殊技等不可防御招式除外）", "(UNBLOCKABLE MOVES STILL HIT)")}
     end
     if lb.trainReturn == "1" then
-        items[#items + 1] = {label = T("（自动归位：准备后开局那一下归位一次）", "(RETURNS ONCE WHEN THE MATCH STARTS)")}
+        items[#items + 1] = {label = T("（自动归位：开局时归位一次）", "(RETURNS ONCE WHEN THE MATCH STARTS)")}
     end
     if hp == "drain" then
-        items[#items + 1] = {label = T("（HP 打空 = 判负，木桩里只是重新开局）", "(EMPTY HP = LOSS; THE DUMMY JUST RESTARTS)")}
+        items[#items + 1] = {label = T("（HP 耗尽即判负，木桩练习中重新开局）", "(EMPTY HP = LOSS; THE DUMMY JUST RESTARTS)")}
     end
     items[#items + 1] = {label = T("返回", "BACK"), act = page("main")}
 end
@@ -243,16 +243,16 @@ function U.actions(lb, items, page)
                 if cur ~= a[1] then send("trainAction", a[1]) end
             end}
         if gk and U.expanded == a[1] then
-            items[#items + 1] = {label = "    " .. T("按键间隔：", "KEY INTERVAL: ") .. fmt(U.shown(lb, gk)) .. T(" 秒（点这里拖动调整）", " S (CLICK TO ADJUST)"),
+            items[#items + 1] = {label = "    " .. T("按键间隔：", "KEY INTERVAL: ") .. fmt(U.shown(lb, gk)) .. T(" 秒（点击拖动调整）", " S (CLICK TO ADJUST)"),
                 changed = U.changed(lb, gk) or nil,
                 act = function() U.gapKey = gk; return page("training:gap")() end}
         end
     end
     items[#items + 1] = {label = T("下一页", "NEXT PAGE") .. " (" .. pg .. "/" .. n .. ")", act = function() U.actionPage = pg % n + 1 end}
     onOff(items, lb, "trainRepeat", "连续执行：", "CONTINUOUS: ", false)
-    items[#items + 1] = {label = T("按键时长：", "PRESS DURATION: ") .. fmt(U.shown(lb, "trainHold")) .. T(" 秒（点这里拖动调整）", " S (CLICK TO ADJUST)"),
+    items[#items + 1] = {label = T("按键时长：", "PRESS DURATION: ") .. fmt(U.shown(lb, "trainHold")) .. T(" 秒（点击拖动调整）", " S (CLICK TO ADJUST)"),
         changed = U.changed(lb, "trainHold") or nil, act = page("training:hold")}
-    items[#items + 1] = {label = T("重复出招间隔：", "REPEAT INTERVAL: ") .. fmt(U.shownInterval(lb)) .. T(" 秒（点这里拖动调整）", " S (CLICK TO ADJUST)"),
+    items[#items + 1] = {label = T("重复出招间隔：", "REPEAT INTERVAL: ") .. fmt(U.shownInterval(lb)) .. T(" 秒（点击拖动调整）", " S (CLICK TO ADJUST)"),
         changed = U.changed(lb, "trainInterval") or nil, act = page("training:interval")}
     items[#items + 1] = {label = T("将全部出招恢复到默认", "RESET ALL MOVE SETTINGS"), act = function() U.resetActions(lb) end}
     items[#items + 1] = {label = T("返回", "BACK"), act = page("training")}
@@ -288,7 +288,7 @@ function U.slider(lb, items, page, key)
         slider = {
             drag = function(f) U.drag = { key = key, v = fromFrac(f, key), at = clock() } end,
             commit = function(f) commitKey(key, fromFrac(f, key)) end }}
-    items[#items + 1] = {label = T("（按住上面一行左右拖，松手生效；", "(DRAG THE BAR ABOVE; RELEASE TO APPLY; ")
+    items[#items + 1] = {label = T("（按住上方滑条左右拖动，松开生效；", "(DRAG THE BAR ABOVE; RELEASE TO APPLY; ")
         .. fmt(sp.min) .. "–" .. fmt(sp.max) .. T(" 秒）", " S)")}
     for _, d in ipairs(sp.steps) do
         items[#items + 1] = {label = sgn(d) .. T(" 秒", " S"), act = function() commitKey(key, cur + d) end}
@@ -300,14 +300,14 @@ end
 function U.interval(lb, items, page) return U.slider(lb, items, page, "trainInterval") end
 function U.hold(lb, items, page)
     U.slider(lb, items, page, "trainHold")
-    table.insert(items, #items, {label = T("（每一下按住多久再松；0.5 秒起轻 / 重 / 防御+重 / 精纯", "(HOW LONG EACH PRESS IS HELD; FROM 0.5 S LIGHT / HEAVY /")})
-    table.insert(items, #items, {label = T("  杀气招式放按住版，等于以前的“按住”出招项）", " GUARD+HEAVY / ULTIMATE USE THEIR HOLD VERSION)")})
+    table.insert(items, #items, {label = T("（每次按键的按住时长；0.5 秒起，轻 / 重 / 防御+重 / 精纯", "(HOW LONG EACH PRESS IS HELD; FROM 0.5 S LIGHT / HEAVY /")})
+    table.insert(items, #items, {label = T("  杀气招式改为蓄力版本）", " GUARD+HEAVY / ULTIMATE USE THEIR HOLD VERSION)")})
 end
 function U.gap(lb, items, page)
     local key = U.gapKey or "trainGapLH"
     local name
     for _, a in ipairs(actions) do if U.GAP_KEYS[a[1]] == key then name = a end end
-    if name then items[#items + 1] = {label = T(name[2], name[3]) .. T("：松开上一下到按下一下", ": FROM RELEASE TO THE NEXT PRESS")} end
+    if name then items[#items + 1] = {label = T(name[2], name[3]) .. T("：松开至下次按下的间隔", ": FROM RELEASE TO THE NEXT PRESS")} end
     U.slider(lb, items, page, key)
 end
 return U

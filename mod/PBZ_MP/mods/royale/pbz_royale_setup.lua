@@ -572,41 +572,41 @@ end
 function ROY.leavingHint()
     if not SAVE then return nil end
     if SAVE.busy == "leave" or SAVE.lwait or (SAVE.post and SAVE.post.final == "real") then      -- 不看 state=leaving：重进游戏时可能残留
-        return T("对局已结束 · 正在保存并切回你的存档，请稍候（先别按 F1）", "MATCH OVER · SAVING AND SWITCHING BACK TO YOUR SAVE, PLEASE WAIT")
+        return T("对局已结束 · 正在保存并切回原存档，请稍候（暂勿按 F1）", "MATCH OVER · SAVING AND SWITCHING BACK TO YOUR SAVE, PLEASE WAIT")
     end
     return nil
 end
 function ROY.canStart(parts)
     local lh = ROY.leavingHint()
     if lh then return false, lh end
-    if SAVE and SAVE.trial then return false, T("登楼测试中，先在登楼页里回到你的存档", "TOWER TEST RUNNING: GO BACK TO YOUR SAVE FIRST") end
+    if SAVE and SAVE.trial then return false, T("登楼测试中，请先在登楼页返回原存档", "TOWER TEST RUNNING: GO BACK TO YOUR SAVE FIRST") end
     -- 12-11 用户"双人挑战要 2 人才开局"：人不够不开（全员确认那边也按 ROY.minPlayers 等人）
     local minN = ROY.minPlayers and ROY.minPlayers()
     if minN and type(parts) == "table" then
         local n = 0
         for _ in pairs(parts) do n = n + 1 end
-        if n < minN then return false, string.format(T("双人挑战要 %d 人才能开局", "DUO CHALLENGE NEEDS %d PLAYERS"), minN) end
+        if n < minN then return false, string.format(T("双人挑战需 %d 人方可开局", "DUO CHALLENGE NEEDS %d PLAYERS"), minN) end
     end
     -- 12-24 队友是旧版：他那边不认难度，还会把成绩当正常档交上去
     if ROY.isChallenge() and TIER.easeOk(ROY.cfg.ease) > 1 and mp.peerCap and type(parts) == "table" then
         for pid in pairs(parts) do
             if pid ~= myPid() and not mp.peerCap(pid, "royale_ease") then
-                return false, string.format(T("%s 的模组版本不认挑战难度：改回正常，或者请他更新", "%s'S MOD IS TOO OLD FOR DIFFICULTIES: USE NORMAL OR ASK FOR AN UPDATE"), mp.nameOf and mp.nameOf(pid) or tostring(pid))
+                return false, string.format(T("%s 的模组版本不支持此难度，请改回正常或更新", "%s'S MOD IS TOO OLD FOR DIFFICULTIES: USE NORMAL OR ASK FOR AN UPDATE"), mp.nameOf and mp.nameOf(pid) or tostring(pid))
             end
         end
     end
     if #DATA.SPAWNS == 0 or #DATA.BOSSES == 0 then
-        return false, T("生存数据缺失，不能开局", "ROYALE DATA MISSING")
+        return false, T("玩法数据缺失，无法开局", "ROYALE DATA MISSING")
     end
     -- 11-24 用户："无论在哪张地图，都可以开启并传送"：不再要求先到庞镇主图，开局每人自己走游戏传送去出生点（placeMe）
     local s = ensureServices()
     if not s or not s.journal.healthy() then
-        return false, T("生存持久日志不可用，禁止开局", "ROYALE JOURNAL UNAVAILABLE")
+        return false, T("对局记录不可用，无法开局", "ROYALE JOURNAL UNAVAILABLE")
     end
     local identity = saveIdentity()
     if not identity then return false, T("无法确认当前存档身份", "SAVE IDENTITY UNAVAILABLE") end
     if not s.engine.inventory().ready() then return false, T("背包读写接口不可用", "INVENTORY UNAVAILABLE") end
-    if not KIT then return false, T("局内背包模块读不到", "RUN-KIT MODULE MISSING") end
+    if not KIT then return false, T("局内背包模块未载入", "RUN-KIT MODULE MISSING") end
     if not s.transfer.audit() then return false, T("存档对账尚不可用", "RECONCILIATION UNAVAILABLE") end
     for _, record in ipairs(s.transfer.pending()) do
         if record.ownerKey == identity and record.phase == "review" then

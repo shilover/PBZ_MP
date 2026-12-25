@@ -6,6 +6,9 @@
 //        每轮一次（基底 Tick）：Poll + Track + 回 _rk* 字段
 //   req=top page=N / req=stats kind=w|e|m page=N / req=export / req=import key= / req=who pid=
 //   req=chal sc= b= e= m= sec= lv=（12-11 里武林挑战战绩）/ req=ctop page=N（挑战排行榜；回话键 ctop / ctn / ct1..ct10 / cseq，进 lobby.txt 的 x.ranked.*）
+//   req=rtop page=N（12-24 武林盟主排行榜 + 我的积分，任何联机方式；回话键 rtop / rme / rvoid / rold / rtn / rt1..rt10，用 ~ 分隔）
+//   req=duel ev=start mid= opp= / score mid= me= op= / res mid= res= / end mid= win= why= me= op= res=（12-24 新版对决房的排位，模组在事件发生时报，见 Duel.cs）
+//        回话键 duel（<局号>:<live|done|nosession>）、who_<pid>（分数~名次~称号）
 //   req=vlist page= sort= / vget lid= / vput rev=（内容在 net\tower_up.txt）/ vdel / vrec lid= rev= sc= sec= mate= maten=（12-23 登楼自定义关卡，Levels.cs）
 //   stat=start | stop | local wc= wcs= ev= | peer res=          （§110.11 本机 / 对方包的统计，发包 / 收包线程直接推）
 // 插件 → 基底（ctx.reply，私有键以 _ 开头、不进 lobby.txt）：_ver、_sup、_rk*（见 RankClient.Publish）、_key（export）、_imp（import：ok / err:<原因>）、
@@ -187,7 +190,7 @@ namespace ForNet
                         Has = G(d, "ses") == "1", IsRoom = G(d, "room") == "1", Connected = G(d, "conn") == "1",
                         Role = G(d, "role"), Mode = G(d, "mode"), Sid = G(d, "sid"),
                         LocalMt = G(d, "lmt"), PeerMt = G(d, "pmt"), PeerRk = G(d, "prk"), PeerQuit = G(d, "pquit"), LocalQuit = G(d, "lquit"),
-                        LocalRkd = G(d, "lrkd"), LocalRfp = G(d, "lrfp"),
+                        LocalRkd = G(d, "lrkd"), LocalRfp = G(d, "lrfp"), RoomId = G(d, "rid"), MpRank = G(d, "mprk") == "1",
                     };
                     int sno; int.TryParse(G(d, "sno"), out sno); s.Serial = sno;
                     if (s.Sid == "") s.Sid = null;
@@ -214,6 +217,8 @@ namespace ForNet
                     switch (v)
                     {
                         case "top": rk.RequestTop(int.TryParse(G(d, "page"), out pg) ? pg : 1); break;
+                        case "rtop": rk.RequestRankBoard(int.TryParse(G(d, "page"), out pg) ? pg : 1); break;      // 12-24
+                        case "duel": rk.DuelEvent(G(d, "ev"), G(d, "mid"), G(d, "opp"), G(d, "me"), G(d, "op"), G(d, "win"), G(d, "why"), G(d, "res")); break;      // 12-24 新版对决房，Duel.cs
                         case "stats": rk.RequestStats(G(d, "kind"), int.TryParse(G(d, "page"), out pg) ? pg : 1); break;
                         case "export": Host.Reply("_key", rk.ExportKey()); break;
                         case "import":
@@ -231,7 +236,7 @@ namespace ForNet
                         case "vput": rk.LevelPut(G(d, "rev")); break;
                         case "vdel": rk.LevelDel(); break;
                         case "vrec": rk.LevelRec(G(d, "lid"), G(d, "rev"), G(d, "sc"), G(d, "sec"), G(d, "mate"), G(d, "maten")); break;
-                        case "who": { var pid = G(d, "pid"); var t = rk.TitleOf(pid); if (t.Length > 0) Host.Reply("_who_" + pid, t); } break;
+                        case "who": { var pid = G(d, "pid"); if (G(d, "fresh") == "1") rk.Forget(pid); var t = rk.TitleOf(pid); if (t.Length > 0) Host.Reply("_who_" + pid, t); } break;
                     }
                 }
             }

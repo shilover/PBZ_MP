@@ -529,8 +529,8 @@ function C.onDeath(why)
     out("里武林（遗物）：倒下（%s），掉 %d 件：%s @ %s", tostring(why), #items, encList(items), pos)
     if isHost() then C.hostNew(myPid(), key, pos, items)
     else C.report(key, pos, items) end
-    if ctx.notice then ctx.notice(T("装备掉在了倒下的地方", "YOUR GEAR DROPPED WHERE YOU FELL"),
-        string.format(T("%d 件 · 回到石碑按 E 拾取（别人也能捡）；有空格自动装上", "%d ITEMS · GO BACK TO THE STELE AND PRESS E (OTHERS CAN TAKE THEM); GEAR RE-EQUIPS INTO EMPTY SLOTS"), #items), 4.0) end
+    if ctx.notice then ctx.notice(T("装备遗落于倒下之处", "YOUR GEAR DROPPED WHERE YOU FELL"),
+        string.format(T("%d 件 · 前往石碑按 E 拾取（他人亦可拾取），空位自动装备", "%d ITEMS · GO BACK TO THE STELE AND PRESS E (OTHERS CAN TAKE THEM); GEAR RE-EQUIPS INTO EMPTY SLOTS"), #items), 4.0) end
     return true
 end
 
@@ -631,7 +631,7 @@ function C.apply(key, give)
     if ctx.notice and #got > 0 then
         local shown = {}
         for i = 1, math.min(3, #got) do shown[i] = got[i] end
-        ctx.notice(T("拾取遗物（有空格自动装上，装不下的放背包）", "PICKED UP GEAR (EQUIPPED INTO FREE SLOTS)"), table.concat(shown, "、") .. (#got > 3 and string.format(T(" 等 %d 件", " +%d MORE"), #got - 3) or ""), 3.0)
+        ctx.notice(T("拾取遗物（空位自动装备，其余收入背包）", "PICKED UP GEAR (EQUIPPED INTO FREE SLOTS)"), table.concat(shown, "、") .. (#got > 3 and string.format(T(" 等 %d 件", " +%d MORE"), #got - 3) or ""), 3.0)
     end
 end
 
@@ -756,7 +756,7 @@ function C.interact(key, p1, pc, tn)
     local busy = ROY.uiBusy and ROY.uiBusy()
     if not input.prompted and not busy and ctx.notice then
         input.prompted = true
-        ctx.notice(T("遗物", "GEAR"), input.defaults and T("按 E / 手柄 B 拾取", "PRESS E / GAMEPAD B TO PICK UP")
+        ctx.notice(T("遗物", "GEAR"), input.defaults and T("E / 手柄 B 拾取", "PRESS E / GAMEPAD B TO PICK UP")
             or T("按交互键拾取", "PRESS INTERACT TO PICK UP"), 2.0)
     end
     if not pressed or busy then return end
@@ -764,7 +764,7 @@ function C.interact(key, p1, pc, tn)
     local hitAge = tn - (r.lastHitAt or -1e9)
     local recentPvpHit = (r.lastHitBy or 0) > 0 and hitAge >= 0 and hitAge < 3.0
     if recentPvpHit or (G.canPortalInteract and G.canPortalInteract(p1) ~= true) then
-        if ctx.notice then ctx.notice(T("战斗中不能拾取", "CAN'T PICK UP IN COMBAT"), T("脱战后重新按交互键", "PRESS INTERACT AGAIN AFTER COMBAT"), 2.0) end
+        if ctx.notice then ctx.notice(T("战斗中无法拾取", "CAN'T PICK UP IN COMBAT"), T("脱离战斗后再按交互键", "PRESS INTERACT AGAIN AFTER COMBAT"), 2.0) end
         return
     end
     C.request(key, tn)
@@ -1011,7 +1011,7 @@ function C.supply(why, quiet)
     C.invalidate("补给")
     out("里武林（补给）：%s，补了 %d 件：%s", tostring(why), #got, #got > 0 and table.concat(got, "、") or "-")
     C.handFix("领补给")
-    if ctx.notice and not quiet then ctx.notice(T("领取补给", "SUPPLIES"), #got > 0 and table.concat(got, "、") or T("开号装备都有了", "YOU ALREADY HAVE THEM"), 2.5) end
+    if ctx.notice and not quiet then ctx.notice(T("领取补给", "SUPPLIES"), #got > 0 and table.concat(got, "、") or T("初始装备已齐备", "YOU ALREADY HAVE THEM"), 2.5) end
     return #got, worn
 end
 

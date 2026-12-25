@@ -1,0 +1,8 @@
+name=prophunt
+version=0.36.0
+title=躲猫猫
+titleEn=Hide and Seek
+game=pbz
+needsFornet=0.3.0
+needs=base>=0.36.0,multi>=0.36.0,royale>=0.36.0
+entry=init.lua

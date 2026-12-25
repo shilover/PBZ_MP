@@ -18,6 +18,7 @@ namespace ForNet
         public bool Has, IsRoom, Connected;
         public int Serial;              // 会话序号：同一个联机对象序号不变（对应以前的 ReferenceEquals(s, cur.Ses)）
         public string Role, Mode, Sid, LocalMt, PeerMt, PeerRk, PeerQuit, LocalQuit, LocalRkd, LocalRfp;
+        public string RoomId; public bool MpRank;     // 12-24 多人排位房（新版对决）：房间号 = 对局的会话号，见 Duel.cs
     }
 
     // §110.11 一局里自己的武器 / 影之武装 / 招式统计（用户 2026-11-06"能做武器使用率统计么""招式能统计也可以统计"）。
@@ -168,6 +169,7 @@ namespace ForNet
 
         string server;          // 解析出来的 "ip:port"（基底 Host.Resolve），null = 没解析出 / 没填
         string serverText;
+        bool justReg;
         DateTime lastResolve = DateTime.MinValue, lastHello = DateTime.MinValue, lastAlive = DateTime.MinValue, lastFromServer = DateTime.MinValue;
         DateTime fastUntil = DateTime.MinValue, startedAt = DateTime.MinValue, probeAt = DateTime.MinValue;
         // 最近一次发出要回话的请求（RHELLO / RTOP）。"没回应"只看问了没回：以前看"8 秒没收到包"，
@@ -203,7 +205,7 @@ namespace ForNet
         readonly Dictionary<string, string[]> who = new Dictionary<string, string[]>();     // pid → {昵称, 分数, 名次, 称号}
         readonly Dictionary<string, DateTime> whoAsked = new Dictionary<string, DateTime>();
 
-        class Match { public string Sid, Mid, Opp; public int Serial; public bool Ended; public DateTime LostSince = DateTime.MinValue; public int Me, Op; public bool FpSent; }     // FpSent：§210 规则指纹报过了；Me / Op：我看到的比分（§179.2 掉线时报给服务器）
+        class Match { public bool Duel; public string Sid, Mid, Opp; public int Serial; public bool Ended; public DateTime LostSince = DateTime.MinValue; public int Me, Op; public bool FpSent; }     // FpSent：§210 规则指纹报过了；Me / Op：我看到的比分（§179.2 掉线时报给服务器）
         public readonly MatchStats Stats = new MatchStats();     // §110.11 本机包 / 对方包的统计（基底经 stat= 命令推过来）
         Match cur;
         class Pending { public string Kind, Sid, Mid; public string[] Fields; public DateTime Next, Until, Since; }
@@ -235,7 +237,7 @@ namespace ForNet
         void SaveKey(string k)
         {
             try { File.WriteAllText(keyPath, "key=" + k + "\n", Kv.Utf8); }
-            catch (Exception ex) { Error = L.T("存不了排位密钥：", "Can't save the ranked key: ") + ex.Message; }
+            catch (Exception ex) { Error = L.T("排位密钥保存失败：", "Can't save the ranked key: ") + ex.Message; }
         }
 
         void SetKey(string k)
@@ -261,8 +263,9 @@ namespace ForNet
         {
             k = (k ?? "").Trim().ToLowerInvariant();
             if (k.StartsWith("key=")) k = k.Substring(4);
-            if (!ValidKey(k)) { why = L.T("剪贴板里不是排位密钥（64 位十六进制）", "The clipboard does not hold a ranked key (64 hex digits)"); return false; }
-            if (cur != null && !cur.Ended) { why = L.T("排位对局中不能换密钥", "Can't change the key during a ranked match"); return false; }
+            if (!ValidKey(k)) { why = L.T("剪贴板内容并非排位密钥（64 位十六进制）", "The clipboard does not hold a ranked key (64 hex digits)"); return false; }
+            if (cur != null && !cur.Ended) { why = L.T("排位对局中无法更换密钥", "Can't change the key during a ranked match"); return false; }
+            if (last.Has && last.MpRank) { why = L.T("先离开盟主房再换密钥（房间按进来时的账号记分）", "Leave the ranked room before changing the key"); return false; }
             SaveKey(k);
             SetKey(k);
             why = "";
@@ -321,7 +324,7 @@ namespace ForNet
                 if (server == null)
                 {
                     Support = 0;
-                    Error = addr.Trim().Length == 0 ? L.T("先在设置里填大厅服务器地址", "Set the lobby server first") : L.T("认不出大厅服务器地址：", "Can't resolve the lobby server: ") + addr;
+                    Error = addr.Trim().Length == 0 ? L.T("请先在设置中填写大厅服务器地址", "Set the lobby server first") : L.T("大厅服务器地址无法识别：", "Can't resolve the lobby server: ") + addr;
                     return;
                 }
                 Error = "";
@@ -334,7 +337,7 @@ namespace ForNet
             if ((now - probeAt).TotalSeconds > (blocked ? BlockedEvery : ProbeEvery) && !(active && Support == 1))
             {
                 probeAt = askedAt = now;
-                blocked = Raw("PBZS|RTOP|1") == -2;
+                blocked = Raw("PBZS|RTOP|" + topPage) == -2;      // 12-24 要的是正在看的那页：以前固定第 1 页，每 30 秒会把翻到后面的榜冲掉
                 if (blocked) Support = -1;
             }
             double every = Me.Length == 0 ? HelloFast : now < fastUntil ? 5 : HelloEvery;
@@ -345,7 +348,8 @@ namespace ForNet
             }
             if (active && !blocked && askedAt > lastFromServer && (now - askedAt).TotalSeconds > 6)
                 Error = NoAnswer();
-            Track(s, now);
+            last = s;
+            if (cur != null && cur.Duel && !cur.Ended) DuelTrack(s, now); else Track(s, now);
             TowerTick();
             LevelTick(now);
             foreach (var p in pend.ToArray())
@@ -388,6 +392,8 @@ namespace ForNet
                 {
                     case "RME":       // RME|pid|分数|名次|胜|负|称号|赛季
                         if (f.Length < 9 || f[2] != Pid) break;
+                        // 新账号：RREG 不带版本，这时放行去进盟主房会被服务器当成旧版挡回来（12-24 双开实测）。马上再问候一次把版本带上，那次回话才算登记好
+                        if (justReg) { justReg = false; lastHello = DateTime.MinValue; break; }
                         int r;
                         if (int.TryParse(f[3], out r))
                         {
@@ -398,7 +404,7 @@ namespace ForNet
                         }
                         Me = f[3] + "|" + f[4] + "|" + f[5] + "|" + f[6] + "|" + f[7] + "|" + f[8];
                         Voids = f.Length > 9 ? f[9] : "";
-                        if (Error.Length > 0 && !Error.StartsWith(L.T("存不了", "Can't save"))) Error = "";
+                        if (Error.Length > 0 && !Error.StartsWith(L.T("排位密钥保存失败", "Can't save"))) Error = "";
                         break;
                     case "RRULES":
                         if (f.Length > 2) Rules = f[2];
@@ -409,18 +415,18 @@ namespace ForNet
                         break;
                     case "RERR":
                         var why = f.Length > 2 ? f[2] : "";
-                        if (why == "unknown") { Raw("PBZS|RREG|" + Pid + "|" + sec + "|" + nick); break; }
+                        if (why == "unknown") { justReg = true; Raw("PBZS|RREG|" + Pid + "|" + sec + "|" + nick); break; }
                         if (why == "old")     // §188 RERR|old|<最低版本>：清掉规则，主机开不了局
                         {
                             Old = true;
                             if (f.Length > 3) MinVer = f[3];
                             Rules = ""; Me = "";
-                            Error = string.Format(L.T("为保护平衡性，请最少使用 v{0} 版本（你现在是 v{1}）", "For balance, ranked needs v{0} or newer (you have v{1})"), MinVer, Proto.App);
+                            Error = string.Format(L.T("为保障平衡，最低需 v{0} 版本（当前为 v{1}）", "For balance, ranked needs v{0} or newer (you have v{1})"), MinVer, Proto.App);
                             break;
                         }
-                        Error = why == "taken" ? L.T("排位账号冲突（密钥对不上），换一个密钥", "Ranked account conflict: use another key")
-                              : why == "stale" ? L.T("电脑时间和服务器差太多，校准一下系统时间", "Your clock is off: sync the system time")
-                              : why == "badsig" ? L.T("排位签名不对（密钥坏了？）", "Bad ranked signature (broken key?)")
+                        Error = why == "taken" ? L.T("排位账号冲突（密钥不符），请更换密钥", "Ranked account conflict: use another key")
+                              : why == "stale" ? L.T("本机时间与服务器相差过大，请校准系统时间", "Your clock is off: sync the system time")
+                              : why == "badsig" ? L.T("排位签名无效（密钥可能已损坏）", "Bad ranked signature (broken key?)")
                               : L.T("排位服务器报错：", "Ranked server error: ") + why;
                         break;
                     case "RACK":      // RACK|sid|mid|start / res / nosession
@@ -490,7 +496,11 @@ namespace ForNet
                         TowerReply(f.Length >= 10 ? f[9] : "");
                         break;
                     case "RWHOIS":    // RWHOIS|pid|昵称|分数|名次|称号
-                        if (f.Length >= 7) { who[f[2]] = new[] { f[3], f[4], f[5], f[6] }; Host.Reply("_who_" + f[2], f[6]); }
+                        if (f.Length >= 7)
+                        {
+                            who[f[2]] = new[] { f[3], f[4], f[5], f[6] }; Host.Reply("_who_" + f[2], f[6]);
+                            Host.Reply("who_" + f[2], f[4] + "~" + f[5] + "~" + f[6].Replace("~", "-"));     // 12-24 不带 _：房间页写成员的 分数~名次~称号
+                        }
                         break;
                 }
             }
@@ -504,6 +514,7 @@ namespace ForNet
                  : code == "rules" ? L.T("上一局双方实际用的规则不一致，不计分（不是封号），现在 " + r, "Last match: the two players ran different rules - not rated (not a ban), now " + r)   // §210
                  : code == "oldmod" ? L.T("上一局有一方的模组版本太旧、没报规则，不计分（不是封号），请双方更新到最新版，现在 " + r, "Last match: one player's mod is outdated - not rated (not a ban). Both please update. Now " + r)   // §210 rfp=require
                  : code == "cap" ? L.T("上一局不计分（今天和这位对手已经记了 3 场），现在 " + r, "Last match not rated (3 rated matches with this opponent today), now " + r)
+                 : code == "link" ? L.T("上一局不计分（房主和一位选手断线），现在 " + r, "Last match not rated (the host lost a player's connection), now " + r)
                  : code == "dispute" ? L.T("上一局 " + ds + "，现在 " + r + "（有一方对判定有异议，已记录，积分照常）", "Last match " + ds + ", now " + r + " (a result dispute was logged; rating unaffected)")
                  : code != "ok" && code != "" && d == 0 ? L.T("上一局不计分（" + code + "），现在 " + r, "Last match not rated (" + code + "), now " + r)   // §179 以后服务端加的 code
                  : L.T("上一局 " + ds + "，现在 " + r, "Last match " + ds + ", now " + r);
@@ -511,7 +522,7 @@ namespace ForNet
             Log(Note);
         }
 
-        string NoAnswer() { return L.T("大厅服务器没回应：", "The lobby server is not answering: ") + LobbyServer.Show(serverText, server); }
+        string NoAnswer() { return L.T("大厅服务器无响应：", "The lobby server is not answering: ") + LobbyServer.Show(serverText, server); }
 
         public void RequestStats(string kind, int page)
         {
@@ -614,7 +625,35 @@ namespace ForNet
         {
             if (page < 1) page = 1;
             askedAt = DateTime.UtcNow;
+            topPage = page;
             Raw("PBZS|RTOP|" + page);
+        }
+        int topPage = 1;
+
+        // 12-24 排行榜页的"武林盟主"标签：不在盟主方式下也能看（req=rtop）。顺带问一次我的积分（平时只有盟主方式才问）
+        public void RequestRankBoard(int page)
+        {
+            RequestTop(page);
+            if ((DateTime.UtcNow - lastHello).TotalSeconds < 3) return;
+            lastHello = DateTime.UtcNow;
+            Raw(Signed("RHELLO", Pid, Ts(), nick) + "|" + Proto.App);
+        }
+
+        // 同挑战榜：键不带 _，任何方式下都进 lobby.txt（x.ranked.r*）。基底会把 | 换成 /，所以这里用 ~ 分隔，内容里的 ~ 换掉
+        void PublishBoard()
+        {
+            Action<string, string> put = (k, v) => Host.Reply(k, (v ?? "").Replace("\r", " ").Replace("\n", " "));
+            put("rtop", TopHead.Replace("|", "~"));
+            put("rme", Me.Replace("|", "~"));
+            put("rvoid", Voids);
+            put("rold", Old ? MinVer : "");
+            put("rtn", Top.Count.ToString());
+            for (int i = 0; i < 10; i++)
+            {
+                var c = new string[7];
+                for (int j = 0; j < 7; j++) c[j] = i < Top.Count && j < Top[i].Length ? Top[i][j].Replace("~", "-").Replace("\t", " ") : "";
+                put("rt" + (i + 1), i < Top.Count ? string.Join("~", c) : "");
+            }
         }
 
         // 对方的称号（"武林盟主" / 空）；没问过就问一次（30 秒内不重复问）
@@ -741,6 +780,7 @@ namespace ForNet
         {
             Action<string, string> raw = (k, v) => Host.Reply("_" + k, (v ?? "").Replace("\r", " ").Replace("\n", " "));
             Host.Reply("_sup", Support.ToString());
+            PublishBoard();
             raw("rkpid", Pid);
             Host.Reply("pid", Pid ?? "");      // 12-23 不带 _ = 任何联机方式都进 lobby.txt（x.ranked.pid）：rkpid 只有武林盟主方式才写，双人榜在服务器大厅拿不到身份 → 一队记成两行
             raw("rkrules", Rules);

@@ -10,7 +10,7 @@ local placeCam, steer, turn, loadPkt, pktWorld, pktApply, pktStep, dressPkt = P_
 -- 换人由联机程序做（cmd=rotate：对手下场排到队尾、队首上场）；对手掉线后的补位联机程序自己做，不用规矩
 -- rdyto：轮到的对手多久不按准备算放弃（秒，0 = 不限）：主机自己准备好了、对方迟迟不准备、有人排队 → 换下一位
 SP.Q = { cfg = { rot = 0, rotw = 0, rdyto = 0 }, streak = 0, ROT = { 0, 1, 2 }, ROTW = { 0, 2, 3, 5 }, RDYTO = { 0, 30, 60, 120 },
-         ROT_NAME = { [0] = { "不换", "OFF" }, [1] = { "每场换", "EVERY MATCH" }, [2] = { "客机输了换", "WHEN THE GUEST LOSES" } } }
+         ROT_NAME = { [0] = { "不轮换", "OFF" }, [1] = { "每场轮换", "EVERY MATCH" }, [2] = { "挑战者败北时轮换", "WHEN THE GUEST LOSES" } } }
 
 function SP.Q.load()
     local t = ctx.readKV and ctx.readKV(ctx.rulesFile) or nil
@@ -60,48 +60,48 @@ function SP.Q.items(items, T, notHost, flash, lb, cmd)
     if lb and cmd then
         -- §141 我自己观战时：排队上场 / 只观战（个人设置，不是房间规矩，谁都能改）
         local noq = lb.specnoq == "1"
-        items[#items + 1] = { label = T("我观战时：", "WHEN I WATCH: ") .. (noq and T("只观战，不排队上场", "WATCH ONLY") or T("排队等上场", "QUEUE TO PLAY")),
+        items[#items + 1] = { label = T("我观战时：", "WHEN I WATCH: ") .. (noq and T("仅观战，不候场", "WATCH ONLY") or T("候场", "QUEUE TO PLAY")),
                               act = function() cmd("specq", "on=" .. (noq and "1" or "0") .. "\n") end }
         local m = tonumber(lb.maxspec) or 4
-        items[#items + 1] = { label = T("观战 / 排队人数上限：", "SPECTATOR / QUEUE LIMIT: ") .. (m == 0 and T("不让观战", "NO SPECTATORS") or tostring(m))
+        items[#items + 1] = { label = T("观战 / 候场人数上限：", "SPECTATOR / QUEUE LIMIT: ") .. (m == 0 and T("禁止观战", "NO SPECTATORS") or tostring(m))
                                       .. (m > 8 and T("（旧版 1v1 最多 8）", " (CLASSIC 1V1: MAX 8)") or "")
-                                      .. (notHost and T("（主机设置）", " (HOST'S SETTING)") or T("（主机设置）", " (HOST)")),
+                                      .. (notHost and T("（房主设定）", " (HOST'S SETTING)") or T("（房主设定）", " (HOST)")),
                               act = function()
-                                  if notHost then flash(T("观战人数由主机设置", "THE HOST DECIDES THIS")); return end
+                                  if notHost then flash(T("观战人数由房主设定", "THE HOST DECIDES THIS")); return end
                                   local n = nextOf(SP.Q.MAXSPEC, m)
                                   cmd("maxspec", "n=" .. n .. "\n")
                                   out("联机面板：观战人数上限设为 %s", n == 0 and "不让观战" or tostring(n))
                               end }
         local hs = (lb.hostspec == "1")
-        items[#items + 1] = { label = T("主机只观战（解说模式）：", "HOST SPECTATE ONLY (CASTER): ") .. (hs and T("开", "ON") or T("关", "OFF"))
-                                      .. (notHost and T("（主机设置）", " (HOST'S SETTING)") or T("（主机设置）", " (HOST)")),
+        items[#items + 1] = { label = T("房主仅观战（解说模式）：", "HOST SPECTATE ONLY (CASTER): ") .. (hs and T("开", "ON") or T("关", "OFF"))
+                                      .. (notHost and T("（房主设定）", " (HOST'S SETTING)") or T("（房主设定）", " (HOST)")),
                               act = function()
-                                  if notHost then flash(T("解说模式由主机设置", "THE HOST DECIDES THIS")); return end
+                                  if notHost then flash(T("解说模式由房主设定", "THE HOST DECIDES THIS")); return end
                                   cmd("hostspec", "on=" .. (hs and "0" or "1") .. "\n")
                                   out("联机面板：主机只观战（解说模式）设为 %s", hs and "关" or "开")
                               end }
     end
     local rn = SP.Q.ROT_NAME[c.rot] or SP.Q.ROT_NAME[0]
     local function rotwText(n) return n == 0 and T("不限", "NO LIMIT") or string.format(T("%d 场", "%d"), n) end
-    local tail = notHost and T("（主机设置）", " (HOST'S SETTING)") or T("（主机设置）", " (HOST)")
-    items[#items + 1] = { label = T("观战排队，打完换人：", "QUEUE ROTATION: ") .. T(rn[1], rn[2]) .. tail,
+    local tail = notHost and T("（房主设定）", " (HOST'S SETTING)") or T("（房主设定）", " (HOST)")
+    items[#items + 1] = { label = T("候场轮换：", "QUEUE ROTATION: ") .. T(rn[1], rn[2]) .. tail,
                           act = function()
-                              if notHost then flash(T("排队规矩由主机设置", "THE HOST DECIDES THIS RULE")); return end
+                              if notHost then flash(T("轮换规则由房主设定", "THE HOST DECIDES THIS RULE")); return end
                               local n = nextOf(SP.Q.ROT, c.rot)
                               SP.Q.set("rot", n)
                               out("联机面板：打完换人设为 %s", SP.Q.ROT_NAME[n][1])
                           end }
-    items[#items + 1] = { label = T("轮到的人不准备多久算放弃：", "SKIP A GUEST WHO IS NOT READY AFTER: ")
+    items[#items + 1] = { label = T("候场者准备时限：", "SKIP A GUEST WHO IS NOT READY AFTER: ")
                                   .. (c.rdyto == 0 and T("不限", "NEVER") or string.format(T("%d 秒", "%ds"), c.rdyto)) .. tail,
                           act = function()
-                              if notHost then flash(T("排队规矩由主机设置", "THE HOST DECIDES THIS RULE")); return end
+                              if notHost then flash(T("轮换规则由房主设定", "THE HOST DECIDES THIS RULE")); return end
                               local n = nextOf(SP.Q.RDYTO, c.rdyto)
                               SP.Q.set("rdyto", n)
                               out("联机面板：不准备算放弃设为 %s", n == 0 and "不限" or (n .. " 秒"))
                           end }
-    items[#items + 1] = { label = T("客机连赢几场强制换：", "GUEST WIN STREAK LIMIT: ") .. rotwText(c.rotw) .. tail,
+    items[#items + 1] = { label = T("挑战者连胜上限：", "GUEST WIN STREAK LIMIT: ") .. rotwText(c.rotw) .. tail,
                           act = function()
-                              if notHost then flash(T("排队规矩由主机设置", "THE HOST DECIDES THIS RULE")); return end
+                              if notHost then flash(T("轮换规则由房主设定", "THE HOST DECIDES THIS RULE")); return end
                               local n = nextOf(SP.Q.ROTW, c.rotw)
                               SP.Q.set("rotw", n)
                               out("联机面板：客机连赢强制换设为 %s", n == 0 and "不限" or (n .. " 场"))
@@ -156,30 +156,30 @@ function SP.Q.panel(items, T, lb, cmd, flash)
     if ses and ses.mp == "1" then return end
     local specs = tonumber(ses and ses.specs) or 0
     if lb.role == "host" and ses and ses.relay == "1" then
-        items[#items + 1] = { label = T("我回来打（第二位回去观战）", "I'M BACK (SECOND PLAYER WATCHES)"), act = function() cmd("hostup") end }
+        items[#items + 1] = { label = T("重新上场（第二位转为观战）", "I'M BACK (SECOND PLAYER WATCHES)"), act = function() cmd("hostup") end }
     elseif lb.role == "host" and specs > 0 and (lb.connected == "1") then
-        items[#items + 1] = { label = T("我也下场（排队第一位上场，我观战）", "STEP DOWN (OPPONENT VS NEXT IN QUEUE)"),
-                              act = function() cmd("hostdown"); flash(T("你下场观战了", "YOU ARE WATCHING NOW")) end }
+        items[#items + 1] = { label = T("退场观战（候场首位上场）", "STEP DOWN (OPPONENT VS NEXT IN QUEUE)"),
+                              act = function() cmd("hostdown"); flash(T("你已退场观战", "YOU ARE WATCHING NOW")) end }
     end
     if lb.role == "host" and specs > 0 then
-        items[#items + 1] = { label = string.format(T("换下一位上场（排队 %d 人）", "NEXT IN QUEUE PLAYS (%d WAITING)"), specs),
+        items[#items + 1] = { label = string.format(T("下一位上场（候场 %d 人）", "NEXT IN QUEUE PLAYS (%d WAITING)"), specs),
                               act = function() SP.Q.streak = 0; cmd("rotate", "why=房主换人\n") end }
     elseif lb.role == "client" and lb.connected == "1" then     -- 还在"正在连接"时没有主机可下，不给这个按钮
         -- §141 自己下去 = 观战开关自动切成"只观战"，想再打自己切回"排队"（房主换人 / 补位不碰这个开关）
-        items[#items + 1] = { label = T("我下去观战（想打再切回排队）", "STEP DOWN AND WATCH (SWITCH BACK TO QUEUE TO PLAY AGAIN)"),
-                              act = function() cmd("tospec"); flash(T("下去观战了（只观战）", "YOU ARE WATCHING NOW (WATCH ONLY)")) end }
+        items[#items + 1] = { label = T("退场观战（可随时恢复候场）", "STEP DOWN AND WATCH (SWITCH BACK TO QUEUE TO PLAY AGAIN)"),
+                              act = function() cmd("tospec"); flash(T("已退场，仅观战", "YOU ARE WATCHING NOW (WATCH ONLY)")) end }
     elseif lb.role == "spec" then
-        items[#items + 1] = { label = T("换视角：PgUp / PgDn（或小键盘 *）", "CAMERA: PGUP / PGDN WITH THE PANEL CLOSED (OR NUMPAD *)") }
+        items[#items + 1] = { label = T("切换视角：PgUp / PgDn 或小键盘 *", "CAMERA: PGUP / PGDN WITH THE PANEL CLOSED (OR NUMPAD *)") }
         local qp = ses and tonumber(ses.qpos)
         local noq = lb.specnoq == "1"
-        items[#items + 1] = { label = noq and T("只观战（不排队）", "WATCHING ONLY (NOT IN QUEUE)")
-                                          or (qp and qp > 0) and string.format(T("观战中，排第 %d / %s", "WATCHING, #%d OF %s IN QUEUE"), qp, tostring(ses.qlen or "?"))
+        items[#items + 1] = { label = noq and T("仅观战（不候场）", "WATCHING ONLY (NOT IN QUEUE)")
+                                          or (qp and qp > 0) and string.format(T("观战中，候场第 %d / %s", "WATCHING, #%d OF %s IN QUEUE"), qp, tostring(ses.qlen or "?"))
                                           or T("观战中", "WATCHING") }
     end
     -- §141 观战者自己选：排队上场 / 只观战（不在观战时也能先设好，记在联机程序里）
     if lb.role == "spec" then
         local noq = lb.specnoq == "1"
-        items[#items + 1] = { label = T("观战时：", "WHEN WATCHING: ") .. (noq and T("只观战，不排队上场", "WATCH ONLY") or T("排队等上场", "QUEUE TO PLAY")),
+        items[#items + 1] = { label = T("观战时：", "WHEN WATCHING: ") .. (noq and T("仅观战，不候场", "WATCH ONLY") or T("候场", "QUEUE TO PLAY")),
                               act = function() cmd("specq", "on=" .. (noq and "1" or "0") .. "\n") end }
     end
 end
@@ -218,7 +218,7 @@ function SP.onRole(old, new)
         if ctx.flash then ctx.flash("轮到你上场了") end
     elseif old == "client" and new == "spec" then
         out("排队：你下场观战了")
-        if ctx.flash then ctx.flash("你下场观战了") end
+        if ctx.flash then ctx.flash("你已退场观战") end
     end
 end
 

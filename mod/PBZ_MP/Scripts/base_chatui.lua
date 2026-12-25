@@ -92,12 +92,12 @@ function CHAT.sendPhrase(id)
     local text = id and id == math.floor(id) and CHAT.phrase(id)
     if not text then return false end
     if not CHAT.can(netuiRead(now())) then
-        CHAT.add(nil, T("没连上对方，没发出去", "NOT CONNECTED, NOT SENT"), "sys")
+        CHAT.add(nil, T("未连接对手，发送失败", "NOT CONNECTED, NOT SENT"), "sys")
         return false
     end
     local ok, keep = CHAT.allow(CHAT.sentAt, now())
     CHAT.sentAt = keep
-    if not ok then CHAT.add(nil, T("发得太快了，歇一下", "TOO FAST, SLOW DOWN"), "sys"); return false end
+    if not ok then CHAT.add(nil, T("发送过于频繁，请稍候", "TOO FAST, SLOW DOWN"), "sys"); return false end
     -- §309（11-14 实测）：多人房（全互连）的联机程序只转发 chat 事件（房主广播成 chatn "谁|内容"），chatq 编号到房主那里就丢了
     -- → 多人房里快捷语谁都收不到。多人房发短语原文：收的那边 CHAT.recvn 只认和短语表完全一样的，自由文本照样不显示
     local sm = BASEHOOK.mp
@@ -112,9 +112,9 @@ function CHAT.phraseItems(lb, items, page)
     for i = 1, #CHAT.PHRASES do
         items[#items + 1] = { id = "ph", label = i .. ". " .. CHAT.phrase(i), act = function() CHAT.sendPhrase(i); CHAT.close("点了一句") end }
     end
-    items[#items + 1] = { id = "mute", label = T("不看对手的快捷语：", "HIDE OPPONENT'S PHRASES: ") .. (CHAT.muted() and T("开", "ON") or T("关", "OFF")),
+    items[#items + 1] = { id = "mute", label = T("屏蔽对手快捷语：", "HIDE OPPONENT'S PHRASES: ") .. (CHAT.muted() and T("开", "ON") or T("关", "OFF")),
                           act = function() CHAT.setMute(not CHAT.muted()) end }
-    items[#items + 1] = { label = T("（只能发这些固定短语，不能打字）", "(FIXED PHRASES ONLY, NO TYPING)") }
+    items[#items + 1] = { label = T("（仅可发送固定短语）", "(FIXED PHRASES ONLY, NO TYPING)") }
     items[#items + 1] = { id = "back", label = T("返回", "BACK"), act = page("main") }
     return true
 end
@@ -138,7 +138,7 @@ end
 function CHAT.recvText(rest)
     if CHAT.textWarned == CHAT.peer then return end
     CHAT.textWarned = CHAT.peer
-    CHAT.add(nil, T("对方模组太旧，文字聊天不显示", "PEER RUNS AN OLD VERSION; TYPED CHAT IS NO LONGER SHOWN"), "sys")
+    CHAT.add(nil, T("对方模组版本过低，无法显示聊天", "PEER RUNS AN OLD VERSION; TYPED CHAT IS NO LONGER SHOWN"), "sys")
 end
 
 -- Delete 键 / 面板按钮：打开快捷语窗口（CHAT.open）；点一句就关
@@ -193,7 +193,7 @@ function CHAT.open(fromPanel)
             ONLINE.openSay()
             return
         end
-        CHAT.add(nil, T("没连上对方，不能发快捷语", "NOT CONNECTED, NO QUICK PHRASES"), "sys")
+        CHAT.add(nil, T("未连接对手，无法发送快捷语", "NOT CONNECTED, NO QUICK PHRASES"), "sys")
         return
     end
     if not NETUI.open then netuiSetOpen(true, "快捷语") end
@@ -271,6 +271,7 @@ local GUI_TAB = UI.GUI_TAB     -- F4b：标签文字在 fornet_ui（注册进来
 -- 时 ② 每 3 秒最多重放一次，免得一直抢鼠标点不了按钮。输入框自己的丢焦点由 editTick 管
 GUI.mouseTick = function()      -- 表字段不占 local（M4 里 local 也快满了）
     if not (NETUI.open and GUI.on) or NETUI.edit then return end
+    if PAD and PAD.active() then return end        -- 手柄：焦点本来就该在游戏窗口上
     if not GUI.fresh() then return end              -- v0.27.12 旧地图的面板：等 guiRoot 重建（§93）
     local pc = GUI.pc
     if valid(pc) then
@@ -391,14 +392,14 @@ local function guiTick(v)
         pcall(function() GUI.size:SetMinDesiredWidth(wantW) end)
     end
     -- §141.14 "只观战"开着：点没满的房间也是观战，主机不认观战的不加入（联机程序判断）
-    guiLabel(GUI.hint, v.rooms and v.noq and T("开着「只观战」：点房间 = 观战，不能观战的不加入   Esc / Home 关闭",
+    guiLabel(GUI.hint, v.rooms and v.noq and T("已选「仅观战」：点击房间进入观战   Esc / Home 关闭",
                                                "WATCH-ONLY IS ON: CLICK A ROOM TO WATCH IT   ESC / HOME CLOSES")
-                               or v.rooms and T("点房间直接加入；房间每 2 秒自动刷新   Esc / Home 关闭",
+                               or v.rooms and T("点击房间加入；列表每 2 秒刷新   Esc / Home 关闭",
                                      "CLICK A ROOM TO JOIN; REFRESHES EVERY 2 S   ESC / HOME CLOSES")
                                or v.hint and T(v.hint[1], v.hint[2])     -- 注册页自己的提示（head 的 extra.hint；排位的排行榜 / 统计 / 规则页）
-                               or v.priv and T("翻页看完；最后一页可以撤回全部同意   Esc / Home 关闭",
+                               or v.priv and T("末页可撤回全部同意   Esc / Home 关闭",
                                                "PAGE THROUGH; THE LAST PAGE CAN WITHDRAW ALL CONSENT   ESC / HOME CLOSES")
-                               or T("鼠标点选；也可以 PgUp/PgDn 选、End 确定   Esc / Home 关闭",
+                               or T("鼠标点选，或 PgUp/PgDn 选择、End 确定   Esc / Home 关闭",
                                     "CLICK TO CHOOSE; OR PGUP/PGDN + END   ESC / HOME CLOSES"), COL_LABEL)
     local items = v.items or {}
     -- 12-11 标题栏按钮（nav = "head"，任何页都行；没有就藏）：房间列表页里武林挂「排行榜」
@@ -424,12 +425,12 @@ local function guiTick(v)
             guiVis(GUI.enterMode, v.rooms and 0 or 1)
             if v.rooms then
                 local w = NETUI.roomWatch == true
-                guiLabel(GUI.enterMode, w and T("进入方式：只观战", "ENTER: SPECTATE") or T("进入方式：上场", "ENTER: PLAY"), COL_WHITE)
+                guiLabel(GUI.enterMode, w and T("进入方式：仅观战", "ENTER: SPECTATE") or T("进入方式：参战", "ENTER: PLAY"), COL_WHITE)
                 guiBg(GUI.enterMode, GUI.enterMode.hov and BG_HOVER or BG_ROW)
                 if guiClicked(GUI.enterMode) then
                     NETUI.roomWatch = not w
                     netuiCmd("specq", "on=" .. (w and "1" or "0") .. "\n")     -- 12-21：on=1 = 上场、on=0 = 只观战（以前写反了）
-                    netuiFlash(w and T("进入方式：上场", "ENTER AS: PLAY") or T("进入方式：只观战", "ENTER AS: SPECTATE"))
+                    netuiFlash(w and T("进入方式：参战", "ENTER AS: PLAY") or T("进入方式：仅观战", "ENTER AS: SPECTATE"))
                     return
                 end
             end
@@ -523,8 +524,8 @@ local function guiTick(v)
             if more <= 0 then guiVis(r, 1)
             else
                 guiVis(r, 0)
-                guiLabel(r, up and string.format(T("▲ 上面还有 %d 项（点这里往上翻）", "▲ %d MORE ABOVE (CLICK TO SCROLL UP)"), more)
-                               or string.format(T("▼ 下面还有 %d 项（点这里往下翻）", "▼ %d MORE BELOW (CLICK TO SCROLL DOWN)"), more), COL_LABEL)
+                guiLabel(r, up and string.format(T("▲ 上方还有 %d 项（点击上翻）", "▲ %d MORE ABOVE (CLICK TO SCROLL UP)"), more)
+                               or string.format(T("▼ 下方还有 %d 项（点击下翻）", "▼ %d MORE BELOW (CLICK TO SCROLL DOWN)"), more), COL_LABEL)
                 guiBg(r, (r.down and BG_DOWN) or (r.hov and BG_HOVER) or BG_ROW)
                 if guiClicked(r) then
                     GUI.scrollOff = up and math.max(0, off - body) or math.min(nItems - body, off + body)
@@ -597,6 +598,7 @@ end
 local function netuiKey(what)
     local tn = now()
     if what == "autostart" then netuiEnsure("模组加载", tn); return end
+    if (what == "toggle" or what == "ptoggle") and not NETUI.edit and NETUI.TIP then NETUI.TIP.kb = true end      -- 自己会开了：不用再提示
     if what == "toggle" then netuiSetOpen(not NETUI.open, "Home"); return end
     -- 用户 2026-11-08：P 也开 / 关面板；输入框里 P 是要打的字母，跳过
     if what == "ptoggle" then if not NETUI.edit then netuiSetOpen(not NETUI.open, "P") end; return end
@@ -652,7 +654,32 @@ local function netuiIdleRows(tn)
     local lb = netuiRead(tn)
     if not lobbyAlive(lb) or (lb.role or "none") == "none" or lb.connected == "1" then return nil end
     local st, col = netuiStatus(lb, tn)
-    return { { c = st, col = col, size = 0.7, side = true }, { c = T("[Home] 联机面板", "[HOME] ONLINE PANEL"), col = COL_LABEL, size = 0.55, side = true } }     -- §310 常驻状态放右侧
+    return { { c = st, col = col, size = 0.7, side = true }, { c = PAD and PAD.using and PAD.using() and T("[L3+R3] 联机轮盘", "[L3+R3] ONLINE WHEEL") or T("[Home] 联机面板", "[HOME] ONLINE PANEL"), col = COL_LABEL, size = 0.55, side = true } }     -- §310 常驻状态放右侧
+end
+
+-- 12-25 怎么打开联机面板：每次启动游戏，键鼠、手柄各提示一次（手里拿哪个就提示哪个），右侧显示几秒。
+-- 已经自己打开过的不提示；别的提示在时让开。主菜单 / 加载时 now() 是日历时间，不算进了游戏
+NETUI.TIP = { WAIT = 6.0, SEC = 10.0, ASK = 2.0, WORLD = 1e8 }
+function NETUI.tipRows(tn)
+    local P = NETUI.TIP
+    if P.kb and (P.pad or not PAD or PAD.off) and not P.till then return nil end
+    if tn > P.WORLD or not P.from or tn < P.from then      -- 主菜单，或换了世界（时钟倒退）：重新等；正显示着就下个世界再出一次
+        if P.till then P[P.which], P.till = nil, nil end
+        P.askAt = nil
+        P.from = tn <= P.WORLD and tn or nil
+        if not P.from then return nil end
+    end
+    if P.till and tn < P.till then
+        return { { c = P.which == "pad" and T("按住 L3+R3 呼出联机轮盘", "HOLD L3+R3: ONLINE WHEEL") or T("按 Home 或 P 打开联机面板", "HOME OR P: ONLINE PANEL"),
+                   col = COL_WHITE, size = 0.8, side = true } }
+    end
+    P.till = nil
+    if tn - P.from < P.WAIT or (P.askAt and tn < P.askAt) then return nil end
+    P.askAt = tn + P.ASK
+    local which = PAD and PAD.using and PAD.using() and "pad" or "kb"
+    if P[which] then return nil end
+    P[which], P.which, P.till = true, which, tn + P.SEC
+    return NETUI.tipRows(tn)
 end
 
 -- 对局外的提示：先放一次性提示（弃权 / 掉线），再是地图不一致，再是准备面板（用户定：两行，NOT READY 红、READY 绿）
@@ -671,8 +698,8 @@ local function idleRows(tn)
     if MAPGO.far and sessionRole() == "client" and not MATCH.role then         -- §156 同地图离得远
         local d = MAPGO.dist(getP1())
         local sub = (MAPGO.farArmAt and os.time() - MAPGO.farArmAt <= MAPGO_ARM_SEC)
-            and T("再按一次 F1 确认", "PRESS F1 AGAIN TO CONFIRM") or T("按 F1 传送到主机身边", "F1: TELEPORT TO THE HOST")
-        return { { c = string.format(T("离主机 %s 米", "%s M FROM THE HOST"), d and string.format("%.0f", d) or "?"), col = COL_ORANGE, size = 1.3 },
+            and T("再按 F1 确认", "PRESS F1 AGAIN TO CONFIRM") or T("按 F1 传送至房主身边", "F1: TELEPORT TO THE HOST")
+        return { { c = string.format(T("距房主 %s 米", "%s M FROM THE HOST"), d and string.format("%.0f", d) or "?"), col = COL_ORANGE, size = 1.3 },
                  { c = sub, col = COL_LABEL } }
     end
     local function readyOf(b) return b and T("已准备", "READY") or T("未准备", "NOT READY"), b and COL_GREEN or COL_RED end
@@ -680,16 +707,16 @@ local function idleRows(tn)
     local s2, c2 = readyOf((NET.rrdy or 0) == 1)
     -- v0.14.2：标签右对齐到中线，长标签会把整行推出屏幕左边（用户截图）→ 标签只留 YOU / OPPONENT，操作提示单独一行居中
     -- v0.15.0：场地以主机为准，所以 F5 提示只给主机看
-    local hint = (sessionRole() == "host" or NET.actHost()) and T("按 F1 准备      按 F2 把这里设为场地", "F1: READY      F2: SET ARENA HERE")
+    local hint = (sessionRole() == "host" or NET.actHost()) and T("F1 准备      F2 设为场地", "F1: READY      F2: SET ARENA HERE")
                                           or T("按 F1 准备", "PRESS F1 TO READY")
-    if MATCH.ready then hint = T("再按 F1 取消准备", "PRESS F1 AGAIN TO UNREADY") end      -- 12-22 已经准备了还写"按 F1 准备"
+    if MATCH.ready then hint = T("F1 取消准备", "PRESS F1 AGAIN TO UNREADY") end      -- 12-22 已经准备了还写"按 F1 准备"
     -- §310 准备状态是常驻信息：放右侧
     local rows = { { l = T("我方：", "YOU:"), v = s1, col = c1, side = true }, { l = T("对方：", "OPPONENT:"), v = s2, col = c2, side = true },
                    { c = hint, col = COL_LABEL, size = 0.75, side = true } }
     -- v0.25.0 版本不一致只提示、不拦（用户定）：写出对方当前版本（av= 是 v0.22.0 起才有的，没有 = 更旧）
     if NET.rav and NET.rav ~= VERSION then
-        local them = NET.rav ~= "" and ("v" .. NET.rav) or T("v0.21 或更旧", "v0.21 OR OLDER")
-        rows[#rows + 1] = { c = string.format(T("版本不一致：你 v%s，对方 %s", "VERSION MISMATCH: YOU v%s, OPPONENT %s"), VERSION, them),
+        local them = NET.rav ~= "" and ("v" .. NET.rav) or T("v0.21 或更低", "v0.21 OR OLDER")
+        rows[#rows + 1] = { c = string.format(T("版本不一致：我方 v%s，对方 %s", "VERSION MISMATCH: YOU v%s, OPPONENT %s"), VERSION, them),
                             col = COL_ORANGE, size = 0.6, side = true }
     end
     for _, r in ipairs(DSTAT and DSTAT.hudRows(tn) or {}) do rows[#rows + 1] = r end     -- §342 木桩 DPS（对局外也打得了）
@@ -784,7 +811,7 @@ local function matchStep(p1, tn)
     if not MATCH.role then
         -- net-ui：联机面板开着时盖过准备提示（面板内容不写【提示】日志，操作另有日志）
         local panel = NETUI.open and netuiPanel(tn) or nil
-        local rows = panel or NET.mpHudRows(tn) or idleRows(tn) or netuiIdleRows(tn)
+        local rows = panel or NET.mpHudRows(tn) or idleRows(tn) or netuiIdleRows(tn) or NETUI.tipRows(tn)
         if rows and not valid(MATCH.text) then textActor(p1) end
         local tx = panel and MATCH.lastIdleTx or hudLog(rows)
         if tx ~= MATCH.lastIdleTx then
@@ -904,9 +931,9 @@ local function saveArena()
     local sp, why = ARN.check(p1, loc.X, loc.Y, loc.Z, rot.Yaw)
     if not sp and not (why and why.noTrace) then
         out("!! 场地没存：放不下两个开战点（%s），换个开阔平整的地方再按 F2", tostring(why and why[1]))
-        MATCH.toast = { rows = { { c = T("这里不能当场地", "CAN'T USE THIS SPOT"), col = COL_RED, size = 1.4 },
+        MATCH.toast = { rows = { { c = T("此处无法设为场地", "CAN'T USE THIS SPOT"), col = COL_RED, size = 1.4 },
                                  { c = T(why and why[1] or "", why and why[2] or ""), col = COL_ORANGE, size = 0.8 },
-                                 { c = T("换个开阔平整的地方再按 F2", "FIND A FLAT OPEN SPOT AND PRESS F2 AGAIN"), col = COL_GRAY, size = 0.75 } },
+                                 { c = T("请移步开阔平坦处，再按 F2", "FIND A FLAT OPEN SPOT AND PRESS F2 AGAIN"), col = COL_GRAY, size = 0.75 } },
                         till = now() + 4.0 }
         return
     end
@@ -918,9 +945,9 @@ local function saveArena()
             or ("射线用不了，没有检查开战点（" .. tostring(why and why[1]) .. "），按以前两侧各 5 米"))
     -- v0.15.0（用户："按 F5 选择场地要不要也在这里写一份"）：屏幕上确认一下
     if not MATCH.role then
-        local sub = sp and (sp.d < ARN.STEPS[1] and string.format(T("地方不够大，两人相距缩到 %.0f 米", "SPACE IS TIGHT: %.0f M APART"), sp.d * 2 / 100.0)
-                or T("蓝光 = 主机开战点，橙光 = 客机开战点", "BLUE = HOST SPOT, ORANGE = GUEST SPOT"))
-            or T("对局时双方在这里两侧出生", "BOTH PLAYERS SPAWN HERE")
+        local sub = sp and (sp.d < ARN.STEPS[1] and string.format(T("场地狭小，开战距离缩短至 %.0f 米", "SPACE IS TIGHT: %.0f M APART"), sp.d * 2 / 100.0)
+                or T("蓝光为房主开战点，橙光为挑战者开战点", "BLUE = HOST SPOT, ORANGE = GUEST SPOT"))
+            or T("对局时双方于此处两侧就位", "BOTH PLAYERS SPAWN HERE")
         MATCH.toast = { rows = { { c = T("场地已保存", "ARENA SAVED"), col = COL_GREEN, size = 1.4 },
                                  { c = sub, col = COL_LABEL, size = 0.75 } },
                         till = now() + 3.0 }

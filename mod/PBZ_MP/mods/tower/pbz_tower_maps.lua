@@ -51,7 +51,7 @@ function M.step()
     local r = rk()
     if not r or M.seen and not (M.asking or M.getting or M.putting) then return end      -- 没在等什么就不看
     for _, k in ipairs({ "asking", "getting", "putting" }) do      -- 联机程序自己会报"没回应"；连它都没动静就别一直等
-        if M[k] and now() - M[k].at > 40 then M[k] = nil; if k == "asking" then M.failed = true else flash("没有回应，再试一次", "No reply, try again") end end
+        if M[k] and now() - M[k].at > 40 then M[k] = nil; if k == "asking" then M.failed = true else flash("无响应，请重试", "No reply, try again") end end
     end
     local st = r.levelState()
     if M.seen == nil then M.seen = { got = st.got and st.got.seq or 0, put = st.put and st.put.seq or 0, err = st.err } end      -- 上次留下的回话不算
@@ -80,45 +80,45 @@ function M.localOf(id, rev) for _, m in ipairs(M.list) do if not m.own and m.id 
 function M.download(row)
     local r = rk()
     if M.getting or not r then return end
-    if #M.list >= M.MAX then flash("本地关卡满了，先删几个", "Too many local levels, delete some first"); return end
+    if #M.list >= M.MAX then flash("本地关卡已满，请先删除部分关卡", "Too many local levels, delete some first"); return end
     if r.levelGet(row.id) then M.getting = { id = row.id, at = now() } end
 end
 function M.onGot(g)
     local want = M.getting
     M.getting = nil
     if not want or want.id ~= g.id then return end
-    if g.how == "none" then flash("这个关卡已经被作者撤下了", "The author took this level down"); M.refresh(); return end
-    if g.how ~= "ok" then flash("没下载下来，服务器没回应", "Download failed: no reply from the server"); return end
+    if g.how == "none" then flash("此关卡已被作者撤下", "The author took this level down"); M.refresh(); return end
+    if g.how ~= "ok" then flash("下载失败，服务器无响应", "Download failed: no reply from the server"); return end
     local f = io.open(DL, "r")
     local head, data = f and f:read("l"), f and f:read("l")
     if f then f:close() end
     local id, rev, name, author = tostring(head):gsub("\r$", ""):match("^(%x+)\t(%x+)\t([^\t]*)\t([^\t]*)$")
     data = tostring(data):gsub("\r$", "")
-    if id ~= g.id or rev ~= g.rev or R.hash(data) ~= rev then flash("下载的内容对不上，再试一次", "The download is damaged, try again"); return end
+    if id ~= g.id or rev ~= g.rev or R.hash(data) ~= rev then flash("下载内容校验不符，请重试", "The download is damaged, try again"); return end
     local level, why = R.decode(data)
-    if not level then flash("这个关卡你的版本玩不了：" .. why[2] .. "，请更新模组", "Your version can't play this level: " .. why[3]); return end
+    if not level then flash("当前版本不支持此关卡：" .. why[2] .. "，请更新模组", "Your version can't play this level: " .. why[3]); return end
     if not M.localOf(id, rev) then table.insert(M.list, 1, { own = false, id = id, up = rev, name = shown(clean(name, R.C_NAME)), author = shown(clean(author, 24)), level = level, data = data, rev = rev }) end
     M.save()
-    flash("下载好了，已经在你的本地关卡里", "Downloaded to your local levels")
+    flash("下载完成，已存入本地关卡", "Downloaded to your local levels")
 end
 function M.upload(m)
     local r = rk()
     if M.putting or not r then return end
     local ok, why = R.check(m.level)
     if not ok then flash((why[1] > 0 and "第 " .. why[1] .. " 层" or "") .. why[2], (why[1] > 0 and "Floor " .. why[1] .. " " or "") .. why[3]); return end
-    if #m.data > R.C_BYTES then flash("关卡太大了，减少几种怪", "The level is too big, use fewer kinds of enemies"); return end
+    if #m.data > R.C_BYTES then flash("关卡容量超限，请减少怪物种类", "The level is too big, use fewer kinds of enemies"); return end
     -- 服务器上已经有我另一个关卡 / 旧内容：说清楚会清掉什么，点第二次才传
     local other
     for _, x in ipairs(M.list) do if x.own and x ~= m and x.up and x.up ~= "" then other = x end end
     if (other or m.up and m.up ~= "" and m.up ~= m.rev) and not (m.armed and now() - m.armed < 8) then
         m.armed = now()
-        if other then flash("线上现在是你的「" .. other.name .. "」，会被这个换掉；再点一次上传", "This replaces your online level; click Upload again")
-        else flash("内容改过：下载人数和最高进度会清零；再点一次上传", "Changed level: downloads and best run will reset; click Upload again") end
+        if other then flash("线上现有你的「" .. other.name .. "」，将被替换；再次点击上传", "This replaces your online level; click Upload again")
+        else flash("内容已更改：下载人数与最高进度将清零；再次点击上传", "Changed level: downloads and best run will reset; click Upload again") end
         return
     end
     m.armed = nil
     local f, err = io.open(UP, "w")
-    if not f then flash("写不了文件：" .. tostring(err), "Can't write the file"); return end
+    if not f then flash("文件写入失败：" .. tostring(err), "Can't write the file"); return end
     f:write(m.name, "\n", m.data, "\n"); f:close()
     M.save()
     if r.levelPut(m.rev) then M.putting = { m = m, rev = m.rev, at = now() } end
@@ -126,7 +126,7 @@ end
 function M.takeDown(m)
     local r = rk()
     if M.putting or not r then return end
-    if not (m.downAt and now() - m.downAt < 5) then m.downAt = now(); flash("再点一次就从服务器撤下", "Click again to take it down"); return end
+    if not (m.downAt and now() - m.downAt < 5) then m.downAt = now(); flash("再次点击从服务器撤下", "Click again to take it down"); return end
     m.downAt = nil
     if r.levelDel() then M.putting = { m = m, rev = "-", at = now() } end
 end
@@ -138,11 +138,11 @@ function M.onPut(p)
         for _, x in ipairs(M.list) do if x.own then x.up = "" end end      -- 一人一个：别的都不再是线上那份
         w.m.id, w.m.up = p.id, w.rev
         M.save()
-        flash(p.how == "ok" and "上传好了，别人现在能下载" or "内容没变，只更新了名字", p.how == "ok" and "Uploaded, others can download it now" or "Same content, only the name was updated")
-    elseif p.how == "del" then w.m.up = ""; M.save(); flash("已经从服务器撤下", "Taken down")
-    elseif p.how == "full" then flash("服务器的关卡满了", "The server is full")
-    elseif p.how == "bad" then flash("服务器没收：格式不对，请更新模组", "Rejected by the server, please update the mod")
-    else flash("没传上去，服务器没回应（可能是旧版）", "Upload failed: no reply (old server?)") end
+        flash(p.how == "ok" and "上传完成，其他玩家现可下载" or "内容未变，仅更新名称", p.how == "ok" and "Uploaded, others can download it now" or "Same content, only the name was updated")
+    elseif p.how == "del" then w.m.up = ""; M.save(); flash("已从服务器撤下", "Taken down")
+    elseif p.how == "full" then flash("服务器关卡已满", "The server is full")
+    elseif p.how == "bad" then flash("服务器拒收：格式不符，请更新模组", "Rejected by the server, please update the mod")
+    else flash("上传失败，服务器无响应（可能版本过低）", "Upload failed: no reply (old server?)") end
     M.refresh(1, "new")
 end
 
@@ -150,7 +150,7 @@ end
 function M.create()
     local n = 0
     for _, m in ipairs(M.list) do if m.own then n = n + 1 end end
-    if n >= M.OWN_MAX or #M.list >= M.MAX then flash("本地关卡满了，先删几个", "Too many local levels, delete some first"); return end
+    if n >= M.OWN_MAX or #M.list >= M.MAX then flash("本地关卡已满，请先删除部分关卡", "Too many local levels, delete some first"); return end
     local m = { own = true, id = "", up = "", name = T("我的关卡", "My level") .. (n > 0 and " " .. (n + 1) or ""), author = "", level = { floors = { { lv = 1, list = {} } } } }
     touch(m)
     table.insert(M.list, 1, m)
@@ -159,14 +159,14 @@ function M.create()
     M.edit(m)
 end
 function M.delete(m)
-    if not (m.delAt and now() - m.delAt < 5) then m.delAt = now(); flash(m.own and "再点一次删除（线上的不受影响）" or "再点一次删除", "Click again to delete"); return end
+    if not (m.delAt and now() - m.delAt < 5) then m.delAt = now(); flash(m.own and "再次点击删除（不影响线上关卡）" or "再次点击删除", "Click again to delete"); return end
     for i, x in ipairs(M.list) do if x == m then table.remove(M.list, i); break end end
     if TW.cfg.map and TW.cfg.map.ref == m then TW.cfg.map = nil end
     M.pickLocal = nil
     M.save()
 end
 function M.rename(m)
-    o.ui.ask("level", T("给关卡起个名字，最多 16 个字", "Name your level, up to 16 characters"), "", m.name, function(s)
+    o.ui.ask("level", T("为关卡命名，最多 16 字", "Name your level, up to 16 characters"), "", m.name, function(s)
         s = clean(s, R.C_NAME)
         if s ~= "" then m.name = s; M.dirty = now(); out("登楼关卡：改名「%s」", s) end
     end)
@@ -224,7 +224,7 @@ function E.char(d)      -- 角色等级；d = nil：自动（跟怪物等级）
     if not d then fl.pl = nil; touch(M.ed.m); return end
     local P = R.custom("", l)
     local low, n = f > 1 and math.min(R.C_CHAR, P.eq(f - 1)) or 1, math.min(R.C_CHAR, P.eq(f)) + d
-    if n < low and f > 1 and d < 0 then flash(string.format("前面的层角色已经到 %d 级，不会变弱", low), string.format("Already Lv %d on an earlier floor, it never drops", low)) end
+    if n < low and f > 1 and d < 0 then flash(string.format("前层角色已达 %d 级，不会降低", low), string.format("Already Lv %d on an earlier floor, it never drops", low)) end
     fl.pl = R.clampInt(n, low, R.C_CHAR)
     touch(M.ed.m)
 end
@@ -289,17 +289,17 @@ local function lines(U, s, x, y, w, size, c, max)
     return y
 end
 local function stateOf(m)
-    if not m.own then return T("下载的", "Downloaded"), "MUTE" end
-    if (m.up or "") == "" then return T("没上传", "Not uploaded"), "MUTE" end
+    if not m.own then return T("已下载", "Downloaded"), "MUTE" end
+    if (m.up or "") == "" then return T("未上传", "Not uploaded"), "MUTE" end
     if m.up == m.rev then return T("已上传", "Online"), "GREEN" end
-    return T("改过，还没重新上传", "Changed since upload"), "GOLD"
+    return T("已修改，待重新上传", "Changed since upload"), "GOLD"
 end
 local function playButtons(U, m, y)
     if o.inRoom() then
-        U.button(1064, y, 456, 58, T("这间房就玩这个", "Use it in this room"), { kind = "main", off = not o.canSet(), act = function() M.play(m) end })
+        U.button(1064, y, 456, 58, T("设为本房间关卡", "Use it in this room"), { kind = "main", off = not o.canSet(), act = function() M.play(m) end })
     else
-        U.button(1064, y, 222, 58, T("单人开打", "Play solo"), { kind = "main", act = function() M.play(m, 1) end })
-        U.button(1298, y, 222, 58, T("双人开房", "Host duo"), { kind = "main", act = function() M.play(m, 2) end })
+        U.button(1064, y, 222, 58, T("单人开战", "Play solo"), { kind = "main", act = function() M.play(m, 1) end })
+        U.button(1298, y, 222, 58, T("创建双人房间", "Host duo"), { kind = "main", act = function() M.play(m, 2) end })
     end
 end
 
@@ -314,15 +314,15 @@ function M.drawNet(U)
         if act then U.button(420, 500, 240, 52, label, { size = 20, act = act }) end
     end
     if not ready then
-        if why == "server" and r.askServer then return middle(T("还没填大厅服务器，关卡存在大厅服务器上", "No lobby server set; levels live on the lobby server"), function() r.askServer(function() M.refresh(1); M.open("net") end) end, T("去填", "Set it")) end
-        if why == "consent" and r.consentAsk then return middle(T("看别人的关卡要先同意这台服务器的排位条款", "Accept this server's ranked terms to browse levels"), function() r.consentAsk(function() M.refresh(1); M.open("net") end) end, T("看条款", "Review")) end
-        return middle(T("要启用「武林盟主（排位）」才能看线上关卡：设置 → 玩法", "Enable the Ranked mod to browse levels: Settings → Game modes"))
+        if why == "server" and r.askServer then return middle(T("尚未设置大厅服务器，关卡存放于大厅服务器", "No lobby server set; levels live on the lobby server"), function() r.askServer(function() M.refresh(1); M.open("net") end) end, T("前往设置", "Set it")) end
+        if why == "consent" and r.consentAsk then return middle(T("浏览线上关卡需先同意此服务器的排位条款", "Accept this server's ranked terms to browse levels"), function() r.consentAsk(function() M.refresh(1); M.open("net") end) end, T("查看条款", "Review")) end
+        return middle(T("启用「武林盟主（排位）」后可浏览线上关卡：设置 → 玩法", "Enable the Ranked mod to browse levels: Settings → Game modes"))
     end
     if not M.net and not M.asking and not M.failed then M.refresh(1) end
-    if M.failed then return middle(T("服务器没回应。可能是旧版服务器，还没有自定义关卡", "No reply. This server may be too old for custom levels"), function() M.refresh(1) end, T("重试", "Retry")) end
+    if M.failed then return middle(T("服务器无响应，可能版本过低，不支持自定义关卡", "No reply. This server may be too old for custom levels"), function() M.refresh(1) end, T("重试", "Retry")) end
     if not M.net then return middle(T("正在获取关卡列表…", "Loading levels...")) end
     local rows = M.net.rows
-    if #rows == 0 then return middle(T("还没有人上传关卡。去「本地关卡」编一个，做第一个", "Nobody has uploaded a level yet. Build one in Local levels")) end
+    if #rows == 0 then return middle(T("暂无线上关卡。前往「本地关卡」创作首个关卡", "Nobody has uploaded a level yet. Build one in Local levels")) end
     local cur = rows[1]
     for _, x in ipairs(rows) do if x.id == M.sel then cur = x end end
     for i, x in ipairs(rows) do
@@ -331,7 +331,7 @@ function M.drawNet(U)
         U.text(K.cut(x.name, 23, 420), 86, y + 22, 430, 23, C.PAPER)
         U.text(K.cut(string.format(T("%s · %d 层 · 最高 %d 级", "%s · %d floors · up to Lv %d"), x.author, x.floors, x.level), 17, 420), 86, y + 50, 430, 17, C.MUTE)
         U.text(string.format(T("%d 人下载", "%d downloads"), x.downloads), 520, y + 36, 130, 18, C.PAPER)
-        U.text(x.best > 0 and string.format(T("第 %d / %d 层", "Floor %d / %d"), x.best, x.floors) or T("还没人打过", "No runs yet"), 670, y + 22, 330, 18, x.best >= x.floors and C.GOLD or x.best > 0 and C.PAPER or C.MUTE, 2)
+        U.text(x.best > 0 and string.format(T("第 %d / %d 层", "Floor %d / %d"), x.best, x.floors) or T("暂无记录", "No runs yet"), 670, y + 22, 330, 18, x.best >= x.floors and C.GOLD or x.best > 0 and C.PAPER or C.MUTE, 2)
         if x.best > 0 then U.text(K.cut(x.bestName, 17, 330), 670, y + 50, 330, 17, C.MUTE, 2) end
     end
     U.button(60, 782, 120, 44, T("上一页", "Prev"), { size = 20, off = M.net.page <= 1, act = function() M.refresh(M.net.page - 1) end })
@@ -342,20 +342,20 @@ function M.drawNet(U)
     local y = lines(U, cur.name, 1064, 196, 450, 28, C.PAPER, 2) + 6
     U.text(K.cut(T("作者：", "By ") .. cur.author, 19, 450), 1064, y, 450, 19, C.MUTE); y = y + 36
     U.text(string.format(T("%d 层，最高 %d 级", "%d floors, up to Lv %d"), cur.floors, cur.level), 1064, y, 450, 20, C.PAPER); y = y + 34
-    U.text(string.format(T("%d 人下载过", "Downloaded by %d players"), cur.downloads), 1064, y, 450, 20, C.PAPER); y = y + 48
+    U.text(string.format(T("已有 %d 人下载", "Downloaded by %d players"), cur.downloads), 1064, y, 450, 20, C.PAPER); y = y + 48
     U.text(T("最高进度", "Best run"), 1064, y, 450, 18, C.MUTE); y = y + 30
     if cur.best > 0 then
         y = lines(U, cur.bestName, 1064, y, 450, 23, C.GOLD, 2)
-        U.text((cur.best >= cur.floors and T("打通", "Cleared") or string.format(T("第 %d 层", "Floor %d"), cur.best)) .. "  ·  " .. mmss(cur.bestSec), 1064, y + 2, 450, 20, C.PAPER)
-    else U.text(T("还没人打过，你可以做第一个", "Nobody yet. Be the first"), 1064, y, 450, 20, C.PAPER) end
+        U.text((cur.best >= cur.floors and T("已通关", "Cleared") or string.format(T("第 %d 层", "Floor %d"), cur.best)) .. "  ·  " .. mmss(cur.bestSec), 1064, y + 2, 450, 20, C.PAPER)
+    else U.text(T("暂无记录，静候首位挑战者", "Nobody yet. Be the first"), 1064, y, 450, 20, C.PAPER) end
     local mine, have, old = cur.id == M.net.mine, M.localOf(cur.id, cur.rev), M.localOf(cur.id)
-    if mine then lines(U, T("这是你上传的，在「本地关卡」里改", "This is yours. Edit it in Local levels"), 1064, 712, 450, 18, C.MUTE, 2)
+    if mine then lines(U, T("此为你上传的关卡，可在「本地关卡」中编辑", "This is yours. Edit it in Local levels"), 1064, 712, 450, 18, C.MUTE, 2)
     elseif have then
-        U.text(T("已经下载，在你的本地关卡里", "Downloaded, in your local levels"), 1064, 670, 450, 18, C.GREEN)
+        U.text(T("已下载，可在本地关卡中查看", "Downloaded, in your local levels"), 1064, 670, 450, 18, C.GREEN)
         playButtons(U, have, 696)
     else
-        if old then lines(U, T("作者改过了，你手上是旧的那份，照样能玩", "The author changed it. Your older copy still works"), 1064, 640, 450, 18, C.MUTE, 2) end
-        U.button(1064, 696, 456, 58, M.getting and T("正在下载…", "Downloading...") or old and T("下载新的这份", "Download the new version") or T("下载", "Download"),
+        if old then lines(U, T("作者已更新关卡，你所持为旧版，仍可游玩", "The author changed it. Your older copy still works"), 1064, 640, 450, 18, C.MUTE, 2) end
+        U.button(1064, 696, 456, 58, M.getting and T("正在下载…", "Downloading...") or old and T("下载新版", "Download the new version") or T("下载", "Download"),
             { kind = "main", off = M.getting ~= nil, act = function() M.download(cur) end })
     end
 end
@@ -366,7 +366,7 @@ function M.drawLocal(U)
     U.box(1044, 160, 496, 610)
     U.button(60, 782, 240, 44, T("新建关卡", "New level"), { size = 20, icon = "add", act = M.create })
     if #M.list == 0 then
-        lines(U, T("这里放你自己编的和下载来的关卡，现在还是空的", "Levels you build or download show up here. Nothing yet"), 200, 430, 680, 22, C.MUTE, 2)
+        lines(U, T("此处存放自创与下载的关卡，目前为空", "Levels you build or download show up here. Nothing yet"), 200, 430, 680, 22, C.MUTE, 2)
         return
     end
     local cur = M.list[1]
@@ -377,24 +377,24 @@ function M.drawLocal(U)
         local y = 166 + (i - 1) * 74
         if row(U, 66, y, 940, 70, m == cur) then M.pickLocal = m end
         U.text(K.cut(m.name, 23, 520), 86, y + 22, 530, 23, C.PAPER)
-        U.text(K.cut((m.own and T("我编的", "Mine") or T("作者：", "By ") .. (m.author or "")) .. " · " .. string.format(T("%d 层", "%d floors"), #m.level.floors), 17, 520), 86, y + 50, 530, 17, C.MUTE)
+        U.text(K.cut((m.own and T("自创", "Mine") or T("作者：", "By ") .. (m.author or "")) .. " · " .. string.format(T("%d 层", "%d floors"), #m.level.floors), 17, 520), 86, y + 50, 530, 17, C.MUTE)
         local s, c = stateOf(m)
         U.text(s, 690, y + 36, 300, 18, C[c], 2)
     end
     local y = lines(U, cur.name, 1064, 196, 450, 28, C.PAPER, 2) + 6
     local s, c = stateOf(cur)
-    U.text(K.cut((cur.own and T("我编的", "Mine") or T("作者：", "By ") .. (cur.author or "")) .. "  ·  " .. s, 19, 450), 1064, y, 450, 19, C[c]); y = y + 38
+    U.text(K.cut((cur.own and T("自创", "Mine") or T("作者：", "By ") .. (cur.author or "")) .. "  ·  " .. s, 19, 450), 1064, y, 450, 19, C[c]); y = y + 38
     y = lines(U, summary(cur.level), 1064, y, 450, 19, C.PAPER, 3) + 10
     local r = rk()
     local canNet = r and r.chalReady and r.chalReady()
     if cur.own then
         U.button(1064, 440, 222, 52, T("编辑", "Edit"), { size = 21, act = function() M.edit(cur) end })
-        U.button(1298, 440, 222, 52, T("改名", "Rename"), { size = 21, act = function() M.rename(cur) end })
-        U.button(1064, 504, 222, 52, M.putting and T("正在传…", "Working...") or T("上传", "Upload"), { size = 21, off = M.putting ~= nil or not canNet, act = function() M.upload(cur) end })
+        U.button(1298, 440, 222, 52, T("重命名", "Rename"), { size = 21, act = function() M.rename(cur) end })
+        U.button(1064, 504, 222, 52, M.putting and T("正在上传…", "Working...") or T("上传", "Upload"), { size = 21, off = M.putting ~= nil or not canNet, act = function() M.upload(cur) end })
         U.button(1298, 504, 222, 52, T("从线上撤下", "Take down"), { size = 21, off = M.putting ~= nil or not canNet or (cur.up or "") == "", act = function() M.takeDown(cur) end })
-        lines(U, canNet and T("一个人在线上只能有一个关卡。内容改过再传算新关卡，下载人数和最高进度会清零", "One online level each. Uploading a changed level resets its downloads and best run")
-            or T("上传要先填大厅服务器、同意排位条款", "Set a lobby server and accept the ranked terms to upload"), 1064, 586, 450, 16, C.MUTE, 3)
-    else lines(U, T("下载来的关卡就是你自己的一份，作者以后再改、撤下，都不影响它", "This copy is yours: later changes by the author don't affect it"), 1064, 586, 450, 16, C.MUTE, 3) end
+        lines(U, canNet and T("每人限一个线上关卡。修改重传视为新关卡，下载人数与最高进度清零", "One online level each. Uploading a changed level resets its downloads and best run")
+            or T("上传前需设置大厅服务器并同意排位条款", "Set a lobby server and accept the ranked terms to upload"), 1064, 586, 450, 16, C.MUTE, 3)
+    else lines(U, T("下载的关卡为独立副本，不受作者后续更改或撤下影响", "This copy is yours: later changes by the author don't affect it"), 1064, 586, 450, 16, C.MUTE, 3) end
     U.button(1064, 640, 456, 42, T("删除", "Delete"), { size = 18, kind = "bad", act = function() M.delete(cur) end })
     playButtons(U, cur, 696)
 end
@@ -419,7 +419,7 @@ function M.drawEdit(U)
         local n, boss = R.floorSum(x)
         U.text(string.format(T("第 %d 层", "Floor %d"), f), 84, y + 25, 110, 20, C.PAPER)
         U.text(string.format("Lv %d", x.lv), 190, y + 25, 70, 17, C.MUTE)
-        U.text(n < 1 and T("空的", "Empty") or (boss and "Boss " or "") .. string.format(T("%d 只", "%d"), n), 226, y + 25, 98, 17, n < 1 and C.RED or boss and C.GOLD or C.PAPER, 2)
+        U.text(n < 1 and T("空", "Empty") or (boss and "Boss " or "") .. string.format(T("%d 只", "%d"), n), 226, y + 25, 98, 17, n < 1 and C.RED or boss and C.GOLD or C.PAPER, 2)
         if x.rest or picks[f] then U.text((x.rest and T("休", "R") or "") .. (picks[f] and T("选", "U") or ""), 328, y + 25, 48, 17, C.GREEN, 1) end
     end
     -- 这一层
@@ -427,7 +427,7 @@ function M.drawEdit(U)
     U.text(string.format(T("第 %d 层", "Floor %d"), ed.f), 428, 188, 200, 24, C.GOLD)
     U.button(640, 168, 84, 40, T("上移", "Up"), { size = 17, off = ed.f <= 1, act = function() E.move(-1) end })
     U.button(730, 168, 84, 40, T("下移", "Down"), { size = 17, off = ed.f >= #fs, act = function() E.move(1) end })
-    U.button(820, 168, 90, 40, T("删这层", "Delete"), { size = 17, kind = "bad", off = #fs <= 1, act = E.delFloor })
+    U.button(820, 168, 90, 40, T("删除本层", "Delete"), { size = 17, kind = "bad", off = #fs <= 1, act = E.delFloor })
     U.text(T("怪物等级", "Level"), 428, 242, 120, 19, C.PAPER)
     for i, d in ipairs({ -10, -1, 1, 10 }) do
         local x = i <= 2 and 540 + (i - 1) * 66 or 540 + 132 + 74 + (i - 3) * 66
@@ -442,11 +442,11 @@ function M.drawEdit(U)
     end
     local ch = math.min(R.C_CHAR, R.custom("", m.level).eq(ed.f))
     U.text(ch >= R.C_CHAR and T("满", "MAX") or tostring(ch), 718, 292, 64, 24, fl.pl and C.GOLD or C.MUTE, 1)
-    local rest = (fl.rest and "√ " or "") .. T("打完休息（可换装）", "Rest after (change gear)")
+    local rest = (fl.rest and "√ " or "") .. T("通过后休息（可更换装备）", "Rest after (change gear)")
     U.chip(428, 322, rest, fl.rest == true, { act = E.rest })
-    U.chip(428 + K.tw(rest, 19) + 34 + 12, 322, (picks[ed.f] and "√ " or "") .. T("打完给三选一", "Upgrade after"), picks[ed.f] == true, { act = E.pick })
+    U.chip(428 + K.tw(rest, 19) + 34 + 12, 322, (picks[ed.f] and "√ " or "") .. T("通过后三选一强化", "Upgrade after"), picks[ed.f] == true, { act = E.pick })
     local n = R.floorSum(fl)
-    U.text(string.format(T("这层的怪（%d / %d）", "Enemies (%d / %d)"), n, R.C_MOBS), 428, 388, 180, 19, C.PAPER)
+    U.text(string.format(T("本层怪物（%d / %d）", "Enemies (%d / %d)"), n, R.C_MOBS), 428, 388, 180, 19, C.PAPER)
     if R.bossSum(fl) > 0 then
         U.text(T("Boss 血量", "Boss HP"), 610, 388, 88, 17, C.PAPER)
         U.chip(700, 369, T("自动", "Auto"), fl.hp == nil, { size = 16, act = function() E.bossHp(nil) end })
@@ -456,7 +456,7 @@ function M.drawEdit(U)
     end
     local vis = 6
     local top = scrollBy(U, "tw_en", 408, 410, 516, 346, #fl.list, vis)
-    if #fl.list == 0 then lines(U, T("还没放怪。在右边点名字加进来，点几次加几只", "Empty. Click names on the right, once per enemy"), 428, 440, 470, 19, C.MUTE, 2) end
+    if #fl.list == 0 then lines(U, T("尚未放置怪物。点击右侧名称添加，每次点击添加一只", "Empty. Click names on the right, once per enemy"), 428, 440, 470, 19, C.MUTE, 2) end
     for i = 1, math.min(vis, #fl.list - top) do
         local x = fl.list[top + i]
         local e = cat.byKey[x[1]]
@@ -485,10 +485,10 @@ function M.drawEdit(U)
             U.text(K.cut(ename(e), 18, 262), cx + 12, cy + 21, 268, 18, e.kind == "boss" and C.GOLD or C.PAPER)
         end
     end
-    U.button(60, 782, 160, 44, T("加一层", "Add floor"), { size = 19, icon = "add", act = function() E.addFloor(false) end })
-    U.button(230, 782, 160, 44, T("复制这层", "Copy floor"), { size = 19, act = function() E.addFloor(true) end })
-    U.button(408, 782, 160, 44, T("改名", "Rename"), { size = 19, act = function() M.rename(m) end })
-    U.button(1380, 782, 160, 44, T("编好了", "Done"), { size = 20, kind = "main", act = function() M.edit(nil) end })
+    U.button(60, 782, 160, 44, T("添加楼层", "Add floor"), { size = 19, icon = "add", act = function() E.addFloor(false) end })
+    U.button(230, 782, 160, 44, T("复制本层", "Copy floor"), { size = 19, act = function() E.addFloor(true) end })
+    U.button(408, 782, 160, 44, T("重命名", "Rename"), { size = 19, act = function() M.rename(m) end })
+    U.button(1380, 782, 160, 44, T("完成编辑", "Done"), { size = 20, kind = "main", act = function() M.edit(nil) end })
     noteLine(U)
 end
 function M.draw(U)

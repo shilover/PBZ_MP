@@ -47,7 +47,7 @@ end
 
 -- 在中心 (cx, cy, cz)（cz = 角色胶囊中心高度）、朝向 yaw 两侧找开战点。返回 点位表 / nil, 原因（{zh, en}；射线用不了时 why.noTrace = true）
 function ARN.check(p1, cx, cy, cz, yaw)
-    if not valid(p1) then return nil, { "没有玩家角色", "NO PLAYER" } end
+    if not valid(p1) then return nil, { "未找到玩家角色", "NO PLAYER" } end
     local half, rad = G.capsuleSize(p1)
     local ign = {}
     local pup = puppet()
@@ -63,7 +63,7 @@ function ARN.check(p1, cx, cy, cz, yaw)
     local h0 = ray({ X = cx, Y = cy, Z = cz }, { X = cx, Y = cy, Z = cz - half - 300.0 })
     if not h0 then
         if errSeen then return nil, { noTrace = true, "射线用不了：" .. tostring(errSeen), "TRACE UNAVAILABLE" } end
-        return nil, { "你脚下没有地", "NO GROUND UNDER YOU" }
+        return nil, { "脚下没有地面", "NO GROUND UNDER YOU" }
     end
     local z0 = h0.noLoc and (cz - half) or h0.Z
     local r = math.rad(yaw)
@@ -71,13 +71,13 @@ function ARN.check(p1, cx, cy, cz, yaw)
     local last
     for _, d in ipairs(ARN.STEPS) do
         local pts, bad = {}, nil
-        for _, sd in ipairs({ { k = "host", s = -1, zh = "主机（蓝）", en = "HOST (BLUE)" }, { k = "cli", s = 1, zh = "客机（橙）", en = "GUEST (ORANGE)" } }) do
+        for _, sd in ipairs({ { k = "host", s = -1, zh = "房主（蓝）", en = "HOST (BLUE)" }, { k = "cli", s = 1, zh = "挑战者（橙）", en = "GUEST (ORANGE)" } }) do
             local dx, dy = fx * sd.s, fy * sd.s
             local px, py = cx + dx * d, cy + dy * d
             local f = ray({ X = px, Y = py, Z = z0 + half * 2 + 100.0 }, { X = px, Y = py, Z = z0 - 300.0 })
             local why
             if not f then
-                why = { "下面没有地（悬崖 / 水面 / 虚空）", "NO GROUND" }
+                why = { "下方没有地面（悬崖 / 水面 / 虚空）", "NO GROUND" }
             else
                 local fz = f.noLoc and z0 or f.Z
                 if math.abs(fz - z0) > ARN.HDIFF then
@@ -85,7 +85,7 @@ function ARN.check(p1, cx, cy, cz, yaw)
                 else
                     for _, up in ipairs({ 60.0, half * 1.5 }) do
                         if not why and ray({ X = cx, Y = cy, Z = z0 + up }, { X = px + dx * rad, Y = py + dy * rad, Z = fz + up }) then
-                            why = { "和场地中心之间有墙 / 障碍", "BLOCKED FROM THE CENTER" }
+                            why = { "与场地中心之间存在障碍", "BLOCKED FROM THE CENTER" }
                         end
                     end
                     if not why then
@@ -93,7 +93,7 @@ function ARN.check(p1, cx, cy, cz, yaw)
                             local ra = math.rad(yaw + a)
                             local L = rad + 15.0
                             if not why and ray({ X = px, Y = py, Z = fz + half }, { X = px + math.cos(ra) * L, Y = py + math.sin(ra) * L, Z = fz + half }) then
-                                why = { "离墙太近（会卡进去）", "TOO CLOSE TO A WALL" }
+                                why = { "距离墙体过近", "TOO CLOSE TO A WALL" }
                             end
                         end
                     end
@@ -214,6 +214,7 @@ local MAPGO_GUARD = 20         -- 到达后防掉落检查的秒数
 local MAPGO_NEAR = 5000        -- §156 同一张地图、离主机这么近（50 米）就不传送；远了先提示，F1 连按两次确认再传
 local MAPGO_FALL = 1500.0      -- 比主机低这么多算掉出地图
 local MAPGO_LIFT = 150.0       -- 落点抬高，别卡进地面
+local MAPGO_LIFT_HOST = 30.0   -- 落点就是一个角色站着的位置（房主 / 自己来之前）时只抬一点：抬 1.5 米在矮屋里会顶到头
 MAPGO.TIMEOUT = MAPGO_TIMEOUT  -- 切图冻结（驱动段，M4 外面）用
 -- 屏幕上用游戏里的地名（用户 2026-11-05："地图名可以使用游戏里的名字而不是开发文件名么"，"大区域 - 具体区块"两层都要）：
 -- "大区域 · 离主机最近的钟（传送点）"，例如"枷笼山 · 圣母娘娘宗祠"。数据在同目录的 pbz_places.lua（tools/gen_places.py 从游戏文件生成）。
@@ -273,9 +274,9 @@ function MAPGO.check(p1)
     return "ok"
 end
 
-local MAPGO_WHY = { host = "你是主机，主机不切图（等客机过来）", match = "对局中不能切图", pp = "Phantom Pact 合作联机中",
-                    lost = "和主机断开了", pending = "已经在前往了", nomap = "还没收到主机位置",
-                    notstory = "主机所在地图不在游戏地图表里（测试图？），请手动前往", same = "已经在同一张地图" }
+local MAPGO_WHY = { host = "你是房主，请等待对手抵达", match = "对局中无法切换地图", pp = "Phantom Pact 合作联机中",
+                    lost = "已与房主断开连接", pending = "正在前往", nomap = "尚未收到房主位置",
+                    notstory = "房主所在地图无法传送，请自行前往", same = "已处于同一地图" }
 
 -- 把客机放到主机右侧 300、面向主机（连上时一次；到达新地图后、掉出地图时再来）。
 -- v0.26.2 走 safePlace（§79）：起点 = 主机身上；放不下返回 nil、留在原地
@@ -325,10 +326,15 @@ function MAPGO.go(p1, confirmed)
         out("!! 不能前往主机所在地图：游戏会自动存档，%s（会被写进存档）", dirty)
         return false
     end
-    local target, pos = NET.rmap, MAPGO.landPos()
+    local target, pos, noLand = NET.rmap, MAPGO.landPos()
+    if not pos then
+        out("!! 不能前往主机所在地图：房主在空中，还没有站稳过的位置")
+        MATCH.toast = { rows = { { c = T("无法传送", "CAN'T TELEPORT"), col = COL_ORANGE }, { c = noLand, col = COL_LABEL } }, till = now() + 3.0 }
+        return false
+    end
     -- 2026-11-05 09:07 实测崩溃：传送后加载中（09:07:34）模组还在动旧世界的对象。先藏替身、丢掉旧引用、冻结所有循环（MAPGO.freeze，驱动段）再传
     MAPGO.freeze(target, mapName(p1))
-    local ok, err = G.travelTo(target, pos, NET.yaw, MAPGO_LIFT)
+    local ok, err = G.travelTo(target, pos, NET.yaw, MAPGO_LIFT_HOST)
     if not ok then
         ST.travel = nil
         out("!! 前往 %s 失败：%s（解除冻结）", target, tostring(err))
@@ -348,24 +354,24 @@ end
 -- 正在传送只看 ST.travel（到了 / 超时由冻结那边清）。12-22 以前另外按"同一张图 120 秒内"挡：同图来回（联机大厅 ↔ 悲泣溪谷、
 -- 房间里同图追房主）到了以后 2 分钟里再点都是"已经在前往了"（用户截图）
 MAPGO.DIRTY_EN = {      -- MAPGO.dirty 的原因给玩家看的英文
-    ["对局中"] = "YOU ARE IN A MATCH", ["正在切回你的存档"] = "YOUR SAVE IS STILL BEING RESTORED", ["标准数值的临时配装 / 属性还没还原"] = "TEMPORARY STATS ARE NOT RESTORED YET",
-    ["对局难度还没还原"] = "MATCH DIFFICULTY IS NOT RESTORED YET", ["饰品的临时改动还没还原"] = "TEMPORARY ACCESSORY CHANGES ARE NOT RESTORED YET",
-    ["开局精纯杀气 / 暗源还没还原"] = "MATCH RESOURCES ARE NOT RESTORED YET", ["锁血还挂着"] = "HEALTH IS STILL LOCKED",
-    ["游戏正在强制配装中"] = "THE GAME IS FORCING A LOADOUT",
+    ["对局中"] = "YOU ARE IN A MATCH", ["正在切回原存档"] = "YOUR SAVE IS STILL BEING RESTORED", ["标准数值的临时配装与属性尚未还原"] = "TEMPORARY STATS ARE NOT RESTORED YET",
+    ["对局难度尚未还原"] = "MATCH DIFFICULTY IS NOT RESTORED YET", ["饰品的临时改动尚未还原"] = "TEMPORARY ACCESSORY CHANGES ARE NOT RESTORED YET",
+    ["开局精纯杀气与暗源尚未还原"] = "MATCH RESOURCES ARE NOT RESTORED YET", ["锁血状态尚未解除"] = "HEALTH IS STILL LOCKED",
+    ["游戏正在强制配装"] = "THE GAME IS FORCING A LOADOUT",
 }
 function MAPGO.goToPeer(target, hostPos, hostYaw, same)
     local p1 = getP1()
-    if not (valid(p1) and target and target ~= "" and hostPos) then return false, T("还没收到房主位置", "HOST POSITION NOT RECEIVED YET") end
-    if target == mapName(p1) and not same then return false, T("已经在同一张地图", "ALREADY ON THE SAME MAP") end      -- same = 11-17 房间同图离得远也走游戏传送
-    if ST.travel then return false, T("已经在前往了", "ALREADY ON THE WAY") end
-    if MATCH.role then return false, T("对局中不能切图", "NOT DURING A MATCH") end
-    if not G.isStoryMap(target) then return false, T("房主所在地图不在游戏地图表里，请手动前往", "THAT MAP CANNOT BE TRAVELLED TO, GO THERE YOURSELF") end
+    if not (valid(p1) and target and target ~= "" and hostPos) then return false, T("尚未收到房主位置", "HOST POSITION NOT RECEIVED YET") end
+    if target == mapName(p1) and not same then return false, T("已处于同一地图", "ALREADY ON THE SAME MAP") end      -- same = 11-17 房间同图离得远也走游戏传送
+    if ST.travel then return false, T("正在前往", "ALREADY ON THE WAY") end
+    if MATCH.role then return false, T("对局中无法切换地图", "NOT DURING A MATCH") end
+    if not G.isStoryMap(target) then return false, T("房主所在地图无法传送，请自行前往", "THAT MAP CANNOT BE TRAVELLED TO, GO THERE YOURSELF") end
     local dirty = MAPGO.dirty()
-    if dirty then return false, T("游戏会自动存档，" .. dirty, "THE GAME WOULD SAVE FIRST, BUT " .. (MAPGO.DIRTY_EN[dirty] or "SOMETHING TEMPORARY IS NOT RESTORED YET")) end
+    if dirty then return false, T("传送将自动存档，但" .. dirty, "THE GAME WOULD SAVE FIRST, BUT " .. (MAPGO.DIRTY_EN[dirty] or "SOMETHING TEMPORARY IS NOT RESTORED YET")) end
     local r = math.rad((hostYaw or 0) + 90.0)
     local pos = { X = hostPos.X + math.cos(r) * MAPGO.LAND_SIDE, Y = hostPos.Y + math.sin(r) * MAPGO.LAND_SIDE, Z = hostPos.Z }
     if same then MAPGO.freeze(target, target, pos) else MAPGO.freeze(target, mapName(p1)) end
-    local ok, err = G.travelTo(target, pos, hostYaw or 0, MAPGO_LIFT)
+    local ok, err = G.travelTo(target, pos, hostYaw or 0, MAPGO_LIFT_HOST)
     if not ok then
         ST.travel = nil
         out("!! 前往房主所在地图 %s 失败：%s（解除冻结）", target, tostring(err))
@@ -375,11 +381,17 @@ function MAPGO.goToPeer(target, hostPos, hostYaw, same)
     return true
 end
 
--- §168.5 游戏传送的落点：主机右侧 1.5 米（游戏放好人以后模组不挪，所以在这里就避开和主机叠在一起）
-MAPGO.LAND_SIDE = 150.0
+-- 游戏传送的落点 = 房主站的位置。以前是他右边 1.5 米（§168.5，免得叠在一起），可那里有没有墙没人知道：
+-- 12-24 实测落点贴着栏杆时游戏生不出角色，画面一片白，坐标还写进了自动存档，之后每次"继续游戏"都进虚空。
+-- 房主站得下就一定站得下，叠在一起走开就行。要改回偏移先想好怎么保证那里站得下。
+-- 只认他站稳过的位置（NET.pos.st，FOLLOWHOST.stand）；还没站稳过返回 nil = 先别传
+MAPGO.LAND_SIDE = 0.0
 function MAPGO.landPos()
     local r = math.rad((NET.yaw or 0) + 90.0)
-    return { X = NET.pos.X + math.cos(r) * MAPGO.LAND_SIDE, Y = NET.pos.Y + math.sin(r) * MAPGO.LAND_SIDE, Z = NET.pos.Z }
+    local p = NET.pos
+    if p.st then p = p.st.pos end
+    if not p then return nil, T("房主尚未站稳，请稍后再试", "THE HOST IS IN THE AIR, TRY AGAIN IN A MOMENT") end
+    return { X = p.X + math.cos(r) * MAPGO.LAND_SIDE, Y = p.Y + math.sin(r) * MAPGO.LAND_SIDE, Z = p.Z }
 end
 
 -- lobbyStep 每次（已连上）调：等待到达 / 超时；到达后的防掉落。返回 true = 刚到达
@@ -446,7 +458,7 @@ function MAPGO.toHost(p1, confirmed)
     -- §168.4 用户 11-09："不确定那传送就都走游戏传送"：游戏传送用不了就不传（不再退回模组自己挪），只有 net/tp_load_off.txt 开着才照以前直接挪
     if why ~= "off" then
         out("!! 不能传送到主机身边：%s。自己走过去，或者处理好再按", why or "?")
-        MATCH.toast = { rows = { { c = T("不能传送", "CAN'T TELEPORT"), col = COL_ORANGE }, { c = why or "?", col = COL_LABEL } }, till = now() + TOAST_SEC }
+        MATCH.toast = { rows = { { c = T("无法传送", "CAN'T TELEPORT"), col = COL_ORANGE }, { c = why or "?", col = COL_LABEL } }, till = now() + TOAST_SEC }
         return false
     end
     local pos = MAPGO.besideHost(p1)
@@ -471,8 +483,8 @@ end
 function MAPGO.loadable(p1)
     if MAPGO.loadOff() then return "off" end
     local d = MAPGO.dist(p1)
-    if not (d and d * 100.0 > MAPGO.LOAD_DIST) then return "离主机不到 50 米" end
-    if not G.isStoryMap(mapName(p1)) then return "这张图不能用游戏的传送" end
+    if not (d and d * 100.0 > MAPGO.LOAD_DIST) then return "距房主不足 50 米" end
+    if not G.isStoryMap(mapName(p1)) then return "当前地图无法使用传送" end
     return nil
 end
 -- §168.1 游戏传送会先自动存档：模组的临时改动还挂着时不能触发（会被永久写进档）。
@@ -480,37 +492,38 @@ end
 -- 锁血、观战中、游戏自己在强制配装中。返回原因；nil = 干净
 function MAPGO.dirty()
     if MATCH.role then return "对局中" end
-    if BASEHOOK.mp and BASEHOOK.mp.busy and BASEHOOK.mp.busy() then return "正在切回你的存档" end      -- 12-24 扩展玩法收尾时还在写存档
-    if STD.saved or STD.veto then return "标准数值的临时配装 / 属性还没还原" end
+    if BASEHOOK.mp and BASEHOOK.mp.busy and BASEHOOK.mp.busy() then return "正在切回原存档" end      -- 12-24 扩展玩法收尾时还在写存档
+    if STD.saved or STD.veto then return "标准数值的临时配装与属性尚未还原" end
     -- §266 原来只要进了整场否决存档（DIF.veto）或记过难度（DIF.saved，哪怕一项没改）就算没还原。12-02 用户截图：里武林
     -- 庞镇存档被拒 → 这局观战的人留在真实存档里，否决存档整场挂着，"前往房主所在地图" / F1 两次全被拦（日志一直
     -- "游戏会自动存档，对局难度 / 否决存档还没还原"）。否决存档本身不是改动（11-29 实测它也拦不住游戏传送的存档），
     -- 真正会被写进档的临时改动各自查：难度配置真改了几项才算；饰品真摘过 / 挂过才算（以前靠否决存档顺带拦着）——
     -- ACC.mine 只要饰品规则不是"原样"就会建（"身上没有要换的"也建，用来盯换装），不能只看它在不在
-    if DIF and DIF.saved and DIF.saved.list and #DIF.saved.list > 0 then return "对局难度还没还原" end
+    if DIF and DIF.saved and DIF.saved.list and #DIF.saved.list > 0 then return "对局难度尚未还原" end
     local am = ACC and ACC.mine
     if am and (next(am.gaGiven or {}) or next(am.geAdded or {}) or #(am.ga or {}) > 0 or #(am.ge or {}) > 0
                or #(am.hcList or {}) > 0 or am.changed) then
-        return "饰品的临时改动还没还原"
+        return "饰品的临时改动尚未还原"
     end
-    if MATCH.resSaved then return "开局精纯杀气 / 暗源还没还原" end
-    if MATCH.lock then return "锁血还挂着" end
+    if MATCH.resSaved then return "开局精纯杀气与暗源尚未还原" end
+    if MATCH.lock then return "锁血状态尚未解除" end
     local sc = BASEHOOK.otherScene()
     if sc then return BASEHOOK.title(sc) .. "中" end
-    if G.forcedActive() == true then return "游戏正在强制配装中" end
+    if G.forcedActive() == true then return "游戏正在强制配装" end
     return nil
 end
 function MAPGO.viaLoad(p1, tc)
     local no = MAPGO.loadable(p1)
     if no then return false, no end
     local dirty = MAPGO.dirty()
-    if dirty then return false, "游戏传送会自动存档，" .. dirty end
-    local map, pos = mapName(p1), MAPGO.landPos()
+    if dirty then return false, "传送将自动存档，但" .. dirty end
+    local map, pos, noLand = mapName(p1), MAPGO.landPos()
+    if not pos then return false, noLand end
     MAPGO.freeze(map, map, pos)
-    local ok, err = G.travelTo(map, pos, NET.yaw, MAPGO_LIFT)
+    local ok, err = G.travelTo(map, pos, NET.yaw, MAPGO_LIFT_HOST)
     if not ok then
         ST.travel = nil
-        return false, "游戏传送失败：" .. tostring(err) .. "（已解除冻结）"
+        return false, "传送失败：" .. tostring(err) .. "（已解除冻结）"
     end
     MAPGO.pending = { map = map, from = map, at = tc, same = true }
     MAPGO.far = nil
@@ -577,8 +590,8 @@ function RTP.gate(p1)
     RTP.st = { at = os.time(), pos = pos }
     out("== 双方都已准备；离出生点 %.0f 米，先走游戏传送到出生点 (%.0f, %.0f, %.0f)，会自动存档、等地形加载，到了再开局 ==",
         d / 100.0, pos.X, pos.Y, pos.Z)
-    MATCH.toast = { rows = { { c = T("先传送到场地", "TELEPORTING TO THE ARENA"), col = COL_LABEL },
-                             { c = T("到了自动开局", "THE MATCH STARTS ON ARRIVAL"), col = COL_GRAY } }, till = now() + TOAST_SEC }
+    MATCH.toast = { rows = { { c = T("先传送至场地", "TELEPORTING TO THE ARENA"), col = COL_LABEL },
+                             { c = T("抵达后自动开局", "THE MATCH STARTS ON ARRIVAL"), col = COL_GRAY } }, till = now() + TOAST_SEC }
     return "wait"
 end
 
@@ -598,20 +611,20 @@ end
 function MAPGO.rows(tn)
     local client = sessionRole() == "client" or sessionRole() == "spec"
     local why = MAPGO.check()
-    local title = client and T("主机在另一张地图", "HOST IS ON ANOTHER MAP") or T("对方在另一张地图", "OPPONENT IS ON ANOTHER MAP")
+    local title = client and T("房主位于其他地图", "HOST IS ON ANOTHER MAP") or T("对手位于其他地图", "OPPONENT IS ON ANOTHER MAP")
     local mapUp = MAPGO.label(NET.rmap, NET.pos)
     local sub
     if why == "pending" or MAPGO.pending then
-        return { { c = T("正在前往主机所在地图…", "TRAVELLING TO THE HOST'S MAP..."), col = COL_ORANGE, size = 1.3 },
+        return { { c = T("正在前往房主所在地图…", "TRAVELLING TO THE HOST'S MAP..."), col = COL_ORANGE, size = 1.3 },
                  { c = mapUp, col = COL_LABEL } }
     elseif why == "ok" and MAPGO.armAt and os.time() - MAPGO.armAt <= MAPGO_ARM_SEC then
-        sub = T("会自动存档：再按一次 F1 确认", "AUTO-SAVES: PRESS F1 AGAIN TO GO")
+        sub = T("将自动存档 · 再按 F1 确认", "AUTO-SAVES: PRESS F1 AGAIN TO GO")
     elseif why == "ok" then
-        sub = string.format(T("按 F1 前往 %s（会自动存档）", "F1: GO TO %s (AUTO-SAVES)"), mapUp)
+        sub = string.format(T("按 F1 前往 %s（自动存档）", "F1: GO TO %s (AUTO-SAVES)"), mapUp)
     elseif why == "notstory" then
-        sub = string.format(T("不能自动前往，请手动去 %s", "CAN'T AUTO-TRAVEL: GO TO %s YOURSELF"), mapUp)
+        sub = string.format(T("无法传送，请自行前往 %s", "CAN'T AUTO-TRAVEL: GO TO %s YOURSELF"), mapUp)
     elseif why == "host" then
-        sub = T("等对方过来", "WAITING FOR THE OPPONENT")
+        sub = T("等待对手抵达", "WAITING FOR THE OPPONENT")
     else
         sub = string.format(T("请先前往 %s", "GO TO %s FIRST"), mapUp)
     end
@@ -929,7 +942,7 @@ local NETUI, NETUI_QUICK, NETUI_PER_PAGE, GUI_PER_PAGE = UI.NETUI, UI.NETUI_QUIC
 -- 1 档：游戏暂停（Esc / 角色菜单）时把 HUD 还回去，免得菜单在 HUD 里面跟着藏了；每 10 次驱动看一次（只在 1 档 / 还藏着时），
 -- 换地图后新的 HUD、游戏自己改了可见性也靠它再藏回去
 UIM = { FILE = NET_DIR .. "/uimode.txt", mode = 3, gameHidden = false, failLogged = false }
-UIM.NAMES = { [1] = { "全部隐藏", "ALL HIDDEN" }, [2] = { "只留游戏界面", "GAME UI ONLY" }, [3] = { "全部显示", "SHOW ALL" } }
+UIM.NAMES = { [1] = { "全部隐藏", "ALL HIDDEN" }, [2] = { "仅游戏界面", "GAME UI ONLY" }, [3] = { "全部显示", "SHOW ALL" } }
 function UIM.name() local n = UIM.NAMES[UIM.mode]; return T(n[1], n[2]) end
 function UIM.hideMod() return UIM.mode < 3 end
 do
@@ -992,7 +1005,7 @@ RANKED = (function()
     -- 基础联机包作为 mod 运行（FORNET_BASE）时：排位是往上加的 mod，自己的入口载 client.lua；这里只把它要的面板 / 对局表交出去（服务 pvp.rankedCtx）
     BASEX = BASEX or {}
     function BASEX.rankedCtx()
-        return { out = out, T = T, NET = NET, MATCH = MATCH, RT = RT, UI = UI, NETUI = NETUI, FMATCH = FMATCH, GUI = GUI,
+        return { out = out, T = T, NET = NET, NET_DIR = NET_DIR, MATCH = MATCH, RT = RT, UI = UI, NETUI = NETUI, FMATCH = FMATCH, GUI = GUI,
                  netuiRead = netuiRead, netuiCmd = netuiCmd, netuiFlash = netuiFlash, clipText = clipText, lobbyAlive = lobbyAlive, now = now, VERSION = VERSION,
                  WBAN = WBAN, ACC = ACC, HUD_ROWS = HUD_ROWS,
                  COL = { LABEL = COL_LABEL, ORANGE = COL_ORANGE, RED = COL_RED, GRAY = COL_GRAY, GREEN = COL_GREEN, WHITE = COL_WHITE } }

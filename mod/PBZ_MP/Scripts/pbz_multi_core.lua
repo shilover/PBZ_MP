@@ -49,6 +49,7 @@ BOX__.DUEL = nil
 --         onF1(tn)      对局中按 F1 先问它，返回 true = 它用掉了（登楼：休息层准备）；noQuit() = 这时小界面不画"弃权"按钮；
 --         selfLock()    返回 false = 这时不给自己挂锁血（12-23）
 --         tagRange(pid) 别人头顶名字 / 血条在多少米内才显示（nil = 不限；12-01 庞镇：非榜首 10 米）
+--         hidePeer(pid) 返回 true = 他的替身一直藏着、不碰撞、不放动作（12-25 躲猫猫）；位置用 mpBase.peerAim(pid)
 --         teamMode()    开局（房主 F1）时问分队方式："all" 全员一队（RULE.teams = 1、每人 teamOf = 1、RULE.teamAll = true，
 --                       同队阵营 = 互相打不到）/ "none" 各自为战 / nil 按房间的分队设置（noTeams 时一律各自为战）
 --         downHold(killer)  命用完要出局时问：返回 true = 先倒地等（RULE.my = 1、RULE.downHeld、关输入，不自动复活），
@@ -81,6 +82,9 @@ end
 --   gearLevel()  标准数值按这个等级算我的伤害倍率 / 发给对方（nil = 照旧 30 级 / 存档等级）
 --   peerLevel    true：标准数值下替身按对方发来的等级（wlv=）算，不固定 30 级
 --   rulesBegin(phase) / rulesEnd(why)  规则开始 / 还原的最前 / 最后（还原在退否决存档之前）
+--   poseWire(tn) / poseRecv(谁, 包, tn)  往状态包里加几行"键=值\n" / 收到带 mbv= 的状态包（可丢、约 30 次/秒，只放丢了没关系的）
+--   roomCfg      房主在面板里选的设置 { { 名字, get = function() 现在的值 end, set = function(字符串) end }, … }（值只能是字母数字；set 要自己校验，
+--                不合法就不动）：房主对局外随状态包发 mpmc=，换房主时接任的人照原房主的来，离开房间还原自己的（MP.adoptModeCfg）
 --   busy()       对局结束后还在收尾（里武林等庞镇存档落盘、读回真实存档）：返回提示文字 = 这时不能准备 / 开局（MODEX.busy）
 -- any = true：不管这一局开没开（开局快照、还原时这局可能还没 / 已经不算"在打"）
 function MP.fixedRuleTitle()     -- 现在这间房的玩法规则是固定的 → 玩法名（通用对局规则页写明不受影响）；不是 = nil
@@ -948,7 +952,7 @@ function MP.start()
     else
         out("!! 混战原型：没有 LoopInGameThreadAfterFrames")
     end
-    if ctx.notice then ctx.notice("混战原型：" .. m.name, "小键盘 / 关闭，小键盘 . 换模式；开着时 Esc 菜单打不开", 4.0) end
+    if ctx.notice then ctx.notice("混战原型：" .. m.name, "小键盘 / 关闭，小键盘 . 切换模式；期间 Esc 菜单不可用", 4.0) end
 end
 
 function MP.stop(why)

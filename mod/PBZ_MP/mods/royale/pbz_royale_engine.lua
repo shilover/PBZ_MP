@@ -525,9 +525,9 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
         end
         if not replica then
             local brain=p(p(a,"Controller"),"BrainComponent")
-            if valid(brain) then pcall(function() brain:SetComponentTickEnabled(true); brain:RestartLogic() end) end
+            if not E.aiOn(a) and valid(brain) then pcall(function() brain:SetComponentTickEnabled(true); brain:RestartLogic() end) end
         else
-            stop(a)
+            E.aiOff(a)
             local cm=p(a,"CharacterMovement")      -- 藏的时候设成了 None；替身照旧走路模式（位置由模组摆）
             if valid(cm) then pcall(function() cm:SetMovementMode(1,0) end) end
         end
@@ -601,7 +601,7 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
             else
                 handle.noFaction=true
             end
-            if replica then stop(a) elseif not adopted and not ctrlEarly then a:SpawnDefaultController() end
+            if replica then E.aiOff(a) elseif not adopted and not ctrlEarly then a:SpawnDefaultController() end
             -- 11-24 双开：清道夫刷在刷怪点高度（在地面下 4.5 米），生成时被推到地面上方 3.5 米，AI 没醒前一直悬着，
             -- 有人走近才一下掉下来。生成后直接切成下落，让它自己落到地上
             if not replica and not adopted then
@@ -1533,5 +1533,7 @@ PART("pbz_royale_engine2", {
     run = run, claimAddr = claimAddr, notResident = notResident, stop = stop,
     compTick = compTick, parkRegister = parkRegister, parkForget = parkForget, targetSelectors = targetSelectors,
 })
+-- 12-25 替身第二版跟随 + StopAI + 位置包（docs/MOB_SYNC_V2.md）：要在 engine2 之后载入，接管它的 followTo / followStep / followEnd
+PART("pbz_royale_follow", { env = env, G = G, E = E, p = p, valid = valid, stop = stop })
     return E
 end

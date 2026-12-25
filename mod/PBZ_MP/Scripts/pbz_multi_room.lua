@@ -36,15 +36,19 @@ function MP.travelOnHostPkt(tn)
     end
     local hostChangedMap = MP.travelHostMap ~= nil and MP.travelHostMap ~= tt.map
     MP.travelHostMap = tt.map
-    local watchOnly = MP.myWatch
+    local watchOnly = MP.myWatch or (inMatch() and not part(myPid()))      -- 12-24 没排上的人也是在观战：房主进了庞镇要跟过去
     if BOX__.DUEL and BOX__.DUEL.isDuel() then watchOnly = BOX__.DUEL.myWatch end
     -- 已在房里的只观战玩家，房主换图后也自动跟随一次。
     local follow = watchOnly and hostChangedMap and tt.cross
+    if tt.wait and (not MP.travelDone or follow) and (tt.cross or tt.dist > MP.TRAVEL_NEAR) then      -- 房主还在空中：等他站稳，下一包再看
+        if follow then MP.travelDone = nil end
+        return
+    end
     if not MP.travelDone or follow then
         MP.travelDone = true
         if tt.cross or tt.dist > MP.TRAVEL_NEAR then
             if not MP.travelGo(follow and "观战跟随" or "进房自动") and ctx.notice then
-                ctx.notice(T("没能自动传送到房主那里", "COULDN'T AUTO-TRAVEL TO THE HOST"), T("对局外连按两次 F1 再试", "PRESS F1 TWICE (OUT OF A MATCH) TO RETRY"), 4.0)
+                ctx.notice(T("未能传送至房主身边", "COULDN'T AUTO-TRAVEL TO THE HOST"), T("对局外双击 F1 重试", "PRESS F1 TWICE (OUT OF A MATCH) TO RETRY"), 4.0)
             end
         end
         return
@@ -56,9 +60,9 @@ function MP.travelOnHostPkt(tn)
     else nag = far and (not MP.travelNagAt or tn - MP.travelNagAt > MP.TRAVEL_NAG); if nag then MP.travelNagAt = tn end end
     if nag then
         if ctx.notice then
-            ctx.notice(tt.cross and T("房主在另一张地图", "THE HOST IS ON ANOTHER MAP")
-                or string.format(T("离房主 %.0f 米", "%.0f M FROM THE HOST"), tt.dist),
-                T("连按两次 F1 传送过去（会自动存档）", "PRESS F1 TWICE TO TRAVEL THERE (AUTO-SAVES)"), MP.TRAVEL_NAG + 0.5)
+            ctx.notice(tt.cross and T("房主位于其他地图", "THE HOST IS ON ANOTHER MAP")
+                or string.format(T("距房主 %.0f 米", "%.0f M FROM THE HOST"), tt.dist),
+                T("双击 F1 传送（自动存档）", "PRESS F1 TWICE TO TRAVEL THERE (AUTO-SAVES)"), MP.TRAVEL_NAG + 0.5)
         end
     end
 end
@@ -68,9 +72,9 @@ function MP.travelF1(tn)
     if not far then return false end
     if f1Arm("travel", tn) then MP.travelGo("F1 两次")
     elseif ctx.notice then
-        ctx.notice(tt.cross and T("再按一次 F1 前往房主所在地图", "PRESS F1 AGAIN TO GO TO THE HOST'S MAP")
-            or string.format(T("再按一次 F1 传送到房主身边（%.0f 米）", "PRESS F1 AGAIN TO TELEPORT TO THE HOST (%.0f M)"), tt.dist),
-            T("会自动存档", "AUTO-SAVES"), 2.5)
+        ctx.notice(tt.cross and T("再按 F1 前往房主所在地图", "PRESS F1 AGAIN TO GO TO THE HOST'S MAP")
+            or string.format(T("再按 F1 传送至房主身边（%.0f 米）", "PRESS F1 AGAIN TO TELEPORT TO THE HOST (%.0f M)"), tt.dist),
+            T("将自动存档", "AUTO-SAVES"), 2.5)
     end
     return true
 end
@@ -84,7 +88,7 @@ function MP.roomHead(items, pT)
     local idle = (not inMatch()) and not (BOX__.DUEL and BOX__.DUEL.inMatch())
     local stTxt = ""
     if isD and BOX__.DUEL.state ~= "idle" then
-        stTxt = "  · " .. T(({ ready = "即将对决", cd = "倒计时", fight = "交手中", rend = "回合结算", ["end"] = "打完了" })[BOX__.DUEL.state] or BOX__.DUEL.state, BOX__.DUEL.state:upper())
+        stTxt = "  · " .. T(({ ready = "即将对决", cd = "倒计时", fight = "交手中", rend = "回合结算", ["end"] = "已结束" })[BOX__.DUEL.state] or BOX__.DUEL.state, BOX__.DUEL.state:upper())
     elseif inMatch() then
         stTxt = "  · " .. T(ST_NAME[RULE.st] or RULE.st, (MP.ST_NAME_EN or {})[RULE.st] or RULE.st)
     end
@@ -99,7 +103,7 @@ function MP.roomHead(items, pT)
         local lan = a:match("^192%.168%.") or a:match("^10%.") or a:match("^172%.1[6-9]%.") or a:match("^172%.2%d%.")
             or a:match("^172%.3[01]%.") or a:match("^127%.")
         local extraAddr = lan and (" " .. a) or ""
-        items[#items + 1] = { label = string.format(T_("对局主机：%s（%d号%s）", "MATCH HOST: %s (#%d%s)"), hostName(hp), hp, extraAddr) }
+        items[#items + 1] = { label = string.format(T_("房主：%s（%d号%s）", "MATCH HOST: %s (#%d%s)"), hostName(hp), hp, extraAddr) }
     end
 end
 
@@ -115,6 +119,7 @@ end
 function MP.roomModeTitle(T_)
     T_ = T_ or T
     if not MP.inMp() then return nil end
+    if MP.isRanked() then return T_("武林盟主", "RANKED") end
     if BOX__.DUEL and BOX__.DUEL.isDuel() then return T_("1v1 对决", "1V1 DUEL") end
     local rm = MP.roomMode()
     if not rm then return nil end
@@ -131,6 +136,7 @@ function MP.panel(items, pT)
     local isD = BOX__.DUEL and BOX__.DUEL.isDuel()
     local idle = (not inMatch()) and not (BOX__.DUEL and BOX__.DUEL.inMatch())
 
+    local listed = MP.quickRules(items, T_)      -- 12-25 当前玩法能改的设置，排在各玩法自己的行（规则说明…）前面
     -- 12-02 用户："不是房主的玩家完全无法使用（玩法设置只有房主进得去），在联机面板上加一个入口收纳"：
     -- 扩展玩法的 tools(items, T, 房间玩法) 钩子，人人都调，各玩法自己判断要不要出一行（庞镇：规则说明 / 脱困 / 庞镇存档）
     if not isD then MODEX.each("tools", items, T_, MP.roomMode()) end
@@ -142,9 +148,9 @@ function MP.panel(items, pT)
         local label
         if tt.cross then
             local where = ctx.mapLabel and ctx.mapLabel(tt.map, tt.pos) or tt.map
-            label = T_("前往房主所在地图：", "GO TO THE HOST'S MAP: ") .. where .. T_("（会自动存档）", " (AUTO-SAVES)")
+            label = T_("前往房主所在地图：", "GO TO THE HOST'S MAP: ") .. where .. T_("（自动存档）", " (AUTO-SAVES)")
         else
-            label = string.format(T_("传送到房主身边（%.0f 米，会存档）", "TELEPORT TO HOST (%.0f M, AUTO-SAVES)"), tt.dist)
+            label = string.format(T_("传送至房主身边（%.0f 米，自动存档）", "TELEPORT TO HOST (%.0f M, AUTO-SAVES)"), tt.dist)
         end
         items[#items + 1] = { id = "tp", label = label, act = function() MP.travelGo("面板") end }
     end
@@ -152,15 +158,16 @@ function MP.panel(items, pT)
     if not isHost() then
         -- §316 写明：多人对局不用每人准备 / 同意，房主按 F1 就开，当时在房里的人都参加（对决另有叫号准备，DUEL.panel 自己写）
         if not isD and idle then
-            items[#items + 1] = { label = (MP.RDY and MP.RDY.active()) and T_("每人按 F1 准备，全员准备后开局", "EVERYONE PRESSES F1 TO READY; STARTS WHEN ALL ARE")
-                                          or T_("房主按 F1 直接开，房里的人都参加", "HOST PRESSES F1; EVERYONE IN THE ROOM PLAYS") }
-            items[#items + 1] = { id = "watch", label = string.format(T_("只观战：< %s >", "WATCH ONLY: < %s >"), MP.myWatch and T_("开", "ON") or T_("关", "OFF")),
+            items[#items + 1] = { label = (MP.RDY and MP.RDY.watching()) and T_("本局观战 · 等待开局", "SPECTATING; WAITING FOR THE START")
+                                          or (MP.RDY and MP.RDY.active()) and T_("F1 准备，全员准备后开局", "EVERYONE PRESSES F1 TO READY; STARTS WHEN ALL ARE")
+                                          or T_("房主按 F1 开局，房间全员参战", "HOST PRESSES F1; EVERYONE IN THE ROOM PLAYS") }
+            items[#items + 1] = { id = "watch", label = string.format(T_("仅观战：< %s >", "WATCH ONLY: < %s >"), MP.myWatch and T_("开", "ON") or T_("关", "OFF")),
                                   act = function()      -- §318
                                       MP.myWatch = not MP.myWatch
                                       out("多人：只看不上场 %s", MP.myWatch and "开" or "关")
                                   end }
             -- 12-22 双开：全员准备的房间（里武林）客机面板上没有准备按钮，只能按 F1
-            if MP.RDY and MP.RDY.active() and not MP.myWatch and not MODEX.busy() then
+            if MP.RDY and MP.RDY.active() and not MP.RDY.watching() and not MODEX.busy() then
                 items[#items + 1] = { id = "ready", label = MP.RDY.isMine() and T_("取消准备（F1）", "UNREADY (F1)") or T_("准备（F1，全员准备后开局）", "READY (F1, STARTS WHEN ALL ARE READY)"),
                                       act = function() MP.f1() end }
             end
@@ -168,11 +175,11 @@ function MP.panel(items, pT)
         -- 12-02 用户"中途可以直接参战"：可中途加入的玩法（庞镇）对局中、我在观战（从观战进房 / 开着只观战）还没上场 → 给个关掉只观战的入口，
         -- 关掉后状态包 mwo=0，房主照中途加入接纳、本机退观战进场（以前这个开关只在对局外有，对局中进来的观众只能看完这一局）
         if not isD and not idle and inMatch() and RULE.st ~= "end" and MODEX.flag("midJoin") and watchingMe() and not part(myPid()) then
-            items[#items + 1] = { id = "watch", label = T_("只观战：< 开 >（点击关掉，中途加入这一局）", "WATCH ONLY: < ON > (CLICK TO JOIN THIS MATCH)"),
+            items[#items + 1] = { id = "watch", label = T_("仅观战：< 开 >（点击关闭，中途加入本局）", "WATCH ONLY: < ON > (CLICK TO JOIN THIS MATCH)"),
                                   act = function()
                                       MP.myWatch = false
                                       out("多人：只看不上场 关（对局中，申请中途加入）")
-                                      if ctx.notice then ctx.notice(T("已关掉只观战", "WATCH-ONLY OFF"), T("房主接纳后自动进场（几秒）", "YOU ENTER ONCE THE HOST ADMITS YOU"), 4.0) end
+                                      if ctx.notice then ctx.notice(T("已切换为参战", "WATCH-ONLY OFF"), T("房主确认后自动入场", "YOU ENTER ONCE THE HOST ADMITS YOU"), 4.0) end
                                   end }
         end
         if not isD then MP.membersEntry(items, T_) end
@@ -181,7 +188,7 @@ function MP.panel(items, pT)
         return
     end
     -- §333 用户 11-15："玩法设置应该放在成员上面"：房主的玩法设置…放在房间成员前；后面 base.playBtns 那次就不再加
-    MP.rulesEntry(items, T_)
+    if not listed then MP.rulesEntry(items, T_) end      -- 上面已经列全了就不再给入口（12-25 用户：两层玩法设置）；对局中没列，留着看
     MP._rulesInPanel = true
     if isD then
         if BOX__.DUEL then BOX__.DUEL.panel(items, T_, "room", MP.membersEntry) end
@@ -189,12 +196,12 @@ function MP.panel(items, pT)
     end
     MP.membersEntry(items, T_)
 
-    local lbl = inMatch() and RULE.st ~= "end" and T_("取消多人对局（F1）", "CANCEL THE MATCH (F1)") or T_("开始多人对局（F1，房里的人都参加）", "START THE MATCH (F1, EVERYONE IN THE ROOM PLAYS)")
+    local lbl = inMatch() and RULE.st ~= "end" and T_("取消多人对局（F1）", "CANCEL THE MATCH (F1)") or T_("开始多人对局（F1，房间全员参战）", "START THE MATCH (F1, EVERYONE IN THE ROOM PLAYS)")
     if RDY.active() then      -- 12-01 全员确认
         if RDY.live() then
             lbl = nil
             if part(myPid()) and RULE.st == "fight" and RULE.my ~= 2 then
-                items[#items + 1] = { id = "forfeit", label = T_("弃权：这局出局、观战（F1 按两次）", "GIVE UP: OUT FOR THIS MATCH (F1 TWICE)"), act = function() MP.f1() end }
+                items[#items + 1] = { id = "forfeit", label = T_("弃权：本局出局并观战（双击 F1）", "GIVE UP: OUT FOR THIS MATCH (F1 TWICE)"), act = function() MP.f1() end }
             end
             -- 12-01 用户："房主应该也是弃权，而不是取消对局"：readyCheck 的房间对局中房主没有取消整局的入口，时间到由房主按分结算
         else
@@ -228,6 +235,11 @@ MP.fighting = function()
 end
 MP.inMatch = function() return inMatch() or (BOX__.DUEL ~= nil and BOX__.DUEL.inMatch()) end
 MP.isDuel = function() return BOX__.DUEL ~= nil and BOX__.DUEL.isDuel() end
+-- 12-24 武林盟主：这间房是排位房（联机程序 session 的 mprank=1，大厅服务器认的）。里面跑的就是 1v1 对决
+MP.isRanked = function() return MP.inMp() and ses().mprank == "1" end
+MP.rankHit = function(pid, atk, kind, dmg) if BOX__.DUEL and BOX__.DUEL.rank then BOX__.DUEL.rank.hit(pid, atk, kind, dmg) end end
+-- 房间页 / 名字用：这位成员的排位 { score, rank, title }；不是排位房 / 还没问到 = nil
+MP.rankInfo = function(pid) return BOX__.DUEL and BOX__.DUEL.rank and BOX__.DUEL.rank.info(pid) or nil end
 MP.onChat = function(rest)
     for _, x in ipairs(MODEX.list) do
         if x.onChat and x.onChat(rest) then return true end
@@ -424,6 +436,7 @@ do
             return true
         end,
         inMp = function() return MP.inMp() end,
+        ranked = function() return MP.isRanked() end,
         isHost = function() return isHost() end,
         myPid = function() return myPid() end,
         trainingScope = function() return MP.trainingScope() end,
@@ -484,6 +497,13 @@ do
             local p = (NETP.pstand and NETP.pstand[pid]) or (NETP.ppos and NETP.ppos[pid])
             if not (p and p.X) then return nil end
             return p.X, p.Y, p.Z, tonumber(p.yaw) or 0.0, NETP.pmap and NETP.pmap[pid]
+        end,
+        -- 12-25 他最近一个状态包里的位置 / 速度 / 朝向（躲猫猫：物件直接按包走，不跟着替身）；没收到过 = nil
+        peerAim = function(pid)
+            local s = NETP.side[tonumber(pid) or 0]
+            local a = s and s.aim
+            if not (a and a.Z) then return nil end
+            return a, s.last and tonumber(s.last.yaw) or 0.0
         end,
         mapName = function()
             local p1 = getP1()
@@ -740,7 +760,7 @@ function MP.onMapLoad()
     if NETP.on then NETP.on = false; out("多人联机：换地图，替身作废，收到包会重新生成") end
     MP.side, MP.store, MP.locked = {}, {}, nil
     NETP.side, NETP.list, NETP.locked, NETP.spawnRetry = {}, {}, nil, {}
-    NETP.mapAt, NETP.myMap, NETP.pmap, NETP.ppos, NETP.pstand = nil, nil, {}, {}, {}
+    NETP.mapAt, NETP.myMap, NETP.pmap, NETP.ppos, NETP.pstand, NETP.pland = nil, nil, {}, {}, {}, {}
     SPEC.on, SPEC.cam = false, nil
     if restoreSpeed then restoreSpeed() end
     if clearAllBuffFx then clearAllBuffFx() end

@@ -199,8 +199,8 @@ NET.flagCfg, NET.rflag = { ctr = 1, bal = 0, med = 1, npos = 1, std = 0 }, {}
 NET.FLAG_LOCKED = {}
 NET.FLAG_WIRE = { med = "medok" }      -- 状态包里的键名和 rules.txt 不同的（med= 被 §103 喝药动作占了）
 NET.FLAG_NAME = { ctr = { "红蓝光反击", "RED/BLUE COUNTERS" }, bal = { "武器平衡", "WEAPON BALANCE" }, med = { "血瓶", "HEALING POTIONS" },
-                 npos = { "对手位置严格跟随（关 = 动画带位移）", "STRICT OPPONENT POSITION (OFF = ANIMATION-DRIVEN)" },
-                 std = { "标准数值（不计各自养成）", "STANDARD STATS (IGNORE PROGRESSION)" } }
+                 npos = { "对手位置严格跟随（关闭时由动画驱动位移）", "STRICT OPPONENT POSITION (OFF = ANIMATION-DRIVEN)" },
+                 std = { "标准数值（不计个人养成）", "STANDARD STATS (IGNORE PROGRESSION)" } }
 -- §181 作弊数据采样 cs：0.34 整个删了（TASK_0.34 §2.2，HANDOVER §250.2）。旧版状态包里的 cs= 不认识的键照旧忽略。
 NET.FLAG_RKFIX = {}     -- 武林盟主固定的房间设置（键 → 0/1）；0.34 起暂时没有，机制留着
 -- §216 三个原来挂在"武器平衡"下面的限制拆成单独的房间设置（用户 11-10"火枪cd，回避减杀气，瞬影cd 都增加到设置里。普通房间默认关闭"）：
@@ -218,19 +218,19 @@ NET.FLAG_NAME.sycd = { "瞬影冷却", "FLASH STEP COOLDOWN" }
 --   用户 11-11"普通房间可以设置是否生效这个功能，默认关闭"；武林盟主默认开（NET.RK_DEF，和以前一直生效一样）
 NET.FLAG_KEYS[#NET.FLAG_KEYS + 1] = "stg"
 NET.FLAG_DEF.stg, NET.flagCfg.stg = 0, 0
-NET.FLAG_NAME.stg = { "精防硬直（连续被精防后短时间不能操作）", "DEFLECT STAGGER (LOCKED AFTER REPEATED PERFECT DEFLECTS)" }
+NET.FLAG_NAME.stg = { "精防硬直（连续被精防后短暂无法行动）", "DEFLECT STAGGER (LOCKED AFTER REPEATED PERFECT DEFLECTS)" }
 -- 11-16 swk = 切武器保持杀气（§200.11：切武器不回满杀气、保持切之前的值）。以前跟着"武器平衡"，用户"切换武器是否回复杀气是否有开关""加一下"，
 --   照 §216 拆成单独的房间设置：关 = 原版切武器回满；默认按盟主规则（NET.RK_DEF，11-16 起是关）。
 --   对方旧版没发 swk= / 规则串里没有 swk= 时按它的 bal（旧版就是跟着武器平衡走），NET.FLAG_OLD / NET.rkParse
 NET.FLAG_KEYS[#NET.FLAG_KEYS + 1] = "swk"
 NET.FLAG_DEF.swk, NET.flagCfg.swk = 0, 0
-NET.FLAG_NAME.swk = { "切武器保持杀气（关 = 原版切武器回满）", "KEEP SHACHI ON WEAPON SWITCH (OFF = REFILL AS VANILLA)" }
+NET.FLAG_NAME.swk = { "切武器保持杀气（关闭时切武器回满，同原版）", "KEEP SHACHI ON WEAPON SWITCH (OFF = REFILL AS VANILLA)" }
 -- §423 pdsh = 精防掉对面杀气（用户 11-23"精防防住攻击都可以掉对面杀气 加一个房间设置，默认关，每次掉100杀气"）：
 --   我的招被对方精防 → 我自己扣 pdshv 点杀气（§423.1 房间设置档位，见 RES 段 dif 后面）；对手是本地 AI（杀气按替身，§353）时我精防它 → 扣替身的。
 --   默认关：武林盟主规则串没写 pdsh= 时也关（base_dif 的 RK_DEF 兜底 0）。PDSH 段在 STG 段后面
 NET.FLAG_KEYS[#NET.FLAG_KEYS + 1] = "pdsh"
 NET.FLAG_DEF.pdsh, NET.flagCfg.pdsh = 0, 0
-NET.FLAG_NAME.pdsh = { "精防掉对面杀气", "PERFECT DEFLECT DRAINS SHACHI" }
+NET.FLAG_NAME.pdsh = { "精防削减对手杀气", "PERFECT DEFLECT DRAINS SHACHI" }
 NET.FLAG_OLD = { swk = "bal" }      -- 主机旧版没发这个键时借哪个键的值
 -- 11-23 用户"拿掉"：对手位置严格跟随（npos）没有玩家该关的情况（关了两边替身位置不一致、判定不公平；本地 AI 已自动走
 --   动画带位移，观战强制开），面板不再显示，本机设置固定开：rules.txt 里旧的 npos=0、换房主时接过来的旧版主机 npos=0 都不认。
@@ -311,10 +311,10 @@ NET.RES_NAME = { ult0 = { "开局精纯杀气", "STARTING ULTIMATE CHARGES" }, u
                  sp0 = { "开局暗源（影之武装）", "STARTING PHANTOM EDGE CHARGES" }, resm = { "开局资源", "STARTING RESOURCES" },
                  acc = { "饰品", "ACCESSORIES" }, accn = { "生效饰品数量", "ACTIVE ACCESSORIES" } }
 -- 值显示成文字的（其余显示数字）：{ 中文, 英文 }，调用方自己套 T()（T 在后面才定义）
-NET.RES_TEXT = { resm = { [0] = { "每场给一次", "ONCE PER MATCH" }, [1] = { "每局重置", "EVERY ROUND" } },
-                 acc = { [0] = { "原样", "AS EQUIPPED" }, [1] = { "未强化", "UNREFINED" },
-                         [2] = { "强化满", "FULLY REFINED" }, [3] = { "失效", "DISABLED" } },
-                 accn = { [0] = { "0 件（全不生效）", "NONE" }, [6] = { "不限", "ALL" } } }     -- §176 其余显示"前 N 件"
+NET.RES_TEXT = { resm = { [0] = { "每场一次", "ONCE PER MATCH" }, [1] = { "每局重置", "EVERY ROUND" } },
+                 acc = { [0] = { "维持原状", "AS EQUIPPED" }, [1] = { "未强化", "UNREFINED" },
+                         [2] = { "满强化", "FULLY REFINED" }, [3] = { "失效", "DISABLED" } },
+                 accn = { [0] = { "0 件（全部失效）", "NONE" }, [6] = { "不限", "ALL" } } }     -- §176 其余显示"前 N 件"
 for i = 1, 5 do NET.RES_TEXT.accn[i] = { "前 " .. i .. " 件", "FIRST " .. i } end
 NET.resCfg, NET.rres = { ult0 = 0, ultx = 100, sp0 = 3, resm = 0, acc = 2, accn = 3 }, {}
 function NET.resValid(k, n)
@@ -382,7 +382,7 @@ end
 NET.RES_KEYS[#NET.RES_KEYS + 1] = "tl"
 NET.RES_DEF.tl, NET.RES_MAX.tl, NET.resCfg.tl = 180, 300, 180
 NET.RES_STEPS.tl = { 0, 60, 90, 120, 180, 240, 300 }
-NET.RES_NAME.tl = { "回合时限（到时受伤多的判负）", "ROUND TIME LIMIT (MORE DAMAGE TAKEN LOSES)" }
+NET.RES_NAME.tl = { "回合时限（超时后承伤较多者判负）", "ROUND TIME LIMIT (MORE DAMAGE TAKEN LOSES)" }
 NET.RES_FMT = { tl = function(n)
     if (n or 0) <= 0 then return { "不限时", "NONE" } end
     return { n .. " 秒", n .. "s" }
@@ -395,8 +395,8 @@ end }
 --   和开局资源同一套：存 rules.txt、主机定、状态包 dif=、客机按主机的、开局定下 MATCH.res.dif；武林盟主 NET.RK_DEF.dif = 3（服务器 rkrules 可改）
 NET.RES_KEYS[#NET.RES_KEYS + 1] = "dif"
 NET.RES_DEF.dif, NET.RES_MAX.dif, NET.resCfg.dif = 1, 4, 1
-NET.RES_NAME.dif = { "对局难度（精防窗口等按这个难度判）", "MATCH DIFFICULTY (DEFLECT WINDOWS ETC.)" }
-NET.RES_TEXT.dif = { [0] = { "各用自己存档的", "EACH PLAYER'S OWN" }, [1] = { "入阵者", "WAYFARER" }, [2] = { "破局者", "PATHBREAKER" },
+NET.RES_NAME.dif = { "对局难度（决定精防窗口等判定）", "MATCH DIFFICULTY (DEFLECT WINDOWS ETC.)" }
+NET.RES_TEXT.dif = { [0] = { "沿用各自存档", "EACH PLAYER'S OWN" }, [1] = { "入阵者", "WAYFARER" }, [2] = { "破局者", "PATHBREAKER" },
                      [3] = { "逆天者", "HELLWALKER" }, [4] = { "六十六天", "66 DAYS" } }
 NET.RES_MISSING = { dif = 0 }
 -- §423.1 pdshv = 精防掉对面杀气每次扣多少（用户 11-23"加一项，50 / 100 / 150 / 200 四档，默认 100"）。
@@ -405,7 +405,7 @@ NET.RES_MISSING = { dif = 0 }
 NET.RES_KEYS[#NET.RES_KEYS + 1] = "pdshv"
 NET.RES_DEF.pdshv, NET.RES_MAX.pdshv, NET.resCfg.pdshv = 100, 200, 100
 NET.RES_STEPS.pdshv = { 50, 100, 150, 200 }
-NET.RES_NAME.pdshv = { "精防掉杀气数量（每次被精防扣多少）", "SHACHI LOST PER DEFLECT" }
+NET.RES_NAME.pdshv = { "精防削减量（每次被精防损失的杀气）", "SHACHI LOST PER DEFLECT" }
 NET.RES_FMT.pdshv = function(n) return { tostring(n) .. " 点", tostring(n) } end
 -- §422.1 stgm / stgr = 精防硬直锁几秒：被精防的那招是近战 / 远程（用户 11-23"开启这个功能后，近战和远程都可以通过房间设置 1 到 5 秒的时间，默认都是 1 秒"）。
 --   和开局资源同一套：存 rules.txt、主机定、状态包 stgm= / stgr=、客机按主机的、开局定下 MATCH.res；武林盟主没写 = 1（base_dif RK_DEF）。
@@ -416,8 +416,8 @@ for _, k in ipairs({ "stgm", "stgr" }) do
     NET.RES_STEPS[k] = { 1, 2, 3, 4, 5 }
     NET.RES_FMT[k] = function(n) return { tostring(n) .. " 秒", tostring(n) .. "s" } end
 end
-NET.RES_NAME.stgm = { "精防硬直秒数（近战招）", "DEFLECT STAGGER (MELEE)" }
-NET.RES_NAME.stgr = { "精防硬直秒数（远程招）", "DEFLECT STAGGER (RANGED)" }
+NET.RES_NAME.stgm = { "精防硬直时长（近战招式）", "DEFLECT STAGGER (MELEE)" }
+NET.RES_NAME.stgr = { "精防硬直时长（远程招式）", "DEFLECT STAGGER (RANGED)" }
 NET.RES_MISSING.stgm, NET.RES_MISSING.stgr = 1, 1     -- 主机旧版没发：旧版默认就是 1 秒
 -- §176 禁用饰品（房间设置 accban=，内测反馈"慈母护符太强"）：饰品 ID 去掉 AC_、逗号隔开（"-" = 一件都不禁），
 -- 只认 STD.ACCESSORIES 里的 66 件、按那个顺序存。全模组默认（普通房间 / 服务器大厅房间 / 武林盟主一样）= 舞扇、慈母护符、古甲残片、百相傩面、神奇刀鞘（§259、11-19 用户"盟主模式的配置就是全 mod 的默认配置"）。
@@ -632,11 +632,11 @@ function WBAN.selfCheck()
         if ban ~= "-" then
             local kn = WBAN.KIND_NAME[k]
             if not lists[k] then
-                return { "读不到你装着的" .. kn[1] .. "（房间禁用了" .. kn[1] .. "，不能准备）", "CAN'T READ YOUR " .. kn[2] .. "S (THIS ROOM BANS SOME) - CAN'T GET READY" }, k, nil
+                return { "未能读取你的" .. kn[1] .. "（房间禁用部分" .. kn[1] .. "），无法准备", "CAN'T READ YOUR " .. kn[2] .. "S (THIS ROOM BANS SOME) - CAN'T GET READY" }, k, nil
             end
             local h = WBAN.hitsOf(k, lists[k], ban)
             if h then
-                return { "你装着禁用" .. kn[1] .. " " .. h[1] .. "，换掉再准备", "YOU HAVE A BANNED " .. kn[2] .. " EQUIPPED (" .. h[2] .. ") - SWAP IT OUT, THEN GET READY" }, k, h
+                return { "禁用" .. kn[1] .. " " .. h[1] .. " · 请更换", "BANNED " .. kn[2] .. ": " .. h[2] .. " · SWAP IT" }, k, h
             end
         end
     end
@@ -652,16 +652,16 @@ function WBAN.peerCheck(peer)
         if ban ~= "-" then
             local kn, l = WBAN.KIND_NAME[k], WBAN.rl[k]
             if l == nil then
-                return { "对方（" .. peer .. "）版本太旧、没上报" .. kn[1] .. "（房间禁用了" .. kn[1] .. "，不能开局；让对方更新模组）",
+                return { "对方（" .. peer .. "）版本过低，无法核对" .. kn[1] .. "（房间禁用部分" .. kn[1] .. "），无法开局，请提醒对方更新模组",
                          "THE OPPONENT (" .. peer .. ") IS ON AN OLD VERSION WITHOUT " .. kn[2] .. " INFO - CAN'T START WITH BANS" }, "old", k
             end
             if l == false then
-                return { "没收到对方（" .. peer .. "）的" .. kn[1] .. "信息（对方读不到配装），不能开局",
+                return { "未收到对方（" .. peer .. "）的" .. kn[1] .. "信息，无法开局",
                          "NO " .. kn[2] .. " INFO FROM THE OPPONENT (" .. peer .. ") - CAN'T START WITH BANS" }, "none", k
             end
             local h = WBAN.hitsOf(k, l, ban)
             if h then
-                return { "对方（" .. peer .. "）装着禁用" .. kn[1] .. " " .. h[1] .. "，不能开局", "THE OPPONENT (" .. peer .. ") HAS A BANNED " .. kn[2] .. " (" .. h[2] .. ")" }, "hit", k, h
+                return { "对方（" .. peer .. "）携带禁用" .. kn[1] .. " " .. h[1] .. "，无法开局", "THE OPPONENT (" .. peer .. ") HAS A BANNED " .. kn[2] .. " (" .. h[2] .. ")" }, "hit", k, h
             end
         end
     end
