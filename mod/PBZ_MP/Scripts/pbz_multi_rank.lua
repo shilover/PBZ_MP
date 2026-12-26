@@ -921,6 +921,10 @@ function RDY.f1(tn)
             RDY.mine = nil
             out("多人对局：我取消准备")
             if ctx.notice then ctx.notice(T("已取消准备", "NOT READY"), "", 2.0) end
+        elseif MODEX.noReady() then      -- §561 这个玩法用不了我现在的存档
+            local title, sub = MODEX.noReady()
+            out("多人对局：F1 没算准备（%s）", title)
+            if ctx.notice then ctx.notice(title, sub, 6.0) end
         else
             RDY.mine = RDY.want()
             out("多人对局：我已准备")

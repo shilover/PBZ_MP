@@ -1002,6 +1002,11 @@ function MJ.drain(p1, tn)
         end
     end
 end
+-- §560 换世界：没判完的窗口全扔掉（里面的 pup 是旧世界的替身，再碰就崩）。只清 Lua 状态，不碰游戏对象（main.lua 加载钩子里调）
+function MJ.forget()
+    MJ.q, NET.judges = {}, {}
+    NET.pendDef, NET.lastHit, NET.judgeHp, NET.judgeMontage = nil, nil, nil, nil
+end
 -- 窗口里的规则按出手者那份攻击 / 等级 / 武器算（CAP.scale 读 NET.ratt / rlvW / rwc，真 NET 上是旧版对手的）。返回还原函数
 function MJ.enter(j)
     if not (j and j.pid) then return nil end
@@ -1324,7 +1329,15 @@ local function netJudge(p1, tn)
     local m = montageOf(p1)
     -- §155 回过血（回合开始补满 / 喝药）→ 上一招的多段累加到此为止；倒地动作里掉的血（摔死 / 锁血钳住）不算任何一招打的
     if hp and NET.judgeHp and hp > NET.judgeHp + 0.5 then NET.lastHit = nil end
-    if m:find("_Dead", 1, true) then NET.judgeHp = hp; NET.lastHit = nil; return end
+    if m:find("_Dead", 1, true) then
+        NET.judgeHp = hp; NET.lastHit = nil
+        -- §560 倒地期间队友 / 对手照常出招，窗口照开。以前这里直接返回、从不清到期的，攒到站起来（可能已经换了世界、替身没了）
+        -- 才一起判，读旧替身的动作就崩（12-26 16:02）。到期的直接扔，不读替身
+        local live = {}
+        for _, j in ipairs(NET.judges) do if tn - j.at <= JUDGE_WIN then live[#live + 1] = j end end
+        NET.judges = live
+        return
+    end
     local newDeflect = (BLK.isReact(m) or BLK.isBreak(m)) and m ~= NET.judgeMontage   -- 只认"刚切到格挡动画"那一帧（§425 普通防御 / GpBlock 也算；按住架势不算）
     local mPrev = NET.judgeMontage
     NET.judgeMontage = m
@@ -1475,7 +1488,7 @@ local function netJudge(p1, tn)
         if tn - j.at > JUDGE_WIN and not (j.brkUntil and tn <= j.brkUntil) then      -- §347 格挡被破后至少再等 BRK_KEEP 秒
             -- v0.27.1 替身还在播这一招的动作（大招蓄力）→ 接着等，最多 LAT.JUDGE_MAX 秒
             pupM = pupM or select(3, LAT.activeMontage(puppet())) or ""
-            local jm = j.pup and (select(3, LAT.activeMontage(j.pup)) or "") or pupM      -- §533 新版房间看出手的那个替身
+            local jm = j.pup and (valid(j.pup) and select(3, LAT.activeMontage(j.pup)) or "") or pupM      -- §533 新版房间看出手的那个替身
             if LAT.stillPlaying(j.id, tn - j.at, jm) or CHG.keepJudge(j, tn, jm) or FJ.keepJudge(j, tn) then keep[#keep + 1] = j   -- §92 蓄力招等松手；§370 紫冥剑飞剑还在路上
             elseif j.brk then
                 out("§347 远端#%d 格挡被破（%s）后 %.2f 秒没掉血 → 记中招 -0（不算精防 / 普防）", j.id, tostring(j.brkM), tn - j.brk)

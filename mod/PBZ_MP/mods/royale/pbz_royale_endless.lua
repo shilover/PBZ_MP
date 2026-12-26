@@ -826,6 +826,11 @@ function ROY.saveTick()
         if not tierKnown and now() - ROY.tierWaitAt >= ROY.TIER_WAIT_SEC then tierKnown = true end
         if not SAVE.inRoyale() and (chal or not SAVE.refused) and participant(me) and not (mp.watchOnly and mp.watchOnly(me)) and not ROY.isOut
             and tierKnown and not (mp.traveling and mp.traveling()) then
+            local no, noSub = SAVE.blocked()      -- §561 准备以后才换成六十六天存档的：切不进去，开打后按出局观战
+            if no then
+                if st == "fight" then ROY.out("out", no, noSub) end
+                return
+            end
             SAVE.enter("开局", chal)      -- 12-11 挑战模式：单独的一次性存档
         end
         -- 12-02 用户"改成自动观战"：庞镇存档被拒时以前人留在真实存档里原地能动、不传不计时不刷怪，看着像上场了其实什么都没有。
@@ -1719,6 +1724,7 @@ local function roomCfg(key, ok) return { key, get = function() return ROY.cfg[ke
 local function numIf(f) return function(v) return f(v) and tonumber(v) or nil end end
 local function flag(v) return v == "1" end
 ROY.hooks = {
+    noReady = function() if SAVE and ROY.SAVE_REQUIRED then return SAVE.blocked() end end,      -- §561 六十六天存档
     -- 换房主时沿用的设置（pbz_multi_core.lua 开头 roomCfg）；难度在最前：它会连带定合作 / 对抗
     roomCfg = {
         { "tier", get = function() return ROY.cfg.tier end, set = function(v) ROY.setTier(v) end },

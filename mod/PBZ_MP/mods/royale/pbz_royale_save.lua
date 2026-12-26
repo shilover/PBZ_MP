@@ -22,6 +22,7 @@ local UE = o.ue or {
     p1 = function() return FindFirstOf("BP_Renewal_Hun_C") end,
     gs = function() return StaticFindObject("/Script/Engine.Default__GameplayStatics") end,
     fname = function(s) return FName(s) end,
+    game = function() return FindFirstOf("PBZGameSystem") end,
 }
 
 local S = {
@@ -232,9 +233,11 @@ function S.givePage(rand, want)
     out("庞镇存档：补书页：%s", okG and tostring(got or "全都有了") or ("!! " .. tostring(got)))
     return okG and got or nil
 end
+-- 12-26：ForceSave / ReplaceSaveString / JsonSaveToDisk 的第 2、3 个参数里那个是"存完通知谁"的委托（AsyncSaveGameToSlotDelegate），
+-- 不要通知就传 nil，别传表：官方 UE4SS v4.0.0（SHA 30afe5ff）给委托参数传表会读坏内存、直接崩（PR #1506 才修）。
 function S.saveTo(slot)
     local okF, r = pcall(function()
-        return UE.sub():ForceSave(4, { SaveSlotName = slot, bSaveAdvanced = false, bShowSaveTip = false, Reason = 4 }, {})
+        return UE.sub():ForceSave(4, { SaveSlotName = slot, bSaveAdvanced = false, bShowSaveTip = false, Reason = 4 }, nil)
     end)
     local v = r
     pcall(function() v = r:get() end)
@@ -256,7 +259,7 @@ function S.copySlot(src, dst)
         local res = {}
         UE.sub():JsonLoadFromDisk(src, res)
         if res.ResultType ~= nil and res.ResultType ~= 0 then error("JsonLoadFromDisk " .. tostring(res.ResultType)) end
-        local r = UE.sub():JsonSaveToDisk(dst, res.LoadedJsonObject)
+        local r = UE.sub():JsonSaveToDisk(dst, nil)
         local v = r
         pcall(function() v = r:get() end)
         if v == false then error("JsonSaveToDisk false") end
@@ -331,7 +334,7 @@ function S.applyStory(why, slot)
         local royStr = jsonOf(slot)          -- 最后读庞镇：失败了内存里也停在庞镇那份
         local pos = S.spawnPos()
         local merged, st = STORY.mergeStrings(royStr, realStr, pos)
-        local r = UE.sub():ReplaceSaveString({ SaveSlotName = slot, bSaveAdvanced = false, bShowSaveTip = false, Reason = 4 }, {}, merged)
+        local r = UE.sub():ReplaceSaveString({ SaveSlotName = slot, bSaveAdvanced = false, bShowSaveTip = false, Reason = 4 }, nil, merged)
         local rt
         pcall(function() rt = r.ResultType end)
         pcall(function() if rt == nil then rt = r:get().ResultType end end)
@@ -375,7 +378,7 @@ function S.writeNewCharacter(why)
         local realStr = jsonOf(S.REAL)
         local pos = S.spawnPos()
         local newStr, st = STORY.newCharacterString(realStr, nil, pos)
-        local r = UE.sub():ReplaceSaveString({ SaveSlotName = S.ROYALE, bSaveAdvanced = false, bShowSaveTip = false, Reason = 4 }, {}, newStr)
+        local r = UE.sub():ReplaceSaveString({ SaveSlotName = S.ROYALE, bSaveAdvanced = false, bShowSaveTip = false, Reason = 4 }, nil, newStr)
         local rt
         pcall(function() rt = r.ResultType end)
         pcall(function() if rt == nil then rt = r:get().ResultType end end)
@@ -600,6 +603,20 @@ function S.realFromAutosave()
     return S.copySlot(best, S.REAL)
 end
 
+-- 12-26 §561 玩家日志 + 存档：正在玩原版六十六天时，游戏不管 ForceSave 给的槽名，一律写进它自己的 NightmareRun0–2，照样返回 0（成功）。
+-- PBZMP_Real 没有 → 切不进去；以前存过的更糟：读到旧的那份，打完切回错的进度。判据和游戏里一样：PBZGameSystem.NightmareSlotIndex 是 0–2。
+-- 读不到当不是（照旧往下走）
+function S.nightmare()
+    if S.inRoyale() or not UE.game then return false end
+    local okN, i = pcall(function() return tonumber(UE.game().NightmareSlotIndex) end)
+    return okN and i ~= nil and i >= 0 and i <= 2
+end
+-- 这个存档现在不能上场：返回提示的标题、小字；能 = nil（三种玩法的 hooks.noReady）
+function S.blocked()
+    if not S.nightmare() then return nil end
+    return T("六十六天存档不支持此玩法", "66 DAYS SAVES ARE NOT SUPPORTED"), T("请读取其他难度的存档后再准备", "Load a save from another difficulty first")
+end
+
 S.ROYALE_LEVELS = { PBZ_Pangzhen_WP = true, PBZ_Houjie_WP = true }      -- 庞镇存档只会存在这两张图
 S.STAMP_TOL = 600      -- 庞镇存档比模组记下的新出多少秒以内照样认（12-01 用户"差距 10 分钟之类都可以接受"）
 -- 12-23 登楼（mods/tower）：trial = { slot, level, pos = { level, X, Y, Z, yaw }, name, onLoaded } —— 和挑战模式同一条一次性流程
@@ -613,6 +630,8 @@ function S.enter(why, challenge, trial)
     if trial ~= nil then challenge = true end
     if S.busy then return false, T("正在切换存档", "Switching saves") end
     if S.state == "royale" then return false, T("已处于庞镇存档", "Already on the royale save") end
+    local no = S.blocked()      -- 准备以后才换成六十六天存档的：这里还没动过任何存档，直接不切
+    if no then return false, no end
     S.setChallenge(challenge, trial)
     -- 12-11 挑战模式：不读旧的，每次都拼一个全新角色写进 S.CHALLENGE；庞镇存档的核对 / 备份恢复全跳过
     local roy = (not S.challenge) and S.summary(S.ROYALE) or nil
@@ -698,7 +717,7 @@ function S.writeTrialCopy(why)
     local tr = S.trial
     local okW, err = pcall(function()
         local str = STORY.trialCopyString(jsonOf(S.REAL), tr.pos, tr.mutate)
-        local r = UE.sub():ReplaceSaveString({ SaveSlotName = S.ROYALE, bSaveAdvanced = false, bShowSaveTip = false, Reason = 4 }, {}, str)
+        local r = UE.sub():ReplaceSaveString({ SaveSlotName = S.ROYALE, bSaveAdvanced = false, bShowSaveTip = false, Reason = 4 }, nil, str)
         local rt
         pcall(function() rt = r.ResultType end)
         pcall(function() if rt == nil then rt = r:get().ResultType end end)

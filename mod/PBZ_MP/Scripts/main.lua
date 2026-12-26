@@ -21,7 +21,7 @@
 
 local UEHelpers = require("UEHelpers")
 
-local VERSION = "0.36.05"
+local VERSION = "0.36.06"
 local TAG = "[PBZ_MP] "
 -- v0.14.0：所有文件都放在模组自己的目录（…/Mods/PBZ_MP/），不再写死本机的游戏路径，别人的电脑上也能用。
 -- 从本脚本的路径推出模组目录（脚本在 PBZ_MP/Scripts/main.lua）；拿不到时退回 UE4SS 的工作目录（游戏 exe 所在的 platform/steam）下的相对路径
@@ -973,6 +973,7 @@ for _, nm in ipairs({ "RegisterLoadMapPostHook", "RegisterInitGameStatePostHook"
             ST.mapLoadAt = c
             if WORLD then WORLD.bump("换图") end      -- 12-08 §521 2b 世界代号 +1（玩法的 onMapLoad 在下面 emit 里，先 +1 它们拿到的就是新世界的）
             if G and G.noteWorldLoad then pcall(G.noteWorldLoad) end      -- 12-02：换世界后 15 秒内不挂武器升级效果（见 pbz_game LO.applyGE）
+            if MJ and MJ.forget then pcall(MJ.forget) end      -- §560 没判完的判定窗口里留着旧世界的替身
             BASEHOOK.emit("base.mapLoad")      -- L3：观战 mod 订阅（§141 旧世界的替身 / 镜头作废，只清 Lua 状态）
             M4.forgetWorld()       -- §149 菜单读档也换世界，不只是我们自己切图
         end)

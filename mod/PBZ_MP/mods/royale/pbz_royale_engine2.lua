@@ -1149,27 +1149,88 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
         local ok=pcall(function() brain:SetComponentTickEnabled(true); brain:RestartLogic() end)
         return ok
     end
-    -- 正在放的技能类路径（第一个 ActiveCount > 0 的非常驻技能）；读不到 nil
-    -- 12-02：以前取"第一个在跑的"，常驻的 GA_SpaceState / *Passive 一直在跑、又排在前面，常被当成"在放的招"发出去
-    -- （12-02 日志 GA_SpaceState 发了 29 次），真攻击技能没发 → 替身那台放不出招、只播动作没伤害。常驻的一律跳过
-    local function mobAbility(a)
+    -- 正在跑的非常驻技能，按技能格顺序：{ { 路径, ActiveCount }… }；读不到 nil
+    -- 12-02：常驻的 GA_SpaceState / *Passive 一直在跑、又排在前面，常被当成"在放的招"发出去，一律跳过
+    -- 这些一直挂在身上，不是招：字幕 / 开场白（*_Subtitle(s)_C、*_FirstTalk_C；带招的叫 *_WithSubtitle_C，照算）；
+    -- 12-26 §563：枪兵一家（无面枪兵 / 队长 / 骑兵、紫衣刀卫）和荆野的 GA_HitMirror 是原生类（短名没有 _C），用户那局 167 次攻击有 163 次报成它
+    local NOT_MOVE={ GA_HitMirror=true, BP_MonsterSubtitlesBase_C=true, ga_FengXueDaoKe_TestBuffADDITIVE_C=true }
+    local function isMove(short)
+        return notResident(short) and not NOT_MOVE[short] and not short:find("_Subtitles?_C$") and not short:find("_FirstTalk_C$")
+    end
+    local function runningAbils(a)
         local items=p(p(G.ascOf(a),"ActivatableAbilities"),"Items")
         if not items then return nil end
-        local found
+        local list={}
         pcall(function() each(items,function(_,spec)
-            if found then return end
             local n=p(spec,"ActiveCount")
             if type(n)=="number" and n>0 then
                 local ab=p(spec,"Ability")
                 if valid(ab) then      -- 先查有效：空对象调 GetClass 会原生崩（pbz_game §v0.27.7）
                     local okC,cls=pcall(function() return ab:GetClass() end)
                     local path=okC and valid(cls) and G.pathOf(cls) or nil
-                    if type(path)=="string" and #path<=180 and path:match("^/[%w_/%.%-]+$")
-                        and notResident(path:match("([^%./]+)$")) then found=path end
+                    local short=type(path)=="string" and path:match("([^%./]+)$") or nil
+                    if short and #path<=180 and path:match("^/[%w_/%.%-]+$") and isMove(short) then list[#list+1]=path end
                 end
             end
         end) end)
-        return found
+        return list
+    end
+    -- 主人换动作时，这一下是哪个技能放的。12-26 §562 双开：左殇二阶段的字幕技能（GA_ZuoShang_P2_Subtitle）从头挂到尾、又排在前面，
+    -- 以前取"第一个在跑的" → 每招都报成它，替身以为还在同一招里，只补播动作、没有特效和判定。
+    -- 现在：上次换动作时还没在跑的（新开的）优先，几个都新就取格子最靠后的；没有新开的 = 上次那个还在放，照旧报它；上次那个也停了 → 取最晚开的
+    -- §563 名单以外的：闲着（没动作）满 IDLE_BG 秒还在跑的 = 一直挂着的，不算招（st.bg，idleCheck 记）
+    E.IDLE_BG=3.0
+    local function idleCheck(a,st,act,clk)
+        if act~="" then st.idleAt,st.idleSeen=nil,nil; return end
+        st.idleAt=st.idleAt or clk
+        if st.idleSeen or clk-st.idleAt<E.IDLE_BG then return end
+        st.idleSeen=true      -- 一段空闲只查一次
+        local list=runningAbils(a)
+        if not list then return end
+        local old,bg0=st.abRun or {},st.bg or {}
+        st.bg,st.abRun={},{}      -- 顺带把"在跑哪些"更新成现在的：上一招收得慢、之后又放同一招，照样认得出是新开的
+        for _,path in ipairs(list) do
+            if st.abN and not old[path] and not bg0[path] then st.newest=path end      -- 闲着的时候开的（先蓄着、还没出动作）
+            st.bg[path]=true; st.abRun[path]=st.abN or 0
+        end
+    end
+    -- 闲着还在跑的也可能是真招，两种认回来：动作名就是技能名（炸弹人自爆 GA_BombMan_Skill_02 从头挂到尾）；
+    -- 它是最后新开的那招、之后没开过别的（勾魂先蓄着、过几秒才出动作）。挨打 / 转身不算
+    local function bgMove(bg,st,raw)
+        local m=raw:match("([^%./]+)$") or ""
+        if m=="" or m:find("_Hit") or m:find("[Tt]urn") then return nil end
+        for path in pairs(bg) do
+            local n=path:match("([^%./]+)$"):gsub("^GA_",""):gsub("_C$","")
+            if m==n or m:sub(1,#n+1)==n.."_" then return path end
+        end
+        return st.newest and bg[st.newest] and st.newest or nil
+    end
+    local function pickAbil(a,st,raw)
+        local all=runningAbils(a)
+        if not all then return nil end
+        local list,bg={},{}
+        for _,path in ipairs(all) do if st.bg and st.bg[path] then bg[path]=true else list[#list+1]=path end end
+        st.bg=bg      -- 停掉的从名单里去掉，再开就算招
+        local old,cur=st.abRun or {},{}
+        st.abN=(st.abN or 0)+1
+        local fresh,last
+        for _,path in ipairs(list) do
+            cur[path]=old[path] or st.abN
+            if not old[path] then fresh=path end
+            if not last or cur[path]>=cur[last] then last=path end
+        end
+        st.abRun=cur
+        if fresh then
+            if st.abN>1 then st.newest=fresh end      -- 头一次看：分不清哪个是一直挂着的
+            return fresh
+        end
+        if st.abil and cur[st.abil] then return st.abil end
+        return last or bgMove(bg,st,raw)
+    end
+    -- 替身：这个技能现在在跑吗
+    local function abilOn(a,path)
+        for _,x in ipairs(runningAbils(a) or {}) do if x==path then return true end end
+        return false
     end
     -- 12-02 诊断：主人这只怪放临时动作（/Engine/Transient.AnimMontage_数字，别人那台按路径找不到、播不出）时，
     -- 记下它原本是哪段动画、正在跑哪些非常驻技能。同一种怪 + 同一段原始动画只记一次（后面只计数），最多 300 种
@@ -1223,25 +1284,52 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
         seqOf.map[raw]=path or false
         return path
     end
+    -- 12-26 §562.1 主机日志：Boss 边打边说话时，口型（EmoSlot / MetaHumanLipsync，只动脸）是最后开始的那个动作，以前当成换招发出去
+    -- → 替身拿全身去播口型，正在放的招被打断。遇到口型：上次采到的身体动作还在播 = 照旧报它；
+    -- 认不出来又正在放招（出招和开口同一下开始）= 把口型收掉（只是这几秒嘴不动），底下那招就读得到了；没在放招 = 没动作。
+    -- 双开实测：技能系统的 LocalAnimMontageInfo.AnimMontage 一直是空的，没别的地方能问。返回 动作对象（可空）, 位置
+    local function bodyMontage(a,an,st,lip)
+        local m=st and st.mont
+        if m and valid(m) then
+            local ok,on=pcall(function() return an:Montage_IsPlaying(m) end)
+            if ok and on==true then
+                local okP,at=pcall(function() return an:Montage_GetPosition(m) end)
+                return m,okP and type(at)=="number" and at or nil
+            end
+        end
+        if #(runningAbils(a) or {})==0 then return nil end
+        if not pcall(function() an:Montage_Stop(0.2,lip) end) then return nil end
+        local _,under,_,at=G.activeMontage(a)
+        return under,at
+    end
+    local LIPS="/MetaHumanLipsync/"
     -- 主人采样；没有接收者时只读位置和朝向，完整采样从上次动作序号继续。
     function E.mobSample(a,st,pidOf,poseOnly)
         if not valid(a) then return nil,"mob gone" end
         local ok,r=pcall(function()
             local loc=a:K2_GetActorLocation()
             if poseOnly then return {x=loc.X,y=loc.Y,z=loc.Z,yaw=G.yawOf(a) or 0} end
-            local _,montage,_,at=G.activeMontage(a)
+            local an,montage,_,at=G.activeMontage(a)
             local act=valid(montage) and G.pathOf(montage) or ""
             if type(act)~="string" or #act>180 or (act~="" and not act:match("^/[%w_/%.%-]+$")) then act="" end
             local raw=act      -- 换没换动作按原样的路径比：同一段转身连转两次，临时动作对象不同
             if act:find("^/Engine/Transient") then
                 local okS,path=pcall(transientSource,montage,raw)
                 if okS and path then act=path end
+                if act:find(LIPS,1,true) then
+                    montage,at=bodyMontage(a,an,st,montage)
+                    act=valid(montage) and G.pathOf(montage) or ""
+                    if type(act)~="string" or #act>180 or not act:match("^/[%w_/%.%-]+$") or act:find("^/Engine/Transient") then act,montage,at="",nil,nil end
+                    raw=act
+                end
             end
             st=st or {actSeq=0}
+            idleCheck(a,st,act,os.clock())
             local seq,abil=st.actSeq or 0,st.abil
             if raw~=(st.raw or st.act) or (at and st.actPos and at<st.actPos-0.05) then
                 seq=seq+1
-                abil=act~="" and mobAbility(a) or nil
+                local got=pickAbil(a,st,raw)      -- 没动作也过一遍：在跑哪些要跟着更新
+                abil=act~="" and got or nil
                 if raw:find("^/Engine/Transient") then pcall(noteTransient,a,montage,raw) end
             end
             -- 12-25 位置包：速度（骑马的读马的）、在不在空中；目标 0.2 秒读一次就够
@@ -1281,7 +1369,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
                     if valid(f) then target=pidOf(f) or 0 end
                 end
             end
-            return {x=loc.X,y=loc.Y,z=loc.Z,yaw=G.yawOf(a) or 0,act=act,raw=raw,actPos=at,actSeq=seq,abil=abil,target=target,
+            return {x=loc.X,y=loc.Y,z=loc.Z,yaw=G.yawOf(a) or 0,act=act,raw=raw,actPos=at,actSeq=seq,abil=abil,abRun=st.abRun,abN=st.abN,bg=st.bg,newest=st.newest,idleAt=st.idleAt,idleSeen=st.idleSeen,mont=raw~="" and not raw:find("^/Engine/Transient") and montage or nil,target=target,
                 vx=vx,vy=vy,air=mm~=nil and mm>=3,hx=hl and hl.X,hy=hl and hl.Y,hz=hl and hl.Z,hact=hact,hseq=hseq,hat=hat,combat=combat,cbAt=cbAt,clk=clk,tgtAt=tgtAt,body=st.body,bodyAt=st.bodyAt}
         end)
         if ok then return r end
@@ -1475,18 +1563,50 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
         else G.playOn(a,asset) end
         return true
     end
+    -- 12-26 §562 双开：左殇这类 Boss 的招是 AI 要用时才现加到身上的（主人那只 33 个技能、停了 AI 的替身只有 9 个），
+    -- 替身没有 = 放不出，以前就只补播动作：没特效、没判定。没有就先给上再放一次；身上本来就有、还是放不出的记一行，每种技能只记一次
+    local castNote={}
+    local function noteCast(path,fmt)
+        if castNote[path] or not env.log then return end
+        castNote[path]=true
+        pcall(env.log,fmt,path:match("([^%./]+)$") or path)
+    end
+    local function giveAndCast(a,asc,cls,path)
+        local had=false
+        pcall(function() each(p(p(asc,"ActivatableAbilities"),"Items"),function(_,spec)
+            if had then return end
+            local ab=p(spec,"Ability")
+            if valid(ab) and G.pathOf(ab:GetClass())==path then had=true end
+        end) end)
+        if had then noteCast(path,"怪物替身：%s 放不出来（身上有这个技能），只播动作"); return false end
+        local LO=G.LO
+        if LO and LO.classReady and LO.classReady(cls)==false then return false end      -- 类没加载完就激活会崩
+        if not pcall(function() asc:K2_GiveAbility(cls,1,-1) end) then return false end
+        local okT,r=pcall(function() return asc:TryActivateAbilityByClass(cls,true) end)
+        local done=okT and r==true
+        noteCast(path,done and "怪物替身：身上没有 %s，补上后放出来了" or "怪物替身：身上没有 %s，补上了还是放不出来，只播动作")
+        return done
+    end
     local function castNow(a,s,h)
+        if s.abil and s.abil~="" and not isMove(s.abil:match("([^%./]+)$") or "") then s={act=s.act,abil=nil} end      -- 旧版主人还会报常驻的：只播动作
         h.castAbil,h.castAct=(s.abil~="" and s.abil or nil),s.act
-        local done=false
+        local done,m0=false,""
         if s.abil and s.abil~="" then
             local cls=(env.loadObject or G.loadObject)(s.abil)
             if valid(cls) then
                 local asc=G.ascOf(a)
+                local okM,m=pcall(function() return a:GetCurrentMontage() end)
+                m0=okM and valid(m) and G.pathOf(m) or ""
                 local okT,r=pcall(function() return asc:TryActivateAbilityByClass(cls,true) end)
                 done=okT and r==true
+                if not done then done=giveAndCast(a,asc,cls,s.abil) end
             end
         end
-        if done then return true end
+        if done then
+            -- §563 双开：GA_SnowKiller_Charge 这类在替身身上一放就自己收了，动作都没出 → 0.1 秒后看一眼，没出就补播动作
+            if s.act~="" then h.seg={act=s.act,at=os.clock(),ck=os.clock(),chk=true,m0=m0} end
+            return true
+        end
         return playAct(a,s.act)
     end
     -- 放主人正在放的招 / 动作（动作序号变了才放）。12-25 从 mobApply 拆出来：位置包一到，下一帧就放，不等 0.1 秒一拍
@@ -1495,10 +1615,11 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
         if s.act==nil then return false end      -- 动作名还没收到（可靠通道晚一点）：下一包再看
         local first=h.appliedSeq==nil
         h.appliedSeq=s.actSeq
+        if s.act:find("/MetaHumanLipsync/",1,true) then return false end      -- 旧版主人会把说话口型当动作发来：别拿全身去播
         if first and (s.age or 0)>E.F2.LATE then return false end      -- 刚看见它、招已经放了一半：不从头补
         -- 12-25 双开：雷铳鬼差一个技能分 起手 / 循环 / 收尾 三段，每换一段替身就把整个技能从头放一遍。同一个技能替身还在放 = 让它自己走到那一段
         -- 两段之间有 0.2 秒没动作（act 空）：也算还在这个技能里，先别切、别忘了在放哪个
-        if h.castAbil and (s.act=="" or s.abil==h.castAbil) and mobAbility(a)==h.castAbil then
+        if h.castAbil and (s.act=="" or s.abil==h.castAbil) and abilOn(a,h.castAbil) then
             -- 骑兵的"骑马"是一直开着的技能，等不来下一段：等过一次没等到，以后直接放那个动作
             if h.noSeg==h.castAbil then h.seg=nil; return playAct(a,s.act) end
             h.seg={act=s.act,at=os.clock(),ck=os.clock()}
@@ -1517,12 +1638,17 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
         g.ck=t
         local okM,m=pcall(function() return a:GetCurrentMontage() end)
         local playing=okM and valid(m)
+        if g.chk then
+            h.seg=nil
+            if abilOn(a,h.castAbil) or (playing and G.pathOf(m)~=g.m0) then return end
+            return playAct(a,g.act)
+        end
         if g.act=="" then
             if not playing then h.seg=nil elseif t-g.at>=E.CUT_WAIT then h.seg=nil; return playAct(a,"") end
             return
         end
         if playing and G.pathOf(m)==g.act then h.seg=nil; return end
-        if mobAbility(a)~=h.castAbil then
+        if not abilOn(a,h.castAbil) then
             h.seg=nil
             if g.act==h.castAct then return castNow(a,{act=g.act,abil=h.castAbil},h) end
             return playAct(a,g.act)

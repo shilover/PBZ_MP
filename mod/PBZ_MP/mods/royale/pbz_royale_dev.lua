@@ -646,6 +646,7 @@ function ROY.makeMobSync(engine)
             local okL, v = pcall(function() return p1:K2_GetActorLocation() end)
             return okL and v or nil
         end,
+        dispName = function(n) return ROY.dispName and ROY.dispName(n) or n end,
         onKill = function(info) return ROY.onMobKill(info) end,
         onBossDown = function(info) if ROY.CORPSE and ROY.CORPSE.bossDown then ROY.CORPSE.bossDown(info) end end,      -- 12-23 挑战：兵器 +1 / +2
     })

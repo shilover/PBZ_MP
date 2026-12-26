@@ -1560,7 +1560,10 @@ SK.inFight = P__.inFight or function() return false end
 
 -- ---------------------------------------------------------------- 手柄（base_gamepad.lua）
 -- 轮盘：一个圆，中间一个圆按钮（A），外圈上下左右四瓣各一件事。按键由 PAD 读，这里只画（鼠标也能点）
-local WHL = { x = 800, y = 590, R = 226, ri = 88, rc = 78 }      -- 外圈半径 / 花瓣内沿 / 中间按钮半径
+-- 图全是游戏自带的：水墨底、毛笔圈、刻印图标。还没载入 / 没有那张图时只剩圆和字，照样能用
+local WHL = { x = 800, y = 590, R = 226, ri = 88, rc = 78,      -- 外圈半径 / 花瓣内沿 / 中间按钮半径
+              ink = U .. "Material/Texture/InkPoint_1", brush = U .. "InGame/Bell/T_Loading", glow = U .. "AbilityWidget/Texture/T_AbilityNodeHoverGlow",
+              UP = "ranked", RIGHT = CH .. "T_UI_Reading_Selected", DOWN = "royale", bell = U .. "InGame/Map/Texture/T_Bell_W", arena = "hun" }
 local function wheelCard()
     local l = PAD.labels()
     local cx, cy, R, ri, rc = WHL.x, WHL.y, WHL.R, WHL.ri, WHL.rc
@@ -1576,42 +1579,58 @@ local function wheelCard()
         elseif d >= ri and d <= R then on = math.abs(dx) > math.abs(dy) and (dx > 0 and "RIGHT" or "LEFT") or (dy > 0 and "DOWN" or "UP") end
         if on and not act[on] then on = nil end
     end
-    K.disc(cx, cy, R, C("0a0909", 0.86), LINE, 2)
+    -- 底：一团墨（墨迹不在贴图正中，按量出来的位置对齐圆心），上面压两道细圈
+    local ink = img(WHL.ink, cx - 0.483 * 760, cy - 0.492 * 760, 760, 760, C("ffffff", 0.8))
+    K.disc(cx, cy, R, C("0a0909", ink and 0.45 or 0.8), C("c09450", 0.85), 2)
+    K.disc(cx, cy, R - 8, C("0a0909", 0.25), C("c09450", 0.28), 1)
     local q = math.sqrt(0.5)
     for _, s in ipairs({ { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } }) do
-        K.line(cx + s[1] * ri * q, cy + s[2] * ri * q, cx + s[1] * (R - 2) * q, cy + s[2] * (R - 2) * q, 2, C("c09450", 0.55))
+        local function cut(a, b, c) K.line(cx + s[1] * a * q, cy + s[2] * a * q, cx + s[1] * b * q, cy + s[2] * b * q, 1.5, c) end
+        cut(ri + 20, R - 10, C("c09450", 0.3)); cut(ri + 42, R - 32, C("c09450", 0.5))      -- 两头淡、中间亮
+        K.disc(cx + s[1] * R * q, cy + s[2] * R * q, 3.5, LINE)
     end
-    -- 一瓣：按键圆点在上、字在下；下面那瓣反过来（字靠里、圆点靠外）
-    local function petal(k, key, x, y, w, flip)
+    -- 一瓣：图标靠外、字靠里（左右两瓣图标在上），方向箭头压在外圈上。(dx, dy) = 朝哪边
+    local function petal(k, dx, dy, w, pic)
         local label = l[k]
         if not label then return end
+        local lit, sz = on == k, 58
+        local c = lit and GOLD or PAPER
         local ls = K.wrap(label, 20, w, 2)
-        local h, lit = #ls * 25, on == k
-        local top = y - (h + 38) / 2
-        local ky, ty = flip and top + h + 23 or top + 15, flip and top + 12 or top + 38 + 12
-        K.disc(x, ky, 15, lit and GOLD or PAPER)
-        K.text(key, x - 15, ky, 30, 18, INK, 1)
-        for i, s in ipairs(ls) do text(s, x - w / 2, ty + (i - 1) * 25, w, 20, lit and GOLD or PAPER, 1) end
+        local h = sz + 6 + #ls * 24
+        local x, top = cx + dx * 162, cy + dy * 158 - h / 2
+        local iy, ty = top, top + sz + 6 + 12
+        if dy > 0 then iy, ty = top + #ls * 24 + 6, top + 12 end
+        if lit then img(WHL.glow, x - 85, iy + sz / 2 - 85, 170, 170, C("d8b46a", 0.45)) end
+        img(pic, x - sz / 2, iy, sz, sz, lit and GOLD or C("ddd8cc", 0.92))
+        for i, s in ipairs(ls) do text(s, x - w / 2, ty + (i - 1) * 24, w, 20, c, 1) end
+        local ax, ay = cx + dx * R, cy + dy * R
+        K.disc(ax, ay, 14, C("15110d"), lit and GOLD or LINE, 2)
+        local tx, ty2 = ax + dx * 5, ay + dy * 5
+        for _, s in ipairs({ 1, -1 }) do K.line(tx, ty2, tx - dx * 9 + dy * 8 * s, ty2 - dy * 9 + dx * 8 * s, 2.5, lit and GOLD or PAPER) end
     end
-    local mid = (R + ri) / 2
-    petal("UP", "↑", cx, cy - mid, 220)
-    petal("DOWN", "↓", cx, cy + mid, 220, true)
-    petal("LEFT", "←", cx - mid, cy, 118)
-    petal("RIGHT", "→", cx + mid, cy, 118)
-    -- 中间：按住时红色从圆心往外长满
-    K.disc(cx, cy, rc, C("15110d", 0.96), (on == "A" or act.A) and LINE or HAIR, on == "A" and 4 or 3)
-    if l.prog and l.prog > 0 then K.disc(cx, cy, math.max(8, (rc - 4) * l.prog), C("a02a1c", 0.85)) end
-    K.disc(cx, cy - 32, 17, act.A and PAPER or DIM)
+    petal("UP", 0, -1, 200, WHL.UP)
+    petal("DOWN", 0, 1, 200, WHL.DOWN)
+    petal("LEFT", -1, 0, 112, BASEHOOK.ask("pad.left", false) and WHL.bell or WHL.arena)
+    petal("RIGHT", 1, 0, 112, WHL.RIGHT)
+    -- 中间：毛笔圈里一个圆按钮；按住时红色从圆心往外长满
+    if on == "A" then img(WHL.glow, cx - 165, cy - 165, 330, 330, C("d8b46a", 0.4)) end
+    local ring = act.A and (l.hold and RED or on == "A" and GOLD or C("d8b06a")) or C("8a8478", 0.7)
+    local pen = img(WHL.brush, cx - 98, cy - 98, 196, 196, ring)
+    K.disc(cx, cy, rc, C("15110d", 0.97), not pen and ring or nil, 3)
+    if l.prog and l.prog > 0 then K.disc(cx, cy, math.max(8, (rc - 2) * l.prog), C("a02a1c", 0.9)) end
+    K.disc(cx, cy - 32, 17, act.A and GOLD or DIM)
     K.text("A", cx - 17, cy - 32, 34, 20, INK, 1)
     local main, sub = l.A:match("^(.-)%s*（(.-)）$")
     if not main then main, sub = l.A:match("^(.-)%s*%((.-)%)$") end
     local ls = sub and { main, sub } or K.wrap(l.A, 20, 128, 2)
     for i, s in ipairs(ls) do
         local small = sub and i == 2
-        text(s, cx - 66, cy + (#ls == 1 and 14 or 8) + (i - 1) * 25, 132, small and 16 or 20, not act.A and DIM or (l.prog or 0) > 0 and PAPER or l.hold and RED or GOLD, 1)
+        text(s, cx - 66, cy + (#ls == 1 and 14 or 8) + (i - 1) * 25, 132, small and 16 or 20, not act.A and MUTE or (l.prog or 0) > 0 and PAPER or l.hold and RED or GOLD, 1)
     end
     if click and on then doit(act[on], l[on]) end
-    text(T("B 收起", "B  Close"), cx - 100, cy + R + 22, 200, 16, MUTE, 1)
+    K.disc(cx - 26, cy + R + 34, 12, C("15110d"), LINE, 2)
+    K.text("B", cx - 38, cy + R + 34, 24, 15, PAPER, 1)
+    text(T("收起", "Close"), cx - 8, cy + R + 34, 100, 17, PAPER)
 end
 -- 面板里除了方向 / A 以外的键。放在这一拍画完之后：页签 / 返回 / 翻页用的就是刚画出来的那些
 local function padKey(k, v, lb, page, inRoom, fight)

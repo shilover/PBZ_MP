@@ -107,6 +107,7 @@ local function send(op, data)
 end
 MOBS = d.mkMobs({
     G = G, R = R, out = out, now = now, engine = function() return ROY.engineOf() end,
+    recName = function(r) return TW.recName(r) end,
     onLoad = function(rec, ms) if ROY.noteBossLoad then ROY.noteBossLoad(rec, ms) end end,
     isHost = isHost, myPid = myPid, others = others, watched = watched, send = send, isSendFrame = mp.isSendFrame,
     poseKey = function() return tostring(rule().mid or 0) end,
@@ -695,11 +696,14 @@ function TW.tick()      -- 1 秒一次，不管在不在对局里
         TW.stale = nil
         if TW.enterMid ~= rule().mid then TW.enterMid, TW.enterN, TW.enterAt, TW.gaveUp, TW.inSave = rule().mid, 0, now(), nil, false end
         if mine() and rule().my ~= 2 and not S.inRoyale() and not S.busy and not S.post and not S.lwait and not TW.inSave and not (mp.traveling and mp.traveling()) then
-            if TW.enterN >= TW.ENTER_TRIES and now() - (TW.enterAt or 0) >= TW.ENTER_SEC then
+            local no, noSub
+            if S.blocked then no, noSub = S.blocked() end      -- 六十六天存档：再试也切不进去（§561）
+            if no or TW.enterN >= TW.ENTER_TRIES and now() - (TW.enterAt or 0) >= TW.ENTER_SEC then
                 if not TW.gaveUp and st == "fight" then
                     TW.gaveUp = true
-                    out("!! 登楼：试了 %d 次都没切到临时存档，这局不打了", TW.enterN)
-                    say(T("未能切换至临时存档，本局取消", "COULD NOT SWITCH TO THE TEMPORARY SAVE"), T("原进度未受影响", "Your progress is untouched"), 6.0)
+                    if no then out("登楼：六十六天存档，不切换，这局不打了")
+                    else out("!! 登楼：试了 %d 次都没切到临时存档，这局不打了", TW.enterN) end
+                    say(no or T("未能切换至临时存档，本局取消", "COULD NOT SWITCH TO THE TEMPORARY SAVE"), noSub or T("原进度未受影响", "Your progress is untouched"), 6.0)
                     if mp.setSelfOut then mp.setSelfOut("切不了存档") end
                     TW.onSurrender()
                 end
@@ -1304,6 +1308,7 @@ function TW.parseTag(x)
 end
 local function roomCfg(key, ok) return { key, get = function() return TW.cfg[key] end, set = function(v) v = ok(v); if v ~= nil then TW.cfg[key] = v end end } end
 TW.hooks = {
+    noReady = function() if ROY.SAVE and ROY.SAVE.blocked then return ROY.SAVE.blocked() end end,      -- §561 六十六天存档
     -- 换房主时沿用的设置（pbz_multi_core.lua 开头 roomCfg）。自定义关卡的内容在原房主电脑上，接任的人要自己再选
     roomCfg = {
         roomCfg("variant", function(v) return VAR[v] and v or nil end),

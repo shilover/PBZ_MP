@@ -59,7 +59,22 @@ function M.begin(plan, mul, alive)
     out("登楼（怪）：第 %d 层，%d 只，等级 %d，血 ×%.2f%s%s%s，同时最多 %d 只", M.floor, #M.defs, M.level, M.mul, M.bossMul ~= 1 and string.format("（Boss 再 ×%.2f）", M.bossMul) or "",
         M.tough ~= 1 and string.format("（束缚再 ×%.2f）", M.tough) or "", M.ease ~= 1 and string.format("（难度再 ×%.2f）", M.ease) or "", alive)
 end
+-- 队友 / 观众那台的 Boss 血条（基础包 MOBBAR，§558；老基础包没有 = 没血条）。房主那台是真怪，游戏自己会显示
+local barErr
+local function barStep(d, tn)
+    local B = rawget(_G, "MOBBAR")
+    if not B or d.role ~= "rep" or d.kind ~= "boss" and d.kind ~= "comp" then return end
+    d.bar = d.bar or {}
+    local ok, err = pcall(B.step, d.bar, d.a, tn, d.frac, tostring(d.rec.name), o.recName and o.recName(d.rec) or nil)
+    if not ok and not barErr then barErr = true; out("!! 登楼（怪）：替身血条出错：%s", tostring(err)) end
+end
+local function barOff(d)
+    local B = rawget(_G, "MOBBAR")
+    if B and d.bar then pcall(B.off, d.bar, d.a and same(d) and d.a or nil) end
+    d.bar = nil
+end
 local function drop(d)
+    barOff(d)
     if d.a and same(d) then pcall(function() E().destroyMob(d.a) end) end
     d.a, d.full, d.leveled, d.h = nil, nil, nil, nil
 end
@@ -173,7 +188,7 @@ local function place(d, pos, yaw, replica)
     d.a, d.full, d.at, d.role = a, full(a), now(), replica and "rep" or "own"
     d.h, d.leveled, d.grounded, d.fought, d.want, d.hp, d.sample, d.wire = { actor = a }, nil, nil, nil, nil, nil, nil, nil
     d.mount, d.rideEnd, d.rideOk, d.stSeen, d.mgAt = nil, nil, nil, nil, nil
-    d.homed, d.home, d.strayAt, d.strayFrac = nil, nil, nil, nil
+    d.homed, d.home, d.strayAt, d.strayFrac, d.bar = nil, nil, nil, nil, nil
     if (tonumber(ms) or 0) > 100 then out("登楼（怪）：%s 现读蓝图 %.0f 毫秒（没提前读到）", tostring(d.rec.name), ms) end
     return true
 end
@@ -236,6 +251,7 @@ end
 
 -- ---------------------------------------------------------------- 伤害 / 死亡
 local function die(d, who)      -- 本机这只走死亡动作
+    barOff(d)
     if d.a and same(d) then
         local l = loc(d.a)
         if l then d.px, d.py = l.X, l.Y end
@@ -291,7 +307,8 @@ local function hpCheck(d, host)
         if d.state == "dead" or not d.a then return end
     end
     local want = math.max(floor + 0.5, d.frac * d.maxHp)
-    if math.abs(hp - want) > math.max(1, d.maxHp * 0.0005) then setAttr(d.a, "Health", want); hp = attr(d.a, "Health") or want end
+    -- 停在锁血下限（满血的 1%）上的一定要抬起来：剩的血比下限还少时只差 1 点，落在容差里不补 → 之后谁打都看不出掉血，永远打不死（12-26 第 38 层铁面）
+    if hp <= floor or math.abs(hp - want) > math.max(1, d.maxHp * 0.0005) then setAttr(d.a, "Health", want); hp = attr(d.a, "Health") or want end
     d.hp = hp
 end
 
@@ -632,7 +649,7 @@ function M.step(tn)
                 else
                     holdStats(d)
                     hpCheck(d, host)
-                    if d.a then immuneStep(d, tn) end
+                    if d.a then immuneStep(d, tn); barStep(d, tn) end
                 end
             end
             if d.a and d.state == "live" and d.role == "own" then

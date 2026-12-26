@@ -686,11 +686,14 @@ function H.tick()      -- 1 秒一次，不管在不在对局里
         H.stale = nil
         if H.enterMid ~= rule().mid then H.enterMid, H.enterN, H.enterAt, H.gaveUp, H.inSave = rule().mid, 0, now(), nil, false end
         if mine() and rule().my ~= 2 and not S.inRoyale() and not S.busy and not S.post and not S.lwait and not H.inSave and not (mp.traveling and mp.traveling()) then
-            if H.enterN >= H.ENTER_TRIES and now() - (H.enterAt or 0) >= H.ENTER_SEC then
+            local no, noSub
+            if S.blocked then no, noSub = S.blocked() end      -- 六十六天存档：再试也切不进去（§561）
+            if no or H.enterN >= H.ENTER_TRIES and now() - (H.enterAt or 0) >= H.ENTER_SEC then
                 if not H.gaveUp and st == "fight" then
                     H.gaveUp = true
-                    out("!! 躲猫猫：试了 %d 次都没切到临时存档，这场不打了", H.enterN)
-                    say(T("无法切换至临时存档，已退出本场", "COULD NOT SWITCH TO THE TEMPORARY SAVE"), T("进度未受影响", "Your progress is untouched"), 6.0)
+                    if no then out("躲猫猫：六十六天存档，不切换，这场不打了")
+                    else out("!! 躲猫猫：试了 %d 次都没切到临时存档，这场不打了", H.enterN) end
+                    say(no or T("无法切换至临时存档，已退出本场", "COULD NOT SWITCH TO THE TEMPORARY SAVE"), noSub or T("进度未受影响", "Your progress is untouched"), 6.0)
                     if mp.setSelfOut then mp.setSelfOut("切不了存档") end
                     H.onSurrender()
                 end
@@ -1149,6 +1152,7 @@ function H.rulesItems(items)
 end
 local function oneOf(key, list) return { key, get = function() return H.cfg[key] end, set = function(v) for _, x in ipairs(list) do if tostring(x) == v then H.cfg[key] = x end end end } end
 H.hooks = {
+    noReady = function() if ROY.SAVE and ROY.SAVE.blocked then return ROY.SAVE.blocked() end end,      -- §561 六十六天存档
     -- 换房主时沿用的设置（pbz_multi_core.lua 开头 roomCfg）
     roomCfg = {
         oneOf("kind", R.KIND_LIST), oneOf("laps", LAPS), oneOf("seekers", { 0, 1, 2, 3, 4 }), oneOf("seek", SEEKS),

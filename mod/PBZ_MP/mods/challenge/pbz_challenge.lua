@@ -11,6 +11,7 @@ local M = {
 M.MODES = {
     { "duel", "1v1 对决", "1v1 Duel", "pvp", 2, 12, 2, room = "duel" }, { "ranked", "武林盟主", "Ranked", "pvp", 2, 2, 2, room = "duel" },
     { "elim", "单局淘汰", "Elimination", "pvp", 2, 12, 4, room = "elim" }, { "score", "积分赛", "Score Attack", "pvp", 2, 12, 4, room = "score" },
+    { "hunt", "躲猫猫", "Hide and Seek", "pvp", 2, 12, 4, room = "prophunt" },
     { "royale66", "六十六天", "Wulin 66 Days", "pve", 2, 12, 4, room = "royale", sub = "d66" }, { "royalechal", "里武林挑战", "Wulin Challenge", "pve", 2, 2, 2, room = "royale", sub = "chal" },
     { "royale", "里武林收集", "Wulin Collect", "pve", 2, 12, 4, room = "royale", sub = "col" }, { "tower", "登楼", "Tower", "pve", 2, 2, 2, room = "tower", sub = "chal" },
     { "bossrush", "Boss Rush", "Boss Rush", "pve", 2, 2, 2, room = "tower", sub = "rush" },
@@ -186,7 +187,8 @@ local function autoFill(lb)
 end
 function M.hostFor(p)
     local m, mp = BYID[p.mode], o.mp()
-    if not (m and mp) then return end
+    if not mp then return end
+    if not m then flash(T("当前版本没有该玩法，请更新模组", "Update the mod to host this mode")); return end
     if o.lobby().mode ~= "server" then o.cmd("mode", "mode=server\n") end
     if p.mode == "ranked" then
         if NETUI.rankHost then M.hosting = { pid = p.pid, at = now() }; NETUI.rankHost() else flash(T("武林盟主未启用", "Ranked is not enabled")) end

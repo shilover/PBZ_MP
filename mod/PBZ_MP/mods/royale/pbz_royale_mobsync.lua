@@ -291,12 +291,39 @@ local function stashSweep(all)
         if all or not d or d.dead or now_ - s.at >= MS.STASH_SEC or not alive(s.a) then stashDestroy(id) end
     end
 end
+-- 12-26 §558 别人当主人的 Boss 在我这台是停了 AI 的替身，从不进战斗，游戏不会给它出血条 → 基础包 MOBBAR 替它注册（老基础包没有 = 没血条）。
+-- BAR_R 内出、BAR_OFF_R 外收（用户：40 米内）；我当主人的那只是真怪，游戏自己会显示。me = 我的位置（观战 = 镜头）
+MS.BAR_R, MS.BAR_OFF_R = 4000.0, 5000.0
+local function barOff(l)
+    local B = rawget(_G, "MOBBAR")
+    if B and l.bar then pcall(B.off, l.bar, alive(l.a) and MS.sameActor(l.a, l.fname) and l.a or nil) end
+    l.bar = nil
+end
+function MS.barStep(tn, me)
+    local B = rawget(_G, "MOBBAR")
+    if not B then return end
+    for id, l in pairs(BOX__.locals) do
+        local d = BOX__.defs[id]
+        if l.h and l.role == "rep" and l.scaled and d and not d.dead and alive(l.a) then
+            local at = l.pos or d
+            local r = l.bar and MS.BAR_OFF_R or MS.BAR_R
+            if (at.x - me.X) ^ 2 + (at.y - me.Y) ^ 2 > r ^ 2 then
+                if l.bar then barOff(l) end
+            else
+                l.bar = l.bar or {}
+                local ok, err = pcall(B.step, l.bar, l.a, tn, d.frac / MS.FRAC, nameOf(d), env.dispName and env.dispName(nameOf(d)) or nil)
+                if not ok and not MS.barErr then MS.barErr = true; log("!! 庞镇生存（怪物）：替身血条出错：%s", tostring(err)) end
+            end
+        end
+    end
+end
 -- park：Boss 走远 / 脱战 / 换角色时藏进引擎的实例池（不销毁，下次同一种直接拿，12-01 卡顿）；小怪藏进 stash（STASH_SEC 秒）；死了 / 对局结束照旧销毁
 local function dropLocal(id, retire, park)
     local l = BOX__.locals[id]
     if not l then return end
     if l.addr then BOX__.byAddr[l.addr] = nil end
     BOX__.locals[id] = nil
+    if l.bar then barOff(l) end
     if l.follow and env.engine.followEnd then pcall(env.engine.followEnd, l.a, l) end      -- 12-23 替身每帧跟着走的：先把根运动还回去再藏 / 判死
     if l.h and env.bossEngine then      -- Boss：引擎句柄（占用表 / 锁血 GE 由它清）
         if retire and env.bossEngine.die and l.a and alive(l.a) then      -- 12-23：先走游戏自己的死法，尸体和小怪一样过 CORPSE_SEC 秒收

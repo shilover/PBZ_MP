@@ -85,6 +85,7 @@ end
 --   poseWire(tn) / poseRecv(谁, 包, tn)  往状态包里加几行"键=值\n" / 收到带 mbv= 的状态包（可丢、约 30 次/秒，只放丢了没关系的）
 --   roomCfg      房主在面板里选的设置 { { 名字, get = function() 现在的值 end, set = function(字符串) end }, … }（值只能是字母数字；set 要自己校验，
 --                不合法就不动）：房主对局外随状态包发 mpmc=，换房主时接任的人照原房主的来，离开房间还原自己的（MP.adoptModeCfg）
+--   noReady()    我这台现在不能准备（如存档不支持）：返回提示的标题、小字；能准备 = nil。只问这间房的玩法
 --   busy()       对局结束后还在收尾（里武林等庞镇存档落盘、读回真实存档）：返回提示文字 = 这时不能准备 / 开局（MODEX.busy）
 -- any = true：不管这一局开没开（开局快照、还原时这局可能还没 / 已经不算"在打"）
 function MP.fixedRuleTitle()     -- 现在这间房的玩法规则是固定的 → 玩法名（通用对局规则页写明不受影响）；不是 = nil
@@ -128,6 +129,14 @@ function MODEX.busy()
     return nil
 end
 MP.modeBusy = MODEX.busy
+function MODEX.noReady()
+    local x = MODEX.defs[MP.roomMode and MP.roomMode() or ""]
+    local f = x and type(x.hooks) == "table" and x.hooks.noReady or nil
+    if type(f) ~= "function" then return nil end
+    local okn, title, sub = pcall(f)
+    if okn and title then return tostring(title), sub and tostring(sub) or "" end
+    return nil
+end
 function MODEX.each(fname, ...)     -- 每个扩展玩法都通知一遍（各自判断是不是自己的局）
     for _, x in ipairs(MODEX.list) do
         if type(x[fname]) == "function" then

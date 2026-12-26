@@ -1,6 +1,7 @@
 -- base_room.lua —— 12-08 §522（docs/SHARED_BASE_1208.md 包 3）：替身 / 房间辅助，多人 / 观战 / 对决各写一份的合成一份，放基础包（全局表，主代码块的 local 已满）：
 --   PUPPOOL   —— 3a 替身池（生成 / 复用、藏起、阵营；引擎那几步在适配层 G.pupSpawn …）+ 3h 记"最后一次生成替身的时刻"（饰品去重时间窗，任何玩法生成都算）
 --   BARCLAIM  —— 3c Boss 血条认领：注册（2 秒一次）、两条认领到同一个控件时谁让、第二条等第一条认领好再注册
+--   MOBBAR    —— 12-26 §558 怪物替身的 Boss 血条（别人那台跑真怪、这台只有停了 AI 的替身时用）
 --   OHTAG     —— 3d 头顶名字 / 血条：建（建不起来隔几秒再试）、只在数变了（或隔一阵强制）时写、每帧投到头顶
 --   ROOMKEEP  —— 3e 替身低血补满、"多久没包算藏 / 算走了"（阈值各调用方传自己的）
 --   PRESS2 / FOLLOWHOST —— 3f "连按两次 F1"、跟到房主那里（在哪、离远没有、隔几秒提醒一次）
@@ -73,6 +74,121 @@ function BARCLAIM.gate(bosses, i, tn, wait)
     if b.barReg then return true end
     first.barWaitAt = first.barWaitAt or tn
     return tn - first.barWaitAt >= (wait or BARCLAIM.WAIT_FIRST)
+end
+
+-- ---------------------------------------------------------------- §558 怪物替身的 Boss 血条
+-- 游戏的 HUD 只在 Boss 进战斗时（GameplayEvent.InCombat.BossCombat）自己注册血条；替身停了 AI、从不进战斗 → 这台一直没有血条。
+-- 这里替它注册。§558.1（12-26 实测）给替身注册出来的血条 Character 是空的（和 1v1 替身那条一样）：不能只认"绑着这只怪"的，
+-- 名字、杀气也不会自己来 → 认空的那条，血量 / 名字 / 杀气都由这里写。几只一起上时一次只等一条，免得认串。
+-- h = 调用方给这只怪的一张空表（换一只怪就换一张）；frac = 0–1；label = 日志里的名字；name = 血条上写的名字（不给 = label）
+MOBBAR = { CHECK = 1.0, WAIT = 0.3, RETRY = 2.0, TRIES = 5, SH_SEC = 0.2, held = setmetatable({}, { __mode = "k" }), lent = {}, turn = nil, turnEnd = -1e9 }
+local rawBarOf, rawSweep, rawHide = G.bossBarOf, G.bossBarSweep, G.bossBarHide
+local function heldBars(t)
+    for h, bar in pairs(MOBBAR.held) do if h.bar and valid(bar) then t[#t + 1] = bar end end
+    return t
+end
+-- 对手 / 观战那几处也认空血条、还会把没人认领的空血条收起来：把怪的血条从他们那边除开；他们认走的空血条也记下，怪这边不碰
+local function withHeld(list)
+    local t = {}
+    if type(list) == "table" and not valid(list) then for _, x in pairs(list) do t[#t + 1] = x end elseif list ~= nil then t[1] = list end
+    return heldBars(t)
+end
+if rawBarOf then
+    G.bossBarOf = function(actor, blank, skip)
+        if not blank then return rawBarOf(actor, blank, skip) end
+        if next(MOBBAR.held) then skip = withHeld(skip) end
+        local bar = rawBarOf(actor, blank, skip)
+        if bar then MOBBAR.lent[tostring(G.pathOf(bar))] = { bar = bar, a = actor } end
+        return bar
+    end
+end
+if rawSweep then
+    G.bossBarSweep = function(hud, keep)
+        if next(MOBBAR.held) then keep = withHeld(keep) end
+        return rawSweep(hud, keep)
+    end
+end
+if rawHide then
+    G.bossBarHide = function(actor, hud)
+        for k, x in pairs(MOBBAR.lent) do if not valid(x.a) or G.sameObj(x.a, actor) then MOBBAR.lent[k] = nil end end
+        return rawHide(actor, hud)
+    end
+end
+local function letGo(h)
+    h.bar = nil
+    MOBBAR.held[h] = nil
+end
+-- 自己刚注册的那条（空的）。last = 最后一次了，别人记着的也不让了（可能是早就不用的）
+local function blankBar(a, last)
+    local skip = heldBars({})
+    if not last then for _, x in pairs(MOBBAR.lent) do if valid(x.bar) and valid(x.a) then skip[#skip + 1] = x.bar end end end
+    return rawBarOf(a, true, skip)
+end
+function MOBBAR.step(h, a, tn, frac, label, name)
+    if tn >= (h.checkAt or -1e9) then
+        h.checkAt = tn + MOBBAR.CHECK
+        local hud = G.hudLayout()
+        if not hud then return false end
+        if h.hud and not G.sameObj(hud, h.hud) then      -- 换了 HUD：旧的撤掉，在新的上重来
+            G.bossBarHide(a, h.hud)
+            letGo(h)
+            h.hud, h.tryAt, h.tries = nil, nil, 0
+        end
+        h.tries = h.tries or 0
+        if h.bar then
+            local c = G.bossBarChar(h.bar)
+            if c and not G.sameObj(c, a) then letGo(h); h.tryAt = nil      -- 后来绑上了别的怪：自己那条还在，重新找
+            elseif h.tries < MOBBAR.TRIES and not G.bossBarListed(h.bar) then letGo(h); h.tryAt, h.lost = nil, true
+            else h.own, h.hp, h.sh, h.named = c ~= nil, nil, nil, nil end      -- 每秒整个重写一次：控件初始化晚了会把写过的盖掉
+        end
+        if not h.bar then
+            local b = not h.lost and rawBarOf(a) or nil      -- 游戏自己注册过的也直接用
+            local bound = b ~= nil
+            if not b and MOBBAR.turn == h and not h.lost then b = blankBar(a, h.tries >= MOBBAR.TRIES) end
+            if b then
+                h.bar, h.own, h.hud, h.hp, h.sh, h.shAt, h.named = b, bound, hud, nil, nil, nil, nil
+                MOBBAR.held[h] = b
+                if MOBBAR.turn == h then MOBBAR.turn = nil end
+                out("怪物替身血条：%s 有了（注册 %d 次%s）", label, h.tries, bound and "" or "，没绑怪，由模组写")
+            elseif h.tries < MOBBAR.TRIES then
+                h.checkAt = tn + MOBBAR.WAIT
+                if tn >= (h.tryAt or -1e9) and (MOBBAR.turn == nil or MOBBAR.turn == h or tn >= MOBBAR.turnEnd) then
+                    MOBBAR.turn, MOBBAR.turnEnd = h, tn + MOBBAR.RETRY + MOBBAR.WAIT * 2
+                    h.tryAt, h.tries, h.lost = tn + MOBBAR.RETRY, h.tries + 1, nil
+                    G.bossBarHide(a, hud)
+                    local ok, err = G.bossBarShow(a)
+                    h.hud = hud
+                    if not ok then out("!! 怪物替身血条：%s 注册失败：%s", label, tostring(err)) end
+                end
+            elseif not h.gaveUp then
+                h.gaveUp = true
+                if MOBBAR.turn == h then MOBBAR.turn = nil end
+                out("!! 怪物替身血条：%s 注册了 %d 次都找不到控件", label, h.tries)
+                for _, l in ipairs(G.bossBarDiag(a)) do out("  %s", l) end
+            end
+        end
+    end
+    if not h.bar then return false end
+    local v
+    if not h.hp or math.abs(frac - h.hp) > 0.0005 then h.hp = frac; v = { hp = frac } end
+    if not h.own then
+        if not h.named then h.named = true; v = v or {}; v.name = name or label end
+        if tn >= (h.shAt or -1e9) then      -- 杀气没有同步，用这台替身自己的
+            h.shAt = tn + MOBBAR.SH_SEC
+            local sc, sm = tonumber((G.attrOf(a, "Shachi"))), tonumber((G.attrOf(a, "Shachi_Max")))
+            local p = sc and sm and sm > 0 and math.max(0, math.min(1, sc / sm)) or nil
+            if p and (not h.sh or math.abs(p - h.sh) > 0.005) then h.sh = p; v = v or {}; v.sh = p end
+        end
+    end
+    if v then G.bossBarSet(h.bar, v) end
+    return true
+end
+-- 怪死了 / 收掉之前调；a 不在了给 nil（只放掉认领，控件由游戏收）
+function MOBBAR.off(h, a)
+    if not h then return end
+    if h.hud and a then G.bossBarHide(a, h.hud) end
+    if MOBBAR.turn == h then MOBBAR.turn = nil end
+    letGo(h)
 end
 
 -- ---------------------------------------------------------------- 3d 头顶名字 / 血条

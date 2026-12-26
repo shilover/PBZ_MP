@@ -417,8 +417,11 @@ local function hpCheck(id, l, d)
             hp = l.hp
         end
     end
-    local shared = d.frac / MS.FRAC * mx
-    if hp > shared + 1 and shared >= 1 then putHp(l, shared); hp = shared end
+    -- 对齐的目标不能低于锁血下限（满血的 1%）：写不下去、记的却是低的那个数 → 之后谁打都看不出掉血，永远打不死（12-26，登楼先碰到）
+    local floor = env.attrOf(l.a, "Health_Min") or 0
+    local shared = math.max(d.frac / MS.FRAC * mx, floor + 1)
+    if hp > shared + 1 then putHp(l, shared); hp = shared
+    elseif floor > 0 and hp <= floor + 0.5 then putHp(l, floor + 1); hp = floor + 1 end
     l.hp = hp
 end
 local function nameIdx(path)
@@ -1315,6 +1318,7 @@ function MS.step(tn, o)
         local c2 = os.clock()
         BOX__.spawnedThisStep = false
         replicas(me)
+        MS.barStep(tn, me)
         local c3 = os.clock()
         note("·怪·扫描生成", (c1 - c0) * 1000); note("·怪·采样", (c2 - c1) * 1000); note("·怪·替身", (c3 - c2) * 1000)
         BOX__.perf.scan, BOX__.perf.sample, BOX__.perf.rep = BOX__.perf.scan + (c1 - c0) * 1000, BOX__.perf.sample + (c2 - c1) * 1000, BOX__.perf.rep + (c3 - c2) * 1000
