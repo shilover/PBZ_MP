@@ -113,6 +113,33 @@ function R.mobs(n)
 end
 -- Boss 记录补成引擎 / 旧代码要的样子：cls（按类找）、spawner（这局去重用，没有原出生点就用 id）
 R.COMPANION_MAX = 3
+-- 随从（12-27 用户：小雪出场带着一批怪，"也算成小雪boss内的东西一起出来"）。原版由她的 GA_SummonPassive_XiaoXue 召 7 种疯妇各一只
+-- （…_ForXiaoXue 那几份和她共用一条血，模组里没见她召出来过），这里用同样 7 种的普通版本，跟她一起刷。
+-- 记录的 escort = 全部（登楼用，pbz_tower_rules.lua addEscort）；里武林一个 Boss 只有 COMPANION_MAX 个同伴位置，带前 3 种。前面的更能打
+R.ESCORT = { BP_Monster_XiaoXue = { "BigKnife", "RongZhuang", "TwinHoe", "Dart", "Fuhuai", "Hoe", "Molotov" } }
+R.ESCORT_PRE = "BP_Monster_FemaleThug_"
+-- 大师兄（12-28 用户：一阶段还有一批小怪和他配合）：原版七星剑阵一阶段 = 他 + 6 个 HuaShan_White（二阶段是绝望剑意 + 红衣女剑客）。
+-- 轮流主攻走游戏自己的 MetaAI（AI 控制器那层），不靠关卡刷怪点。这种不在小怪名单里，写全
+R.ESCORT.BP_Monster_HuaShan_Blue = { n = 6, id = "BP_Monster_HuaShan_White", name = "七星弟子",
+    path = "/PBZCombatAsset/ActorData/Mobs/035_HuaShan/BP_Monster_HuaShan_White.BP_Monster_HuaShan_White_C", map = "ZhengDaoDaYing" }
+local function escortOf(id)
+    local e = R.ESCORT[id]
+    if not e then return nil end
+    local by, o = {}, {}
+    if e.path then      -- 同一种来几只
+        for i = 1, e.n do o[i] = { id = e.id, cls = e.id, name = e.name, path = e.path, map = e.map } end
+        return o
+    end
+    for t = 1, R.HELL do
+        local row = (TD.TIERS or {})[t] or {}
+        for _, f in ipairs({ "mobs", "elites" }) do for _, m in ipairs(row[f] or {}) do local c = shortCls(m.path); if c and not by[c] then by[c] = m end end end
+    end
+    for _, k in ipairs(e) do
+        local m = by[R.ESCORT_PRE .. k]
+        if m then o[#o + 1] = { id = R.ESCORT_PRE .. k, cls = R.ESCORT_PRE .. k, name = m.name, path = m.path, map = m.map } end
+    end
+    return #o > 0 and o or nil
+end
 local bossRec
 function bossRec(b, final)
     if type(b) ~= "table" or type(b.path) ~= "string" then return nil end
@@ -129,7 +156,15 @@ function bossRec(b, final)
             if r and #(comps or {}) < R.COMPANION_MAX then r.companion = true; r.companions = nil; comps = comps or {}; comps[#comps + 1] = r end
         end
     end
-    return { id = id, name = b.name or id, path = b.path, cls = b.cls or cls, spawner = b.spawner or id, map = b.map, world = b.world,
+    local esc = escortOf(id)
+    for _, c in ipairs(esc or {}) do
+        if #(comps or {}) < R.COMPANION_MAX then
+            local r = bossRec(c, false)
+            r.companion, r.escort = true, true
+            comps = comps or {}; comps[#comps + 1] = r
+        end
+    end
+    return { escort = esc, id = id, name = b.name or id, path = b.path, cls = b.cls or cls, spawner = b.spawner or id, map = b.map, world = b.world,
              kind = b.kind, final = final or nil, done_hp = dh, companions = comps }
 end
 -- 12-10 用户"66 天难度的 Boss 库改成全 Boss"：六十六天 = 一到三档的普通 Boss 合起来 + 湮灭 Boss 合起来（按 id 去重）；
@@ -161,21 +196,71 @@ R.HIDDEN = {
       path = "/PBZCombatAsset/ActorData/Mobs/076_ZuoShang_P2/BP_Monster_ZuoShang_P2.BP_Monster_ZuoShang_P2_C",
       cls = "BP_Monster_ZuoShang_P2", map = "ZhuLinGuWu", world = "PBZ_WP_ZhuLinGuWu", kind = "gate" },
 }
+-- 12-27 用户"把 2 阶段 boss 都放入守底""荒行子提到逆天里""（登楼和里武林）都改"：湮灭（守底）Boss 只留原版有二阶段的，没有二阶段的 7 只改当途中 Boss。
+-- 魔渊例外，留在逆天者湮灭：用户"虽然是单阶段，但是难度不比双阶段 boss 低"（1 级血 12000，守底里最高）
+-- { 归哪一档, 是不是湮灭 }。生成表 pbz_royale_tiers.lua 不动，在这里改；掉落按 Boss 认，跟着走。竹林左殇（紫冥剑只有他掉）仍是逆天者湮灭
+-- 名单下标经 M_BOSS 发出去，里武林两边都要新版
+R.BOSS_MOVE = {
+    BP_Monster_MoTian_LongZhu_01 = { 1, false }, BP_Monster_MoTian_LongZhu_03 = { 1, false }, BP_Monster_YuCong_FirstTime = { 1, false },
+    BP_Monster_Scavenger = { 2, false },
+    BP_Monster_MoTian_LongZhu_04 = { 3, false }, BP_Monster_MoTian_LongZhu_02 = { 3, false }, BP_Monster_MengHua = { 3, false },
+    BP_Monster_PowerMan = { 3, true }, BP_Monster_MBoss = { 3, true },
+    -- 12-27 用户"用断肠换"：风雪刀客游戏里读到 1 级血 12000（12-01 按表上的 8000 挪到破局者，挪错了），和断肠（9000）对换，都还是途中 Boss
+    BP_Monster_FengXueDaoKe = { 3, false }, BP_Monster_GuiChai_Cyan_ShuangYue = { 2, false },
+}
+-- 原版的二阶段：每个阶段都是单独的蓝图，一阶段死了要自己刷（docs/ROYALE_TIERS.md §4.1）。几条 = 几只一起上（玉琮，用户：后面三只是一个阶段的三 Boss）
+-- 登楼的守底层用（pbz_tower_rules.lua addGuard）；里武林只刷一阶段。名字取自游戏文本 BossName_*
+R.PHASE2 = {
+    BP_Monster_HookMan = { { id = "BP_Monster_HookMan_P2", name = "追命：六绝凶镰", en = "The Hunt, Sixfold Scythe", path = "/PBZCombatAsset/ActorData/Mobs/051_HookMan_P2/BP_Monster_HookMan_P2.BP_Monster_HookMan_P2_C", cls = "BP_Monster_HookMan_P2" } },
+    BP_Monster_ChiLian = { { id = "BP_Monster_ChiLian_P2", name = "白赤练：献祭之蛇", en = "Bai Chilian, the Sacrificial Serpent", path = "/PBZCombatAsset/ActorData/Mobs/065_ChiLian_P2/BP_Monster_ChiLian_P2.BP_Monster_ChiLian_P2_C", cls = "BP_Monster_ChiLian_P2" } },
+    BP_Monster_MuXiaoKui = { { id = "BP_Monster_MuXiaoKui_P2", name = "“组织”少主：沐小葵（二阶段）", en = "Mu Xiaokui, Young Mistress of the Order (Phase 2)", path = "/PBZCombatAsset/ActorData/Mobs/064_MuXiaoKui_P2/BP_Monster_MuXiaoKui_P2.BP_Monster_MuXiaoKui_P2_C", cls = "BP_Monster_MuXiaoKui_P2" } },
+    BP_Monster_GuiChai_Red = { { id = "BP_Monster_GuiChai_Red_P2", name = "火流星：磷火意识", en = "Blaze, Phosphor Consciousness", path = "/PBZCombatAsset/ActorData/Mobs/075_GuiChai_Red_P2/BP_Monster_GuiChai_Red_P2.BP_Monster_GuiChai_Red_P2_C", cls = "BP_Monster_GuiChai_Red_P2" } },
+    BP_Monster_ChangHong_Spear = { { id = "BP_Monster_ChangHong_P2", name = "长鸿：雷电枪骑", en = "Chang Hong, the Thunder Lancer", path = "/PBZCombatAsset/ActorData/Mobs/053_ChangHong_P2/BP_Monster_ChangHong_P2.BP_Monster_ChangHong_P2_C", cls = "BP_Monster_ChangHong_P2" } },
+    BP_Monster_LionDancer = { { id = "BP_Monster_LionDancer_P2", name = "舞狮尊主的最后一舞", en = "The Lion Dance Grandmaster's Final Dance", path = "/Game/RenewalContent/Actors/Mobs/Normal/BP_Monster_LionDancer_P2.BP_Monster_LionDancer_P2_C", cls = "BP_Monster_LionDancer_P2",
+        -- 跳桩（12-27 用户：经典，要复现）：木桩是他自己立的，但要关卡里有这个"舞狮区域"才知道立在哪；玩家处决小狮子抢下狮头，戴着才能上桩
+        stage = "/Game/PBZContent/Blueprint/TriggerVolume/BP_LionDance_Area.BP_LionDance_Area_C", stageScale = 9,      -- 原大小 10 米见方；要盖住整个场地还有余：人和桩出了这个范围，游戏就收走上桩的能力（12-27 用户实测上不去）
+        perch = "CharacterState.AbilityState.LionDancer.OnPole",
+        head = "CharacterState.HasTempWeapon.HouHouHouHead", feet = "GA_LionDancer_P2_PolePassive_C",      -- 玩家戴着抢来的狮头
+        kids = "DaTouWaWa_HouHouHou", kidsHp = 0.5,      -- 他召的小狮子：跟着这层的等级，血再乘多少
+        -- 抢来的狮头是临时武器，没有等级：伤害倍率跟着这层的兵器等级乘上去，再乘 gearX（12-27 用户上手试的：只跟等级要 20 口才破防、×2 还嫌少、×3 刚好）
+        gearX = 3,
+        gear = "/PBZCombatAsset/ActorData/Players/Hun/Weapon/Temp_HouHouHouHead/Weapon_Hun_Temp_HouHouHouHead.Weapon_Hun_Temp_HouHouHouHead" } },
+    BP_Monster_HuaShan_Blue = { { id = "BP_Monster_HuaShan_JianOu", name = "大师兄的绝望剑意", en = "Chief Disciple, Sword of Despair", path = "/PBZCombatAsset/ActorData/Mobs/035_HuaShan/BP_Monster_HuaShan_JianOu.BP_Monster_HuaShan_JianOu_C", cls = "BP_Monster_HuaShan_JianOu" } },
+    BP_Monster_MBoss = { { id = "BP_Monster_MBossVariants", name = "荒行子：撕裂锯轮", en = "Huangxing, the Whirling Executioner", path = "/Game/RenewalContent/Actors/Mobs/Normal/BP_Monster_MBossVariants.BP_Monster_MBossVariants_C", cls = "BP_Monster_MBossVariants" } },
+    BP_Monster_LeiDang = { { id = "BP_Monster_LeiDang_P2", name = "雷当：独臂虎", en = "Lei Dang, One-Armed Tiger", path = "/PBZCombatAsset/ActorData/Mobs/050_LeiDang_P2/BP_Monster_LeiDang_P2.BP_Monster_LeiDang_P2_C", cls = "BP_Monster_LeiDang_P2" } },
+    BP_Monster_PowerMan = { { id = "BP_Monster_PowerMan_P2", name = "力者：石破天惊之态", en = "The Crusher, Earthshattering Form", path = "/Game/RenewalContent/Actors/Mobs/Normal/BP_Monster_PowerMan_P2.BP_Monster_PowerMan_P2_C", cls = "BP_Monster_PowerMan_P2" } },
+    BP_Monster_YuCong_P1 = { { id = "BP_Monster_YuCong_WuLi", name = "“玉琮”：钢刃", en = "Steel Yucong", path = "/PBZCombatAsset/ActorData/Mobs/YuCong/BP_Monster_YuCong_WuLi.BP_Monster_YuCong_WuLi_C", cls = "BP_Monster_YuCong_WuLi" },
+        { id = "BP_Monster_YuCong_Bing", name = "“玉琮”：寒冰", en = "Frost Yucong", path = "/PBZCombatAsset/ActorData/Mobs/YuCong/BP_Monster_YuCong_Bing.BP_Monster_YuCong_Bing_C", cls = "BP_Monster_YuCong_Bing" },
+        { id = "BP_Monster_YuCong_HunDun", name = "“玉琮”：混沌", en = "Chaos Yucong", path = "/PBZCombatAsset/ActorData/Mobs/YuCong/BP_Monster_YuCong_HunDun.BP_Monster_YuCong_HunDun_C", cls = "BP_Monster_YuCong_HunDun" } },
+}
+local function rowOf(t, field)      -- 第 t 档的 bosses / finals，BOSS_MOVE 改过的；原来的在前、挪进来的在后
+    local out, late = {}, {}
+    for k = 1, R.HELL do
+        local row = (TD.TIERS or {})[k] or {}
+        for _, f in ipairs({ "bosses", "finals" }) do
+            for _, b in ipairs(row[f] or {}) do
+                local mv = R.BOSS_MOVE[b.id]
+                local tk, tf = mv and mv[1] or k, f
+                if mv then tf = mv[2] and "finals" or "bosses" end
+                if tk == t and tf == field then local l = (k == t and f == field) and out or late; l[#l + 1] = b end
+            end
+        end
+    end
+    for _, b in ipairs(late) do out[#out + 1] = b end
+    return out
+end
 function R.bosses(n)
     local all = R.allBosses(n)
     local k = all and "all" or R.listTier(n)
     if not k then return {} end
     if bossCache[k] then return bossCache[k] end
-    local rows = {}
     local tiers = {}
-    if all then for t = 1, R.HELL do rows[#rows + 1] = (TD.TIERS or {})[t] or {}; tiers[#tiers + 1] = t end
-    else rows[1] = tierRow(k) or {}; tiers[1] = k end
+    if all then for t = 1, R.HELL do tiers[#tiers + 1] = t end else tiers[1] = k end
     local out, seen = {}, {}
     for _, field in ipairs({ "bosses", "finals" }) do
-        for ri, row in ipairs(rows) do
-            local list = {}
-            for _, b in ipairs(row[field] or {}) do list[#list + 1] = b end
-            if field == "finals" then for _, b in ipairs(R.EXTRA_FINALS[tiers[ri]] or {}) do list[#list + 1] = b end end
+        for _, t in ipairs(tiers) do
+            local list = rowOf(t, field)
+            if field == "finals" then for _, b in ipairs(R.EXTRA_FINALS[t] or {}) do list[#list + 1] = b end end
             for _, b in ipairs(list) do
                 local r = not R.BOSS_REMOVE[b.id] and bossRec(b, field == "finals") or nil
                 if r and not seen[r.id] then seen[r.id] = true; out[#out + 1] = r end

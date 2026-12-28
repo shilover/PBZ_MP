@@ -371,6 +371,8 @@ function BAL.onFire(name, tn)
     end
     if SEG1121 and SEG1121.PRE and SEG1121.PRE[name] then return true end
     if STATEF and STATEF.RULES and STATEF.RULES[name] then return true end   -- §495 状态招：系数没变也要按状态重写   -- §490 第一下出手前要压的招：系数没变也马上重写（狮头冲击波放出那一下就到）
+    -- 12-27 换进 / 换出带真实伤害的招（琵琶…）：敌对替身的攻击力写法不同，放之前就要重写
+    if MOBDIV and MOBDIV.src and MOBDIV.rawKey(name) ~= MOBDIV.rawKey(BAL.prev) then return true end
     return BAL.now(tn) ~= before
 end
 

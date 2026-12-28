@@ -37,9 +37,36 @@ H.P = P
 local PH = { "load", "hide", "seek", "res", "over" }
 local PHN = {}
 for i, k in ipairs(PH) do PHN[k] = i end
--- 按键（名字是 UE 的）：躲的人 1 换外形、2 锁定朝向、空格跳、按住 Shift 慢走；搜寻者 3 搜魂
-local K = { form = { "One", "Gamepad_DPad_Left" }, lock = { "Two", "Gamepad_DPad_Right" }, scan = { "Three", "Gamepad_DPad_Up" },
-            run = { "LeftShift", "Gamepad_LeftShoulder" }, jump = { "SpaceBar", "Gamepad_FaceButton_Bottom" }, slow = { "LeftShift", "Gamepad_LeftShoulder" } }
+-- 按键（名字是 UE 的，{ 键鼠, 手柄 }）：躲的人 换外形、锁定朝向 / 小动作、跳、按住慢走 / 奔跑；搜寻者 搜魂（默认 J / ↑，房间面板里可改）
+-- 手柄撞不撞：躲的人出招 / 喝药 / 切武器那几组整组摘了；搜寻者只摘喝药那组（poseStep），↑ ↓ 就空出来了。奔跑跟游戏一样用 RB
+local K = { form = { "One", "Gamepad_DPad_Left" }, lock = { "Two", "Gamepad_DPad_Right" }, scan = { "J", "Gamepad_DPad_Up" },
+            run = { "LeftShift", "Gamepad_RightShoulder", "Gamepad_LeftShoulder" }, jump = { "SpaceBar", "Gamepad_FaceButton_Bottom" }, slow = { "LeftShift", "Gamepad_LeftShoulder" } }
+H.K = K
+local KEYNAME = { LeftShift = { "Shift", "SHIFT" }, SpaceBar = { "空格", "SPACE" }, CapsLock = { "Caps", "CAPS" }, ThumbMouseButton = { "鼠标侧键 1", "MOUSE 4" }, ThumbMouseButton2 = { "鼠标侧键 2", "MOUSE 5" },
+    One = "1", Two = "2", Three = "3", Four = "4", Five = "5", Six = "6", Seven = "7", Eight = "8", Nine = "9", Zero = "0",
+    Gamepad_DPad_Up = "↑", Gamepad_DPad_Down = "↓", Gamepad_DPad_Left = "←", Gamepad_DPad_Right = "→", Gamepad_LeftShoulder = "LB", Gamepad_RightShoulder = "RB",
+    Gamepad_FaceButton_Bottom = "A", Gamepad_FaceButton_Right = "B" }
+local function keyName(k) local n = KEYNAME[k] or k; return type(n) == "table" and T(n[1], n[2]) or n end
+local function onPad() local p = rawget(_G, "PAD"); return p ~= nil and p.using ~= nil and p.using() == true end      -- 手里拿的是不是手柄（基础包 1 秒问一次）
+local function kl(name) return "[" .. keyName(K[name][onPad() and 2 or 1]) .. "]" end
+-- 搜魂能换成哪些键：游戏里搜寻时空着的。TAKEN = 被占着的，按到了告诉玩家换一个
+local SCAN_OK = { { "J", "G", "H", "K", "L", "Z", "X", "C", "V", "B", "N", "M", "Y", "U", "I", "O", "R", "T", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Zero", "CapsLock", "ThumbMouseButton", "ThumbMouseButton2" },
+    { "Gamepad_DPad_Up", "Gamepad_DPad_Down", "Gamepad_FaceButton_Right" } }
+local SCAN_TAKEN = { "One", "Two", "Q", "E", "F", "P", "SpaceBar", "LeftControl", "LeftShift", "LeftAlt", "Tab",
+    "Gamepad_DPad_Left", "Gamepad_DPad_Right", "Gamepad_FaceButton_Bottom", "Gamepad_FaceButton_Left", "Gamepad_FaceButton_Top", "Gamepad_LeftShoulder", "Gamepad_RightShoulder", "Gamepad_LeftTrigger", "Gamepad_RightTrigger" }
+local PREFS = { "hunt_scan", "hunt_scan_pad" }      -- 存 net/rules.txt，只管这台电脑
+local function pref() local P_ = rawget(_G, "PREF"); return P_ and P_.get and P_.set and P_ or nil end
+function H.loadKeys()      -- 用到时读一次
+    if H.keysRead or not pref() then return end
+    H.keysRead = true
+    local two = { K.scan[1], K.scan[2] }
+    for i, name in ipairs(PREFS) do
+        local v = pref().get(name)
+        for _, k in ipairs(SCAN_OK[i]) do if k == v then two[i] = k end end
+    end
+    K.scan = two      -- 换一张新表：G.keyDown 按表记着键
+end
+function H.scanKeys() H.loadKeys(); return keyName(K.scan[1]), keyName(K.scan[2]) end
 
 -- 测试开关：mp.txt 同目录有 prophunt_test_on.txt 时才有：里面写 fast = 每个阶段都很短、crowd = 直接打混入人群、veil = 直接打隐身。发出去的包里没有
 H.TEST_FILE = ctx.mpFile and (ctx.mpFile:gsub("mp%.txt$", "prophunt_test_on.txt")) or nil
@@ -203,6 +230,13 @@ function H.poseStep(tn, want)
         if not ok then out("!! 躲猫猫：出招键没全挂回去：%s", tostring(why)) end
         pose.ctx = nil
     end
+    -- 搜寻时喝药用不上：摘掉那组，手柄 ↑ ↓、键盘 R / T 才能拿来搜魂
+    if want == "seek" and not pose.med and again then
+        local path
+        for _, p in ipairs(G.combatCtx()) do if p:find("Meidicne", 1, true) then path = p end end      -- 资产名本来就拼错
+        local list = path and G.uiCtxStrip({ path })
+        if list and #list > 0 then pose.med = list end
+    elseif want ~= "seek" and pose.med then G.uiCtxRestore(pose.med); pose.med = nil end
     if want ~= "prop" and pose.walk then G.walkSpeed(a, pose.walk); pose.walk = nil end
 end
 
@@ -726,8 +760,48 @@ local function pressed(name, tn)      -- 刚按下那一下
     H.keyWas[name] = down
     return down and not was
 end
-function H.keysStep(tn, want)
+-- 改搜魂键：收起面板，8 秒内按下的第一个键就是新的；按键盘改键盘的，按手柄改手柄的
+local function capEnd(a, b) H.cap = nil; H.keyWas = nil; H.keyHold = true; say(a, b or "", 2.0) end
+function H.capStep()
+    local c = H.cap
+    if now() >= c.till then return capEnd(T("搜魂键未更改", "SCAN KEY UNCHANGED")) end
+    if H.panelOpen and H.panelOpen() then H.cap = nil; return end
     if G.menuOpen and G.menuOpen() then return end
+    local function fresh(k)      -- 先松开过、再按下才算
+        c.t[k] = c.t[k] or { k }
+        local d, was = G.keyDown(c.t[k]) == true, c.was[k]
+        c.was[k] = d
+        return d and was == false
+    end
+    local hit, taken
+    for i, l in ipairs(SCAN_OK) do for _, k in ipairs(l) do if fresh(k) then hit = hit or { i, k } end end end
+    for _, k in ipairs(SCAN_TAKEN) do if fresh(k) then taken = taken or k end end
+    if hit then
+        local two = { K.scan[1], K.scan[2] }
+        two[hit[1]] = hit[2]
+        K.scan = two
+        if pref() then pref().set(PREFS[hit[1]], hit[2]) end
+        out("躲猫猫：搜魂键（%s）→ %s", hit[1] == 1 and "键鼠" or "手柄", hit[2])
+        capEnd((hit[1] == 1 and T("搜魂键：", "SCAN KEY: ") or T("手柄搜魂键：", "GAMEPAD SCAN KEY: ")) .. keyName(hit[2]))
+    elseif taken then say(T("此键已被占用", "THAT KEY IS TAKEN"), T("请按其他键", "Press another one"), 3.0) end
+end
+function H.rebind()
+    local start = ctx.loop or mp.loop
+    if H.cap or not start then return false end
+    H.loadKeys()
+    if H.hideUi then H.hideUi("改搜魂键") end
+    local c = { till = now() + 8.0, was = {}, t = {} }
+    H.cap = c
+    say(T("请按下新的搜魂键", "PRESS THE NEW SCAN KEY"), T("键鼠、手柄均可", "Keyboard, mouse or gamepad"), 8.0)
+    start("躲猫猫·改键", function() return H.cap == c end, function() if H.cap == c then H.capStep() end end,
+        { travel = "skip", err = function(e) H.cap = nil; out("!! 躲猫猫（改键）：%s", tostring(e)) end })
+    return true
+end
+function H.keysStep(tn, want)
+    -- 面板 / 手柄轮盘开着、正在改键：都不收。关掉那一刻还按着的键（轮盘的 ←、A）要松开了才算
+    if G.menuOpen and G.menuOpen() or H.panelOpen and H.panelOpen() or H.cap then H.keyHold = true; return end
+    if H.keyHold then H.keyHold = nil; H.keyWas = {}; for name in pairs(K) do H.keyWas[name] = true end end
+    H.loadKeys()
     if want == "prop" then
         if pressed("form") then H.changeForm() end
         local a = p1()
@@ -971,6 +1045,7 @@ function H.onMapLoad()      -- 换了世界：旧世界里的东西只扔记录�
     P.forget()
     if H.run then H.run.laid, H.run.placed, H.run.scene, H.run.sceneAt = nil, nil, nil, nil end
     pose.hidden, pose.black, pose.still, pose.ctx, pose.walk, pose.at, pose.cut, pose.slow = false, false, false, nil, nil, nil, nil, nil
+    pose.med = nil
     H.loopOn = false
 end
 function H.uiWant() return mine() and rule().my ~= 2 end
@@ -1004,6 +1079,7 @@ function H.hudRows(tn)
     elseif m.role == "h" and (run.phase == "hide" or run.phase == "seek") then
         local k = run.kind ~= "prop" and R.LOOKS[run.form or 1] or R.KINDS[run.form or 1]
         if not veil() then side(T(k.name[1], k.name[2]) .. (run.lock and T(" · 朝向已锁", " · LOCKED") or ""), GREEN, 0.75) end
+        local many = (run.phase == "seek" and string.format(T("（%d）", " (%d)"), run.changes or 0) or "") .. T(" ", "  ")      -- 还能换几次
         if veil() then
             local h = P.hid[myPid()]
             local lv = tn < (run.solid[myPid()] or 0) and 3 or h and h.lv or 0
@@ -1011,14 +1087,11 @@ function H.hudRows(tn)
             elseif lv == 2 then side(T("淡影 · 全场可见", "SHADOW · SEEN BY ALL"), RED, 0.9)
             elseif lv == 1 then side(string.format(T("淡影 · %d 米内可见", "SHADOW · SEEN WITHIN %d m"), R.VEIL_NEAR / 100), GOLD, 0.9)
             else side(T("隐身中", "UNSEEN"), GREEN, 0.9) end
-            side(T("[Shift] 慢走 [空格] 跳", "[SHIFT] SLOW WALK  [SPACE] JUMP"), GRAY, 0.6)
         elseif crowd() then
-            side(run.phase == "seek" and string.format(T("[1] 换装束（%d） [2] 小动作", "[1] DISGUISE (%d)  [2] GESTURE"), run.changes or 0) or T("[1] 换装束 [2] 小动作", "[1] DISGUISE  [2] GESTURE"), GRAY, 0.6)
-            side(T("[Shift] 奔跑", "[SHIFT] RUN"), GRAY, 0.6)
-        else
-        side(run.phase == "seek" and string.format(T("[1] 换外形（%d） [2] 锁朝向", "[1] CHANGE (%d)  [2] LOCK FACING"), run.changes or 0) or T("[1] 换外形 [2] 锁朝向", "[1] CHANGE  [2] LOCK FACING"), GRAY, 0.6)
-        side(T("[Shift] 慢走 [空格] 跳", "[SHIFT] SLOW WALK  [SPACE] JUMP"), GRAY, 0.6)
-        end
+            side(kl("form") .. " " .. T("换装束", "DISGUISE") .. many .. kl("lock") .. " " .. T("小动作", "GESTURE"), GRAY, 0.6)
+            side(kl("run") .. " " .. T("奔跑", "RUN"), GRAY, 0.6)
+        else side(kl("form") .. " " .. T("换外形", "CHANGE") .. many .. kl("lock") .. " " .. T("锁朝向", "LOCK FACING"), GRAY, 0.6) end
+        if not crowd() then side(kl("slow") .. " " .. T("慢走", "SLOW WALK") .. T(" ", "  ") .. kl("jump") .. " " .. T("跳", "JUMP"), GRAY, 0.6) end
         if run.phase == "hide" then mid(string.format(T("藏好 · %d 秒", "HIDE · %d s"), math.ceil(t)), WHITE, 0.95)
         elseif run.reveal[myPid()] then mid(T("再中一次即被抓", "ONE MORE HIT"), RED, 0.95)
         elseif run.gongTill then mid(T("铃响 · 驻足", "BELL · STAND STILL"), GOLD, 1.0)
@@ -1027,7 +1100,8 @@ function H.hudRows(tn)
     elseif run.phase == "seek" and m.role == "s" then
         side(string.format(T("体力 %d / %d", "STAMINA %d / %d"), math.floor((run.stam or R.STAM) + 0.001), R.STAM), (run.stam or R.STAM) < 2 and RED or WHITE, 0.8)
         local cd = (run.scanAt or -1e9) + R.SCAN_CD - tn
-        side(cd > 0 and string.format(T("[3] 搜魂 %d 秒", "[3] SCAN %d s"), math.ceil(cd)) or T("[3] 搜魂", "[3] SCAN"), cd > 0 and GRAY or GREEN, 0.7)
+        H.loadKeys()
+        side(kl("scan") .. " " .. T("搜魂", "SCAN") .. (cd > 0 and string.format(T(" %d 秒", " %d s"), math.ceil(cd)) or ""), cd > 0 and GRAY or GREEN, 0.7)
         if tn < (run.lockTill or 0) then mid(string.format(T("%d 秒内无法出招", "NO ATTACKS FOR %d s"), math.ceil(run.lockTill - tn)), RED, 0.9) end
         if run.gongTill then mid(T("铃响 · 留意未停步者", "BELL · WATCH WHO KEEPS MOVING"), GOLD, 0.95) end
         if run.hint and tn < run.hint.till then mid(T(run.hint.zh, run.hint.en), run.hint.good and GREEN or GRAY, 0.95) end
@@ -1121,6 +1195,8 @@ function H.tools(items, T_, mode)
     if mode ~= "prophunt" then return end
     T_ = T_ or T
     if H.openRules then items[#items + 1] = { label = T_("躲猫猫规则说明…", "HIDE AND SEEK RULES..."), act = H.openRules } end
+    local kb, pad = H.scanKeys()
+    items[#items + 1] = { label = string.format(T_("搜魂键：< %s · 手柄 %s >", "SCAN KEY: < %s · GAMEPAD %s >"), kb, pad), act = H.rebind }
     if H.openSounds and H.SND.on() then items[#items + 1] = { label = T_("声音试听…", "SOUND TEST..."), act = H.openSounds } end
     if H.openLooks and H.LOOK.on() then items[#items + 1] = { label = T_("淡影 / 扬沙试看…", "SHADOW AND SAND TEST..."), act = H.openLooks } end
 end
@@ -1145,6 +1221,8 @@ function H.rulesItems(items)
     row(string.format("混入人群、隐身：原地超过 %d 秒会发出响声", R.STILL_SEC), string.format("BLEND IN, UNSEEN: STANDING STILL OVER %d s MAKES NOISE", R.STILL_SEC))
     row(string.format("响声仅 %d 米内的搜寻者听得到", R.EAR / 100), string.format("ONLY SEEKERS WITHIN %d m HEAR THE NOISE", R.EAR / 100))
     row(string.format("搜魂：得知 %d 米内是否有人，全场可闻，冷却 %d 秒", R.SCAN_R / 100, R.SCAN_CD), string.format("SCAN: ANYONE WITHIN %d m? ALL HEAR IT. COOLDOWN %d s", R.SCAN_R / 100, R.SCAN_CD))
+    local kb, pad = H.scanKeys()
+    row(string.format("搜魂键：%s，手柄 %s，可在房间面板更改", kb, pad), string.format("SCAN KEY: %s, GAMEPAD %s (CHANGE IT IN THE ROOM PANEL)", kb, pad))
     row("仅剩一人时，搜寻者会得知其方向（一对一仅最后 1 分钟）", "SEEKERS LEARN THE LAST HIDER'S DIRECTION (1V1: LAST MINUTE)")
     row(string.format("轮换赛得分：每躲 %d 秒 +%d · 躲到最后 +%d", R.P_LIVE_SEC, R.P_LIVE, R.P_SURVIVE), string.format("ROTATION: +%d PER %d s HIDDEN · +%d FOR SURVIVING", R.P_LIVE, R.P_LIVE_SEC, R.P_SURVIVE))
     row(string.format("轮换赛得分：抓获 +%d · 最后一名被抓者 +%d", R.P_CATCH, R.P_LAST), string.format("ROTATION: +%d PER CATCH · +%d FOR THE LAST ONE CAUGHT", R.P_CATCH, R.P_LAST))

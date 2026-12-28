@@ -797,6 +797,73 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
         local i=math.max(1,math.min(#t,math.floor((tonumber(lv) or 1)+1e-6)))
         return t[i]
     end
+    -- 12-27 AI 控制的角色（队友替身）打怪，伤害是玩家的多少倍 = 这只怪现在的最大血量 ÷ 它 1 级的最大血量（等级、几人血量倍率都算在里面）。
+    --   实测杀气每刀：倍率 3 / 5 × 等级 1 / 10 / 20 / 30 都对得上。§566 写死的 6 是当时测试场景的血量倍率，不是游戏的。读不到才按等级估
+    E.AI_HIT=1.0
+    function E.allyMul(lv,a)
+        local m,b=tonumber((a and G.attrOf(a,"Health_Max"))),tonumber((a and G.attrOf(a,"Health_Max_Lv1")))
+        if m and b and m>0 and b>0 then return m/b end
+        return E.AI_HIT*(1+E.levelCurve("H",lv))
+    end
+    -- 12-27 客机打怪要和主人自己打一样。客机报来：砍中几刀、扣了多少血、多少杀气；主人把每一刀和他的替身在这边砍中的对上：
+    -- 被挡住的那几刀不扣血；替身没砍到的（位置差一点，常有一半），杀气由主人补扣，不然他打的怪很难破防。
+    -- 打在盾上：扣不扣血他那边已经算好了；盾要补——替身打盾只有玩家的一半（双开：19 对 37、25 对 50，和血量倍率无关）
+    E.AI_SHIELD=0.5
+    E.JUDGE_WAIT,E.JUDGE_KEEP=0.15,0.55      -- 替身比他本人晚一点出手，等一下再对
+    E.HIT_EXT=20000      -- 附加条目 <编号 + 20000>,<杀气万分比 + 10001 × 盾万分比>,<几刀>，放在扣血条目前面；旧版不认这个编号，会跳过
+    local function tenK(x) return math.max(0,math.min(10000,math.floor((x or 0)*10000+0.5))) end
+    function E.extPack(sc,sh) return tenK(sc)+10001*tenK(sh) end
+    function E.extRead(v) v=math.max(0,math.min(10001*10001-1,tonumber(v) or 0)); return (v%10001)/10000,(v//10001)/10000 end
+    -- 返回 挡住的占几成（0–1）, 替身没砍到的占几成。used = 按怪存的表，每一刀只对一次
+    function E.judgeHits(a,from,n,at,pidOf,used)
+        n=math.max(1,n or 1)
+        local ok,l=pcall(G.takenSince or function() end,a,math.max(at-E.JUDGE_KEEP,used[from] or -1e9))
+        if not (ok and type(l)=="table") then return 0,0 end
+        local k,b=0,0
+        for _,r in ipairs(l) do
+            if k>=n then break end
+            if r.kind=="hit" and valid(r.owner) and pidOf(r.owner)==from then
+                k,used[from]=k+1,r.t
+                if tostring(r.cause):find("Damage.Cause.Deflect",1,true) then b=b+1 end
+            end
+        end
+        return b/n,(n-k)/n
+    end
+    -- 主人替他补扣杀气（按上限的几成）
+    function E.shachiCut(a,frac)
+        local m,c=tonumber((G.attrOf(a,"Shachi_Max"))),tonumber((G.attrOf(a,"Shachi")))
+        if not (m and c and m>0) or frac<=0 or c<=0 then return false end
+        return E.hardAttr(a,"Shachi",math.max(math.min(1,c),c-m*frac))      -- 留 1：直接写成 0 游戏不触发破防（双开试过），留给替身下一刀打破
+    end
+    -- 盾同理：他打掉几成，减去替身已经打掉的。也留 1，碎盾留给下一刀，游戏自己判
+    function E.shieldCut(a,frac,missed)
+        local m,c=tonumber((G.attrOf(a,"Shield_Max"))),tonumber((G.attrOf(a,"Shield")))
+        frac=(frac or 0)*(1-E.AI_SHIELD*(1-(missed or 0)))
+        if not (m and c and m>0) or frac<=0 or c<=1 then return false end
+        return E.hardAttr(a,"Shield",math.max(1,c-m*frac))
+    end
+    -- 正在被暗杀 / 处决：这几下一定算。主人那边看不到这个动作，只看得到前半秒刚被挡过的那一刀，照它判就白处决了
+    function E.executing(a)
+        local ok,hit=pcall(G.tagsMatching,a,{"CharacterState.HitReact.State.Executing"})
+        return ok and type(hit)=="table" and #hit>0
+    end
+    -- 报伤害的那台：上次看过以后我砍中它几刀、扣了它几成杀气。w = 按怪存的表（lookAt / sc）。0 刀 = 冰火毒流血，或者正在处决
+    function E.lookHits(a,w,pidOf,me)
+        local m,c=tonumber((G.attrOf(a,"Shachi_Max"))) or 0,tonumber((G.attrOf(a,"Shachi")))
+        local sm,s=tonumber((G.attrOf(a,"Shield_Max"))) or 0,tonumber((G.attrOf(a,"Shield")))
+        local n,sc,sh=0,0,0
+        if w.lookAt then
+            local ok,l=pcall(G.takenSince or function() end,a,w.lookAt)
+            for _,r in ipairs(ok and type(l)=="table" and l or {}) do
+                if r.kind=="hit" and valid(r.owner) and pidOf(r.owner)==me then n=n+1 end
+            end
+            if n>0 and c and w.sc and c<w.sc and m>0 then sc=(w.sc-c)/m end
+            if n>0 and s and w.sh and s<w.sh and sm>0 then sh=(w.sh-s)/sm end
+            if n>0 and E.executing(a) then n=0 end
+        end
+        w.lookAt,w.sc,w.sh=os.clock(),c,s
+        return n,sc,sh
+    end
     -- 按等级写血上限 / 攻击 / 杀气上限 / 杀气攻击（基础值 + 当前值），血 / 杀气补满。返回日志用的说明
     -- [等级属性 开始] 12-23 用户"合成一份"：登楼、登楼场地测试、里武林挑战的 Boss 都用这一段（离线测试也直接取这一段跑）。
     -- 直接写内存的血上限，怪第一次挨打就被游戏按自己的底数重算回 1 级（清道夫 30350 → 10000）；走改属性函数才保得住
@@ -1157,7 +1224,26 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
     local function isMove(short)
         return notResident(short) and not NOT_MOVE[short] and not short:find("_Subtitles?_C$") and not short:find("_FirstTalk_C$")
     end
-    local function runningAbils(a)
+    -- 12-27 自动连招的外壳（父类 GA_AutoComboGroup，全游戏 226 种，多数名字里没有 AutoCombo）：自己没动作，开了就随机跑一棵行为树，
+    -- 树里每一段都是单独的技能。报外壳 = 客机自己另外随机一套，动作、特效、判定都和主人不同 → 主人只报正在放的那一段
+    local shellOf={}
+    local function isShell(cls,path)
+        local r=shellOf[path]
+        if r~=nil then return r end
+        r=false
+        local ok=pcall(function()
+            local c=cls:GetSuperStruct()
+            for _=1,3 do
+                if not valid(c) then break end
+                if c:GetFName():ToString()=="GA_AutoComboGroup_C" then r=true; break end
+                c=c:GetSuperStruct()
+            end
+        end)
+        if ok then shellOf[path]=r end
+        return r
+    end
+    E.isShell=isShell
+    local function runningAbils(a,shells)      -- shells = 连外壳也列
         local items=p(p(G.ascOf(a),"ActivatableAbilities"),"Items")
         if not items then return nil end
         local list={}
@@ -1169,7 +1255,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
                     local okC,cls=pcall(function() return ab:GetClass() end)
                     local path=okC and valid(cls) and G.pathOf(cls) or nil
                     local short=type(path)=="string" and path:match("([^%./]+)$") or nil
-                    if short and #path<=180 and path:match("^/[%w_/%.%-]+$") and isMove(short) then list[#list+1]=path end
+                    if short and #path<=180 and path:match("^/[%w_/%.%-]+$") and isMove(short) and (shells or not isShell(cls,path)) then list[#list+1]=path end
                 end
             end
         end) end)
@@ -1180,6 +1266,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
     -- 现在：上次换动作时还没在跑的（新开的）优先，几个都新就取格子最靠后的；没有新开的 = 上次那个还在放，照旧报它；上次那个也停了 → 取最晚开的
     -- §563 名单以外的：闲着（没动作）满 IDLE_BG 秒还在跑的 = 一直挂着的，不算招（st.bg，idleCheck 记）
     E.IDLE_BG=3.0
+    E.LATE_AB=0.2
     local function idleCheck(a,st,act,clk)
         if act~="" then st.idleAt,st.idleSeen=nil,nil; return end
         st.idleAt=st.idleAt or clk
@@ -1229,7 +1316,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
     end
     -- 替身：这个技能现在在跑吗
     local function abilOn(a,path)
-        for _,x in ipairs(runningAbils(a) or {}) do if x==path then return true end end
+        for _,x in ipairs(runningAbils(a,true) or {}) do if x==path then return true end end
         return false
     end
     -- 12-02 诊断：主人这只怪放临时动作（/Engine/Transient.AnimMontage_数字，别人那台按路径找不到、播不出）时，
@@ -1325,12 +1412,26 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
             end
             st=st or {actSeq=0}
             idleCheck(a,st,act,os.clock())
-            local seq,abil=st.actSeq or 0,st.abil
+            local seq,abil,late=st.actSeq or 0,st.abil,st.late
             if raw~=(st.raw or st.act) or (at and st.actPos and at<st.actPos-0.05) then
                 seq=seq+1
                 local got=pickAbil(a,st,raw)      -- 没动作也过一遍：在跑哪些要跟着更新
                 abil=act~="" and got or nil
+                late=act~="" and not abil and os.clock() or nil
                 if raw:find("^/Engine/Transient") then pcall(noteTransient,a,montage,raw) end
+            end
+            -- 12-27 动作比技能登记早一拍被采到（勾魂约 1%）：LATE_AB 秒内新开了技能就补报一次，不然别人那边只有动作
+            if late and late==st.late then
+                if os.clock()-late>E.LATE_AB then late=nil
+                else
+                    for _,path in ipairs(runningAbils(a) or {}) do
+                        if not (st.abRun and st.abRun[path]) and not (st.bg and st.bg[path]) then
+                            abil,late,seq=path,nil,seq+1
+                            st.abRun=st.abRun or {}; st.abRun[path]=st.abN or 1
+                            break
+                        end
+                    end
+                end
             end
             -- 12-25 位置包：速度（骑马的读马的）、在不在空中；目标 0.2 秒读一次就够
             local clk=os.clock()
@@ -1369,7 +1470,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
                     if valid(f) then target=pidOf(f) or 0 end
                 end
             end
-            return {x=loc.X,y=loc.Y,z=loc.Z,yaw=G.yawOf(a) or 0,act=act,raw=raw,actPos=at,actSeq=seq,abil=abil,abRun=st.abRun,abN=st.abN,bg=st.bg,newest=st.newest,idleAt=st.idleAt,idleSeen=st.idleSeen,mont=raw~="" and not raw:find("^/Engine/Transient") and montage or nil,target=target,
+            return {x=loc.X,y=loc.Y,z=loc.Z,yaw=G.yawOf(a) or 0,act=act,raw=raw,actPos=at,actSeq=seq,abil=abil,late=late,abRun=st.abRun,abN=st.abN,bg=st.bg,newest=st.newest,idleAt=st.idleAt,idleSeen=st.idleSeen,mont=raw~="" and not raw:find("^/Engine/Transient") and montage or nil,target=target,
                 vx=vx,vy=vy,air=mm~=nil and mm>=3,hx=hl and hl.X,hy=hl and hl.Y,hz=hl and hl.Z,hact=hact,hseq=hseq,hat=hat,combat=combat,cbAt=cbAt,clk=clk,tgtAt=tgtAt,body=st.body,bodyAt=st.bodyAt}
         end)
         if ok then return r end
@@ -1569,28 +1670,92 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
     local function noteCast(path,fmt)
         if castNote[path] or not env.log then return end
         castNote[path]=true
+        path=path:match("^[^|]+")
         pcall(env.log,fmt,path:match("([^%./]+)$") or path)
     end
-    local function giveAndCast(a,asc,cls,path)
+    -- 12-27 身上有、另给一份也放不出（毕远 / 长鸿 / 荆野）：替身本机还在上一招或挨打 / 破防里，游戏不让开新的（挨打不是技能，跟着动作走）。
+    -- 主人已经出下一招了 → 停掉替身现在的动作、取消上一招，等几帧让位再放
+    local BLOCK_TAGS={ "CharacterState.Stand.Break","CharacterState.AbilityState.Stance.Forbid","Driver.Driving",
+        "CharacterState.AbilityState.Shield.Broken","CharacterState.Space.Ground" }
+    local function isStance(path) return path:find("_Stance",1,true)~=nil or path:find("_GP_",1,true)~=nil end
+    -- 每种技能放出来 / 没放出来各几次（E.castStat）；没放出来的前 3 次写明当时替身身上有什么
+    E.castStat={}
+    local function castCount(path,key)
+        local c=E.castStat[path] or { ok=0,freed=0,late=0,fail=0 }
+        E.castStat[path]=c; c[key]=c[key]+1
+        return c
+    end
+    local function castFail(a,path,had)
+        local c=castCount(path,"fail")
+        if c.fail>3 or not env.log then return end
+        local tags=G.tagsMatching and G.tagsMatching(a,BLOCK_TAGS) or {}
+        pcall(env.log,"怪物替身：%s 没放出来（第 %d 次，放出来过 %d 次）：放之前在跑 %s；标签 %s",path:match("([^%./]+)$") or path,
+            c.fail,c.ok+c.freed+c.late,had,#tags>0 and table.concat(tags,"、") or "无")
+    end
+    local function freeUp(a,h,prev)
+        pcall(G.cutMontage,a)
+        local short=prev and prev~=h.noSeg and prev:match("([^%./]+)$")
+        if short and G.cancelAbilities and not short:find("Ride",1,true) then      -- 骑马是一直开着的，收了马就没了
+            pcall(G.cancelAbilities,a,function(n) return n==short end)
+        end
+    end
+    local function tryCast(asc,cls)
+        local okT,r=pcall(function() return asc:TryActivateAbilityByClass(cls,true) end)
+        return okT and r==true
+    end
+    -- 架势要"此刻有一刀正朝自己来"才放得出，传过来时那一刀多半已经过去：先播动作，半秒内有下一刀就放。
+    -- 别的招先不播（动作一播自己又把位子占了），几帧里还放不出才补播
+    E.PEND_STANCE,E.PEND_MOVE=0.5,0.12
+    local function pendStep(a,h)
+        local w=h.pend
+        if not w then return end
+        if h.castAbil~=w.path then h.pend=nil; return end
+        if tryCast(G.ascOf(a),w.cls) then
+            h.pend=nil; castCount(w.path,w.stance and "late" or "freed")
+            noteCast(w.path.."|late",w.stance and "怪物替身：%s 等到下一刀放出来了" or "怪物替身：%s 停掉替身的上一招 / 挨打后放出来了")
+            if w.act~="" and not w.stance then h.seg={act=w.act,at=os.clock(),ck=os.clock(),chk=true,m0=""} end
+        elseif os.clock()>=w.till then
+            h.pend=nil; castFail(a,w.path,w.had)
+            if not w.stance then playAct(a,w.act) end
+        end
+    end
+    local function giveAndCast(a,asc,cls,path,h,prev,act)
         local had=false
         pcall(function() each(p(p(asc,"ActivatableAbilities"),"Items"),function(_,spec)
             if had then return end
             local ab=p(spec,"Ability")
             if valid(ab) and G.pathOf(ab:GetClass())==path then had=true end
         end) end)
-        if had then noteCast(path,"怪物替身：%s 放不出来（身上有这个技能），只播动作"); return false end
         local LO=G.LO
         if LO and LO.classReady and LO.classReady(cls)==false then return false end      -- 类没加载完就激活会崩
-        if not pcall(function() asc:K2_GiveAbility(cls,1,-1) end) then return false end
-        local okT,r=pcall(function() return asc:TryActivateAbilityByClass(cls,true) end)
-        local done=okT and r==true
-        noteCast(path,done and "怪物替身：身上没有 %s，补上后放出来了" or "怪物替身：身上没有 %s，补上了还是放不出来，只播动作")
-        return done
+        if had then
+            -- 12-27 身上有却放不出 = 替身自己的冷却还没好（奇术师分身 20 秒、巨人 5 秒…）。该不该放主人已经定了，不受本机冷却管：
+            -- 另给一份只放一次的（放完游戏自己删掉）
+            pcall(function() asc:K2_GiveAbilityAndActivateOnce(cls,1,-1) end)
+            if abilOn(a,path) then
+                castCount(path,"ok"); noteCast(path.."|once","怪物替身：%s 在冷却，另给一份放出来了")
+                return true
+            end
+        else
+            if not pcall(function() asc:K2_GiveAbility(cls,1,-1) end) then return false end
+            if tryCast(asc,cls) then
+                castCount(path,"ok"); noteCast(path.."|give","怪物替身：身上没有 %s，补上后放出来了")
+                return true
+            end
+        end
+        local was=activeNonResident(a)
+        if not h.fol then castFail(a,path,was); return false end      -- 没人每帧管它：等不了，直接播动作
+        local stance=isStance(path)
+        if not stance then freeUp(a,h,prev) end
+        h.pend={ path=path,cls=cls,act=act,had=was,stance=stance,till=os.clock()+(stance and E.PEND_STANCE or E.PEND_MOVE) }
+        return false,not stance      -- 第二个 true = 先别播动作，等 pendStep
     end
     local function castNow(a,s,h)
         if s.abil and s.abil~="" and not isMove(s.abil:match("([^%./]+)$") or "") then s={act=s.act,abil=nil} end      -- 旧版主人还会报常驻的：只播动作
+        local prev=h.castAbil
+        h.pend=nil
         h.castAbil,h.castAct=(s.abil~="" and s.abil or nil),s.act
-        local done,m0=false,""
+        local done,wait,m0=false,false,""
         if s.abil and s.abil~="" then
             local cls=(env.loadObject or G.loadObject)(s.abil)
             if valid(cls) then
@@ -1599,7 +1764,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
                 m0=okM and valid(m) and G.pathOf(m) or ""
                 local okT,r=pcall(function() return asc:TryActivateAbilityByClass(cls,true) end)
                 done=okT and r==true
-                if not done then done=giveAndCast(a,asc,cls,s.abil) end
+                if done then castCount(s.abil,"ok") else done,wait=giveAndCast(a,asc,cls,s.abil,h,prev,s.act) end
             end
         end
         if done then
@@ -1607,14 +1772,14 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
             if s.act~="" then h.seg={act=s.act,at=os.clock(),ck=os.clock(),chk=true,m0=m0} end
             return true
         end
-        return playAct(a,s.act)
+        return wait or playAct(a,s.act)
     end
     -- 放主人正在放的招 / 动作（动作序号变了才放）。12-25 从 mobApply 拆出来：位置包一到，下一帧就放，不等 0.1 秒一拍
     function E.mobAct(a,s,h)
         if not s.actSeq or s.actSeq==h.appliedSeq then return false end
         if s.act==nil then return false end      -- 动作名还没收到（可靠通道晚一点）：下一包再看
         local first=h.appliedSeq==nil
-        h.appliedSeq=s.actSeq
+        h.appliedSeq,h.actNow=s.actSeq,s.act
         if s.act:find("/MetaHumanLipsync/",1,true) then return false end      -- 旧版主人会把说话口型当动作发来：别拿全身去播
         if first and (s.age or 0)>E.F2.LATE then return false end      -- 刚看见它、招已经放了一半：不从头补
         -- 12-25 双开：雷铳鬼差一个技能分 起手 / 循环 / 收尾 三段，每换一段替身就把整个技能从头放一遍。同一个技能替身还在放 = 让它自己走到那一段
@@ -1625,12 +1790,13 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
             h.seg={act=s.act,at=os.clock(),ck=os.clock()}
             return true
         end
-        h.seg=nil
+        h.seg,h.pend=nil,nil
         return castNow(a,s,h)
     end
     E.SEG_WAIT,E.CUT_WAIT=0.5,0.3      -- 主人那边没动作了（被打断）：替身多演 0.3 秒还没停就切
     -- 每帧：等着的那一段走到了没。技能先断了 → 重放（主人停在头一段）或补播那一段；还在放但半秒没走到 → 补播
     function E.segStep(a,h)
+        if h.pend then pendStep(a,h) end
         local g=h.seg
         if not g then return end
         local t=os.clock()
@@ -1664,7 +1830,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
             if h.follow then walked,how=true,"moving" else walked,how=repWalk(a,s,h) end      -- follow：位置朝向归 E.followStep 每帧管
             if not walked then a:K2_SetActorLocation({X=s.x,Y=s.y,Z=s.z},false,{},true) end
             if how~="issued" and how~="moving" then a:K2_SetActorRotation({Pitch=0,Yaw=s.yaw or 0,Roll=0},true) end      -- 走着的时候朝向交给移动
-            if valid(target) then pcall(E.mobFocus,a,target) end
+            if valid(target) then pcall(E.mobFocus,a,target); if E.replicaTarget then pcall(E.replicaTarget,a,target,h) end end
             E.mobAct(a,s,h)
         end)
     end

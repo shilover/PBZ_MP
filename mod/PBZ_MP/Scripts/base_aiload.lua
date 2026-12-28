@@ -5,6 +5,7 @@ local ST, NET, MATCH, out, getP1, now, FN, fileWrite = P__.ST, P__.NET, P__.MATC
 local LANG, T, COL_LABEL, COL_GREEN, COL_ORANGE, sessionRole, MAPGO, UI = P__.LANG, P__.T, P__.COL_LABEL, P__.COL_GREEN, P__.COL_ORANGE, P__.sessionRole, P__.MAPGO, P__.UI
 local NETUI, NETUI_QUICK, netModeName, clipText, netuiCmd, GUI, editStart, joinItem = P__.NETUI, P__.NETUI_QUICK, P__.netModeName, P__.clipText, P__.netuiCmd, P__.GUI, P__.editStart, P__.joinItem
 local netuiFlash, netuiTargets, perPage, roomOpen, roomPages = P__.netuiFlash, P__.netuiTargets, P__.perPage, P__.roomOpen, P__.roomPages
+local G = P__.G
 -- ---- §114 AI 装备页（NETUI.page = "aiload"）和选择页（"aipick"）。设置存在联机程序（netcfg.txt 的 aiw= / aie= / aio= / aimed= / aiacc=），
 -- 面板只发 cmd=aiload、按 lobby.txt 回报的值标出当前选的是哪个；AI 自己在 lobby/LocalAi.cs 里按这些值出招 / 发包。
 -- AIL 是全局（主代码块 local 满 200 个，同 LAT）。名字来自游戏文本（_tools/catalog），路径来自游戏资源目录（utoc）。
@@ -671,8 +672,32 @@ function NETUI.duelSub(set)      -- 上次选的子类（本机偏好）；没�
     if not NETUI.duelSubV then NETUI.duelSubV = PREF and PREF.get and PREF.get("duel_sub") == "duel" and "duel" or "ranked" end
     return NETUI.duelSubV
 end
+-- 12-28 用户"躲猫猫、舞狮对决、横版过关合并进一个入口，淘汰赛与积分赛也合并"：几个玩法共用一个开房入口，和里武林的挑战 / 六十六天一样在二级菜单里选。
+-- 只合并入口：玩法、房间标签、联机数据都不变。子类带 mode = 它真正的玩法；入口的 key 不是玩法名，要玩法名用 NETUI.subMode
+NETUI.GROUPS = { { key = "fun", zh = "江湖百戏", en = "MINI GAMES", modes = { "prophunt", "lion" } },      -- 横版过关用户后来又拿出来单独一张，排里武林后面
+                 { key = "brawl", zh = "群雄混战", en = "BRAWL", modes = { "elim", "score" } } }
+function NETUI.subMode(m, sub) return sub and sub.mode or m.key end
+function NETUI.holds(m, mode)      -- 这个入口是不是 / 含不含这个玩法
+    if m.key == mode then return true end
+    for _, s in ipairs(m.group and m.subs or {}) do if s.mode == mode then return true end end
+    return false
+end
+local function grouped(mp)
+    local of, made, list = {}, {}, {}
+    for _, g in ipairs(NETUI.GROUPS) do for _, k in ipairs(g.modes) do of[k] = g end end
+    for _, m in ipairs(mp.hostModes(T)) do
+        local g = of[m.key]
+        if not g then list[#list + 1] = m
+        else
+            local e = made[g]
+            if not e then e = { key = g.key, title = T(g.zh, g.en), group = true, subs = {} }; made[g] = e; list[#list + 1] = e end
+            e.subs[#e.subs + 1] = { key = m.key, mode = m.key, title = m.title, last = mp.cfg ~= nil and mp.cfg.mode == m.key }
+        end
+    end
+    return list
+end
 function NETUI.hostModes(mp, withRank)
-    local list = mp.hostModes(T)
+    local list = grouped(mp)
     if not withRank then return list end
     for _, m in ipairs(list) do
         if m.key == "duel" then
@@ -718,7 +743,7 @@ function NETUI.quickItems(lb, mode, allRooms, items, force)     -- force：图�
         local label = string.format(T("快捷 · %s%s · 游戏中 %d 人  %s", "QUICK · %s%s · %d PLAYING  %s"),
             tostring(e.title), sub, players,
             best and T("[加入]", "[JOIN]") or T("[创建]", "[HOST]"))
-        items[#items + 1] = { label = label, col = COL_GREEN, quick = e.key, qmode = e.mode, title = e.title, sub = e.sub, players = players, canJoin = best ~= nil,
+        items[#items + 1] = { label = label, col = COL_GREEN, quick = e.key, qmode = e.mode, title = e.title, sub = e.sub, players = players, canJoin = best ~= nil, note = e.note,
             act = function()
                 local _, pick = NETUI.quickPick(e, (select(2, netuiTargets(NETUI.lobby or lb))))      -- 点的那一刻按最新列表再挑一次
                 if pick then
@@ -769,7 +794,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
         items[#items + 1] = { label = T("选择玩法（进入房间后房主仍可更改）：", "CHOOSE A MODE (THE HOST CAN CHANGE IT LATER):"), col = COL_LABEL }
         local cur = mp.cfg and mp.cfg.mode
         for _, m in ipairs(NETUI.hostModes(mp, mode == "server" and NETUI.canRank(lb))) do
-            items[#items + 1] = { label = m.title .. (m.key == cur and T("（上次）", " (LAST)") or ""),
+            items[#items + 1] = { label = m.title .. (NETUI.holds(m, cur) and T("（上次）", " (LAST)") or ""),
                                   act = function()
                                       if m.subs and mp.hostSub then      -- 12-21 有二级菜单（里武林：挑战 / 六十六天 / 收集）先选它
                                           NETUI.hostSubMode = m.key; NETUI.page = "hostsub"; return
@@ -798,7 +823,7 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
                                           .. (e.last and T("（上次）", " (LAST)") or ""),
                                   act = function()
                                       if e.host then e.host(); return end
-                                      local n = mp.hostSub(mode, e)
+                                      local n = mp.hostSub(NETUI.subMode(entry, e), e)
                                       if not n then return end
                                       NETUI.page = "main"
                                       out("联机面板：开房选玩法 %s / %s", tostring(mode), tostring(e.key))
@@ -1275,7 +1300,7 @@ function BASEUI.addPage(owner, d)
     end, { "联机 · " .. tostring(d.title or owner), "ONLINE · " .. tostring(d.titleEn or d.title or owner) })
     local l = BASEUI.pages[owner] or {}
     BASEUI.pages[owner] = l
-    if UI.pages and UI.pages[id] then UI.pages[id].draw, UI.pages[id].tab = d.draw, d.tab end      -- 12-23 图形界面里自己画的页（draw(kit, v, lb)）；tab = 算哪个顶栏标签
+    if UI.pages and UI.pages[id] then UI.pages[id].draw, UI.pages[id].tab, UI.pages[id].card = d.draw, d.tab, d.card end      -- 12-27 card(kit, v)：自己一张小窗，不分大小界面、不铺底（对局中也能弹）；12-23 图形界面里自己画的页（draw(kit, v, lb)）；tab = 算哪个顶栏标签
     if d.top and UI.pages and UI.pages[id] then      -- 12-25 图形界面顶栏多一个标签：top = { 中, 英 }，dot() = 要不要红点
         UI.pages[id].tab = id
         BASEUI.tops[#BASEUI.tops + 1] = { id = id, zh = d.top[1], en = d.top[2], dot = d.dot }
@@ -1290,6 +1315,24 @@ function BASEUI.go(pageId)
     X.NETUI.page, X.NETUI.sel = pageId, 1
     return true
 end
+-- 12-27 玩法 mod 自己把某页弹出来 / 收掉（登楼三选一）。正在打字、游戏菜单开着时不弹，返回 false，过会儿再试
+function BASEUI.open(pageId, why)
+    if NETUI.edit or not (UI.pages and UI.pages[pageId]) then return false end
+    if not NETUI.open then
+        local okM, menu = pcall(function() return G.menuOpen() end)
+        if okM and menu == true then return false end
+        UI.netuiSetOpen(true, why or "玩法打开")
+    end
+    NETUI.page, NETUI.sel = pageId, 1
+    return true
+end
+function BASEUI.close(pageId, why)      -- 只收自己那页
+    if not NETUI.open or NETUI.page ~= pageId or NETUI.edit then return false end
+    UI.netuiSetOpen(false, why or "玩法收起")
+    return true
+end
+function BASEUI.hide(why) if NETUI.open and not NETUI.edit then UI.netuiSetOpen(false, why or "玩法收起") end end
+function BASEUI.shown() return NETUI.open and NETUI.page or nil end      -- 面板开着时是哪一页
 -- 12-23 玩法 mod 要玩家输入一段文字（给关卡起名）：fn(输入的字)；取消 / 空着不调
 function BASEUI.ask(kind, prompt, init, hint, fn)
     if not UI.editStart then return false end

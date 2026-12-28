@@ -4,6 +4,7 @@
 --   pbz_tower_body   我自己的等级 / 属性 / 药 / 三选一，临时存档怎么改
 --   pbz_tower_mobs   怪：生成、血量、双人同步
 --   pbz_tower        流程、消息、屏幕、面板
+--   pbz_tower_pick   Boss 后三选一的窗口
 --   pbz_tower_maps   自定义关卡：本地关卡、线上列表 / 下载 / 上传、编辑器
 --   pbz_tower_test   场地测试（系统设置 → 已装的玩法 → 登楼 → 场地测试；开发用）
 -- 同意项：数据只在房间里传，跟着多人房（mp）；上排行榜、上传 / 下载关卡跟着武林盟主（ranked）那一项
@@ -27,6 +28,7 @@ local TW = MPS.addMode({ name = "tower", make = function(ctx, mp)
     TT = part("pbz_tower_test")({ ROY = ROY, G = ctx.G, TIER = TIER, T = ctx.T, out = ctx.out, notice = ctx.notice, now = function() return os.clock() end })
     return mkTower(ctx, mp, { ROY = ROY, TIER = TIER, R = R, mkBody = mkBody, mkMobs = mkMobs })
 end })
+TW.TT, TW.TIER, TW.mkMobs, TW.R = TT, TIER, mkMobs, R      -- 本地双人（mods/couch）、横版（mods/side）小样借场地测试的临时存档、刷怪和名单
 M.provide("tower", TW)
 
 local UIS = M.use("ui")
@@ -49,8 +51,22 @@ if UIS and UIS.addPage then
         if not okL then M.log("!! 登楼：本地关卡读不出来：%s", tostring(errL)) end
         MAPS.pageId = UIS.addPage({ id = "maps", title = "登楼 · 自定义关卡", titleEn = "TOWER LEVELS", room = true, back = "main", tab = "play",
                                     draw = function(U) MAPS.draw(U) end,
-                                    build = function(items, T) items[#items + 1] = { label = T("此页需使用图形面板：系统设置 → 界面与语言 → 面板样式", "THIS PAGE NEEDS THE GRAPHIC PANEL: SETTINGS → DISPLAY") } end }, M.name)
+                                    build = function(items, T) items[#items + 1] = { label = T("图形面板未能载入，请重启游戏", "THE GRAPHIC PANEL FAILED TO LOAD. RESTART THE GAME") } end }, M.name)
         if MAPS.pageId then TW.openMaps = function() MAPS.open(room() and "local" or nil) end; TW.MAPS = MAPS end
+    end
+    -- Boss 后三选一的窗口（鼠标 / 手柄）；基础包太旧没有 open = 只有文字和 1 / 2 / 3
+    if UIS.open and UIS.close and UIS.shown and CTX then
+        local PK = part("pbz_tower_pick")({ TW = TW, R = R, T = CTX.T, ui = UIS, now = os.clock, clock = CTX.now, me = function() return MPB.myPid and MPB.myPid() or 0 end })
+        PK.id = UIS.addPage({ id = "pick", title = "选一项强化", titleEn = "CHOOSE AN UPGRADE", room = true, back = "main",
+                              card = function(U) PK.card(U) end, build = function(items) PK.items(items) end }, M.name)
+        if PK.id then TW.PICK = PK end
+        if PK.id and M.on then      -- 手柄轮盘「左」：收起了再打开
+            M.on("pad.left", function(act)
+                if not PK.pending() then return nil end
+                if act then PK.ask() end
+                return { "选强化", "Upgrades" }
+            end)
+        end
     end
     -- 场地测试是开发用的：和房间里的测试按钮一样，net/tower_test_on.txt 在才有（启动时看一次），发出去的包里没有
     if TW.testOn() then UIS.addPage({ id = "test", title = "场地测试", titleEn = "ARENA TEST", build = function(items, T) TT.items(items, T) end }, M.name) end
@@ -77,5 +93,6 @@ local function every(sec, name, fn)
 end
 every(1.0, "存档", TW.tick)
 every(TT.STEP_SEC, "场地测试", TT.step)
+if TW.PICK then every(0.1, "三选一窗口", TW.PICK.step) end
 if TW.MAPS then every(0.3, "自定义关卡", TW.MAPS.step) end
 M.log("登楼已接上（多人玩法扩展 tower：@duel:tw|1 控制消息）")

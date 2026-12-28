@@ -1,0 +1,30 @@
+// lobby_challenge.dll version info (build_challenge.bat).
+#include <winver.h>
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,1,0,0
+ PRODUCTVERSION 1,1,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_DLL
+ FILESUBTYPE 0x0L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404b0"
+    BEGIN
+      VALUE "CompanyName", "PBZ_MP"
+      VALUE "FileDescription", "PBZ_MP challenge board plugin"
+      VALUE "FileVersion", "1.1.0"
+      VALUE "InternalName", "lobby_challenge"
+      VALUE "LegalCopyright", "PBZ_MP authors, GPL-3.0"
+      VALUE "OriginalFilename", "lobby_challenge.dll"
+      VALUE "ProductName", "PBZ_MP"
+      VALUE "ProductVersion", "1.1.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x804, 1200
+  END
+END

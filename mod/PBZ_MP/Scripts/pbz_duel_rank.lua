@@ -57,7 +57,7 @@ function RKD.gate(tn)
             if pid == mp.myPid() then why = RKD.selfWhy()
             elseif RKD.idOf(pid) == "" then
                 why = string.format(T("%s 排位账号未就绪", "%s · RANKED ACCOUNT NOT READY"), mp.nameOf(pid))
-                mp.relChat(string.format("e|%d|rank", pid))
+                DUEL.say("e|%s|rank", pid)
             end
             if why then
                 DUEL.readySet[pid] = nil

@@ -483,7 +483,7 @@ end
 function MP.sizeWire() return string.format("msz=%d\n", tonumber(MP.cfg.size) or 0) end
 -- 12-02 用户"点创建房间先弹出模式，排序 1v1 / 里武林 / 淘汰 / 积分，选哪个开的房就默认是哪个"：
 -- 开房前的玩法选择页（main.lua NETUI.page = "hostmode"）用这两个。没装 / 停用的扩展玩法不列；别的扩展玩法排在最后
-MP.HOST_ORDER = { "duel", "tower", "royale", "prophunt", "elim", "score" }      -- 12-23 用户：登楼放 1v1 后面、里武林前面
+MP.HOST_ORDER = { "duel", "tower", "royale", "side", "prophunt", "lion", "elim", "score" }      -- 12-23 用户：登楼放 1v1 后面、里武林前面；12-28 基础包把后面几个收成「江湖百戏」「群雄混战」（NETUI.GROUPS）
 function MP.hostModes(T_)
     T_ = T_ or T
     local list, seen = {}, {}
@@ -528,7 +528,7 @@ function MP.quickEntries(T_)
             if okq and type(es) == "table" then
                 for _, e in ipairs(es) do
                     local mode, preset, size = m, e.preset, tonumber(e.size)
-                    list[#list + 1] = { mode = m, key = e.key, title = e.title, sub = e.sub, match = e.match, open = e.open,
+                    list[#list + 1] = { mode = m, key = e.key, title = e.title, sub = e.sub, match = e.match, open = e.open, hostAct = e.hostAct, note = e.note,      -- hostAct：不开房，自己处理（横版单人 = 打开路线图）
                         host = function()
                             if not MP.setMode(mode) then return nil end
                             if type(preset) == "function" then

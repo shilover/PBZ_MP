@@ -27,7 +27,9 @@ local H = MPS.addMode({ name = "prophunt", make = function(ctx, mp)
 end })
 M.provide("prophunt", H)
 
-local UIS = M.use("ui")
+local UIS, PV = M.use("ui"), M.use("pvp")
+H.panelOpen = PV and PV.panelOpen or nil      -- 面板 / 手柄轮盘开着时不收躲猫猫的键
+H.hideUi = UIS and UIS.hide or nil
 if UIS and UIS.addRoomTag then UIS.addRoomTag("prophunt", "[躲猫猫]", "[HIDE&SEEK]") end
 if UIS and UIS.addPage then
     local rules = UIS.addPage({ id = "rules", title = "躲猫猫规则", titleEn = "HIDE AND SEEK RULES", room = true, back = "main",

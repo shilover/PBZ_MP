@@ -50,7 +50,9 @@ local function engine() return o.engine or ROY.engineOf() end
 local function valid(a) return a ~= nil and G.valid(a) end
 local function loc(a) local ok, l = pcall(function() return a:K2_GetActorLocation() end); return ok and l or nil end
 local function d2(l, x, y) return math.sqrt((l.X - x) ^ 2 + (l.Y - y) ^ 2) end
+-- 横版（mods/side）借这里打整张地图，由它往 TT 上挂：place 收落点 / onDown 血见底 / onStep 每拍 / quiet 不弹场地提示 / free 不管出没出场地
 local function trial() local S = ROY.SAVE; return S and S.trial ~= nil and S.trial.slot == TT.SLOT and not S.trial.tower end
+TT.trial, TT.engine = trial, function() return engine() end
 function TT.ready() return trial() and ROY.SAVE.state == "royale" and not ROY.SAVE.busy end
 
 -- ---------------------------------------------------------------- 名单
@@ -60,6 +62,7 @@ function TT.bosses()
     local all, byId, seen = {}, {}, {}
     for n = 1, 3 do for _, b in ipairs(TIER.bosses(n) or {}) do if b.path and not byId[b.id] then byId[b.id] = b; all[#all + 1] = b end end end
     for _, b in ipairs(TIER.HIDDEN or {}) do if b.path and not byId[b.id] then byId[b.id] = b; all[#all + 1] = b end end      -- 左殇的结局两个形态
+    for _, b in ipairs({ table.unpack(all) }) do for _, p in ipairs(TIER.PHASE2 and TIER.PHASE2[b.id] or {}) do if not byId[p.id] then byId[p.id] = p; all[#all + 1] = p end end end      -- 各 Boss 的二阶段
     bosses = {}
     for _, id in ipairs(TT.BIG) do if byId[id] and not seen[id] then seen[id] = true; bosses[#bosses + 1] = byId[id] end end
     for _, b in ipairs(all) do if not seen[b.id] then seen[b.id] = true; bosses[#bosses + 1] = b end end
@@ -83,7 +86,10 @@ local function guardPlayer()
     if not valid(p1) then return end
     local hp, mx = tonumber((G.attrOf(p1, "Health"))), tonumber((G.attrOf(p1, "Health_Max")))
     if not (hp and mx and mx > 0) or hp > mx * TT.HEAL_AT then return end
-    if hp <= 1.5 and stat then
+    if TT.onDown then      -- 有命数的玩法：不自动补血，见底了交给它
+        if hp > 1.5 then return end
+        TT.onDown(p1)
+    elseif hp <= 1.5 and stat then
         stat.downs = stat.downs + 1
         say(T("已触发免死", "YOU WOULD BE DOWN"), string.format(T("第 %d 次，状态已回满", "%d time(s), refilled"), stat.downs), 1.5)
     end
@@ -93,14 +99,14 @@ local function guardPlayer()
 end
 
 -- ---------------------------------------------------------------- 刷怪
-local function put(rec, kind, x, y)
-    TT.queue[#TT.queue + 1] = { rec = rec, kind = kind, x = x, y = y, level = TT.level }
+local function put(rec, kind, x, y, z)
+    TT.queue[#TT.queue + 1] = { rec = rec, kind = kind, x = x, y = y, z = z, level = TT.level }
 end
 local function begin()
     if not stat then stat = { at = now(), n = 0, dead = 0, gone = 0, stuck = 0, outs = 0, downs = 0, fail = 0, shells = 0, bad = {} } end
 end
 -- 从想要的点开始一圈圈往外找：离玩家 5 米以上、离场上和排队的怪 ROOM 以上、不出场地；都不行就用原来的点
-local function spot(x, y, boss)
+local function freeSpot(x, y, boss)
     local taken, room = {}, boss and TT.ROOM_BOSS or TT.ROOM
     for _, b in ipairs(stat and stat.bad or {}) do taken[#taken + 1] = b end
     for _, m in ipairs(TT.live) do local l = m.at and loc(m.a); if l then taken[#taken + 1] = { l.X, l.Y } end end
@@ -121,6 +127,20 @@ local function spot(x, y, boss)
         end
     end
     return x, y
+end
+local function spot(x, y, boss, tries)
+    x, y = freeSpot(x, y, boss)
+    if TT.place then return TT.place(x, y, tries) end      -- 横版小样（mods/side）把落点收进它那条路里
+    return x, y
+end
+-- 指定种类和位置刷一只（横版排关卡用），z = 地面高度，不给就是场地的
+-- ex（横版）：hp = 血再乘几倍、elite / drop = 精英 / 掉落点编号，死的时候 TT.onDead(m) 里从 m.q 取
+function TT.spawnAt(rec, kind, x, y, z, ex)
+    if not (TT.ready() and rec and rec.path) then return false end
+    begin()
+    put(rec, kind, x, y, z)
+    for k, v in pairs(ex or {}) do TT.queue[#TT.queue][k] = v end
+    return true
 end
 function TT.spawnMobs(tier)
     if not TT.ready() then return false end
@@ -149,12 +169,23 @@ function TT.spawnBoss(i)
     out("登楼测试：排 Boss %s，等级 %d", tostring(rec.name), TT.level)
     return true
 end
+-- 原版的随机掉落：BP_RenewalNPC 身上的 LootComp（BP_NPCLootComp），死的时候按 DT_CombatLootDataTable 的概率发尘埃 / 材料 / 兵器。摘掉这一只身上的，不动全局表
+function TT.stripLoot(a)
+    local ok, r = pcall(function()
+        local c = a.LootComp
+        if not G.valid(c) then return false end
+        c:K2_DestroyComponent(a)
+        return true
+    end)
+    if not (ok and r) and not TT.lootWarn then TT.lootWarn = true; out("!! 登楼测试：原版掉落没摘掉：%s", ok and "没有 LootComp" or tostring(r)) end
+    return ok and r
+end
 local function spawnOne(q)
     local E = engine()
     if not E then out("!! 登楼测试：引擎接口拿不到"); return end
     local l = loc(G.getP1())
     local yaw = l and math.deg(math.atan(l.Y - q.y, l.X - q.x)) or 0
-    local a, info, ms = E.spawnMob(q.rec.path, { x = q.x, y = q.y, z = A.z + 200 }, yaw)
+    local a, info, ms = E.spawnMob(q.rec.path, { x = q.x, y = q.y, z = (q.z or A.z) + 200 }, yaw)
     if not a then
         stat.fail = stat.fail + 1
         out("!! 登楼测试：%s 没生成：%s", tostring(q.rec.name), tostring(info))
@@ -163,6 +194,7 @@ local function spawnOne(q)
     local okP, why = E.mobPrep(a, false)      -- 锁血 + 切下落，自己落地
     E.setFaction(a, "Faction.Enemy")
     stat.n = stat.n + 1
+    if TT.noLoot then TT.stripLoot(a) end
     TT.live[#TT.live + 1] = { a = a, rec = q.rec, kind = q.kind, at = now(), level = q.level, focusAt = -1e9, h = { actor = a }, q = q, full = a:GetFullName() }
     lockPlayer(true, "场上有怪")
     out("登楼测试：生成 %s（%s），读蓝图 %.0f ms，刚出来血 %s / %s%s", tostring(q.rec.name), q.kind, tonumber(ms) or -1,
@@ -185,7 +217,8 @@ local function shell(E, m)
     E.destroyMob(m.a)
     local again = q.tries < TT.TRIES
     if again then
-        q.x, q.y = spot(q.x, q.y, q.kind == "boss")
+        local x, y, z = spot(q.x, q.y, q.kind == "boss", q.tries)
+        q.x, q.y, q.z = x, y, z or q.z
         TT.queue[#TT.queue + 1] = q
     else stat.fail = stat.fail + 1 end
     out("!! 登楼测试：%s 是空壳（血上限一直是 0），拆掉，%s", tostring(m.rec.name), again and string.format("换点重刷（第 %d 次）", q.tries) or "不再试")
@@ -193,7 +226,7 @@ end
 local function setLevel(E, m)
     if (tonumber((G.attrOf(m.a, "Health_Max"))) or 0) <= 0 then return false end      -- 还没初始化：等，别每拍重挂锁血（太久了由 shell 处理）
     if (tonumber((G.attrOf(m.a, "Health_Min"))) or 0) <= 0 then E.mobPrep(m.a, false) end      -- 属性初始化会把刚挂的锁血冲掉，补一次
-    local hard = { hp = TT.HP_MUL }      -- 写法和登楼 / 里武林挑战同一份（E.levelKeep）
+    local hard = { hp = TT.HP_MUL * (m.q and m.q.hp or 1) }      -- 写法和登楼 / 里武林挑战同一份（E.levelKeep）
     local info, err = E.mobLevel(m.a, m.level, function(k, v) return TIER.bossLv1(m.rec.id, k, v) end, hard)
     if not info then
         if err == "not_ready" then return false end
@@ -216,12 +249,13 @@ local function finishWave()
     local sec = now() - stat.at
     out("登楼测试：这一波打完：生成 %d、打死 %d、自己不见 %d、没生成 %d、空壳 %d，用时 %.0f 秒；可能卡住 %d 次、出场拉回 %d 次、你本来倒下 %d 次",
         stat.n, stat.dead, stat.gone, stat.fail, stat.shells, sec, stat.stuck, stat.outs, stat.downs)
-    say(T("清场", "CLEAR"), string.format(T("%d 只，%.0f 秒；可能卡住 %d 次，出场 %d 次", "%d killed, %.0f s; stuck %d, out %d"), stat.dead, sec, stat.stuck, stat.outs), 5.0)
+    if not TT.quiet then say(T("清场", "CLEAR"), string.format(T("%d 只，%.0f 秒；可能卡住 %d 次，出场 %d 次", "%d killed, %.0f s; stuck %d, out %d"), stat.dead, sec, stat.stuck, stat.outs), 5.0) end
     stat = nil
     lockPlayer(false, "清完场")
 end
 local lastSpawn, lastLog = -1e9, -1e9
 function TT.step()
+    if TT.onStep then TT.onStep() end
     if not trial() then
         if stat or #TT.live > 0 or locked then forget("不在临时存档里") end
         playerAddr = nil
@@ -269,19 +303,25 @@ function TT.step()
             local okD, why = E.mobDie(m.a)
             out("%s登楼测试：打死 %s，用了 %.0f 秒%s", okD and "" or "!! ", tostring(m.rec.name), tn - m.at, okD and "" or ("（走不了原版死亡，直接拆掉：" .. tostring(why) .. "）"))
             if not okD then E.destroyMob(m.a) end
+            if TT.onDead then pcall(TT.onDead, m) end
             table.remove(TT.live, i)
         else
             if not m.leveled and tn - m.at >= TT.LEVEL_AT then m.leveled = setLevel(E, m) end
             if not m.grounded and tn - m.at >= TT.GROUND_AT then m.grounded = true; pcall(E.mobGround, m.a) end
+            local l = loc(m.a)
+            -- 本地双人：盯谁由 mods/couch 定（TT.pickTarget），没有就是 1P；下面的距离都按它盯的那个人算
             if m.leveled and tn - m.focusAt >= TT.FOCUS_SEC then
                 m.focusAt = tn
-                local okF, done, whyF = pcall(E.mobAggro, m.h, p1)
+                local okT, foe = false, nil
+                if TT.pickTarget and l then okT, foe = pcall(TT.pickTarget, l, m) end
+                m.foe = okT and valid(foe) and foe or p1
+                local okF, done, whyF = pcall(E.mobAggro, m.h, m.foe)
                 if not (okF and done) and not m.focusErr then
                     m.focusErr = true
                     out("!! 登楼测试：%s 定不上目标：%s", tostring(m.rec.name), tostring(okF and whyF or done))
                 end
             end
-            local l = loc(m.a)
+            local pl = valid(m.foe) and loc(m.foe) or pl
             -- 12-23 第四次：目标、仇恨、黑板都写上了，25 米外的小怪还是站着，要二十来米内才进战斗 → 没进战斗就让它自己走过来
             if l and m.leveled and not m.fought and tn - (m.chaseAt or -1e9) >= TT.CHASE_SEC then
                 m.chaseAt = tn
@@ -298,7 +338,7 @@ function TT.step()
             end
             if l then
                 local r = d2(l, A.x, A.y)
-                if tn - m.at > 2 and (r > TT.OUT_R or l.Z < A.z - TT.OUT_Z) then
+                if not TT.free and tn - m.at > 2 and (r > TT.OUT_R or l.Z < A.z - TT.OUT_Z) then
                     stat.outs = stat.outs + 1
                     out("!! 登楼测试：%s 出场了（离中心 %.0f 米、高差 %.0f 米），拉回中心", tostring(m.rec.name), r / 100, (l.Z - A.z) / 100)
                     pcall(function() m.a:K2_SetActorLocation({ X = A.x, Y = A.y, Z = A.z + 200 }, false, {}, true) end)
@@ -336,12 +376,15 @@ function TT.clear(why)
     TT.live, stat = {}, nil
     lockPlayer(false, "清场")
 end
-function TT.enter()
+-- opt（横版整张地图用）：pos 出生点、name 名字、onLoaded 读完做什么
+function TT.enter(opt)
+    opt = opt or {}
+    local pos, name = opt.pos or TT.START, opt.name or T("登楼：场地测试", "TOWER: ARENA TEST")
     local S = ROY.SAVE
     if ROY.active and ROY.active() then say(T("里武林对局中，请先结束对局", "FINISH THE HIDDEN WULIN MATCH FIRST")); return false end
     if S.busy or S.post or S.lwait or S.inRoyale() then say(T("存档切换中，请稍候", "SAVE STILL SWITCHING, TRY AGAIN")); return false end
-    local ok, msg = S.enter("登楼场地测试", true, { slot = TT.SLOT, level = TT.START.level, pos = TT.START, name = T("登楼：场地测试", "TOWER: ARENA TEST"),
-        onLoaded = function()
+    local ok, msg = S.enter("登楼场地测试", true, { slot = TT.SLOT, level = pos.level, pos = pos, name = name, mutate = opt.mutate,
+        onLoaded = opt.onLoaded or function()
             out("登楼测试：到场地了")
             say(T("登楼：场地测试", "TOWER: ARENA TEST"), T("Home 面板 → 场地测试 里刷怪", "Spawn monsters from the panel"), 5.0)
         end })
@@ -360,7 +403,7 @@ function TT.items(items, T_)
     T_ = T_ or T
     local function row(label, act) items[#items + 1] = { label = label, act = act } end
     if not trial() then
-        row(T_("进入场地测试（使用临时存档，不影响原进度）", "ENTER ARENA TEST (TEMPORARY SAVE)"), TT.enter)
+        row(T_("进入场地测试（使用临时存档，不影响原进度）", "ENTER ARENA TEST (TEMPORARY SAVE)"), function() TT.enter() end)
         row(T_("    需载入一次；沿用当前角色与装备，结束后自动还原", "    One load; your own character, restored afterwards"))
         return
     end

@@ -849,6 +849,17 @@ local BOX__ = {}     -- 装箱：selectorCache selectorPhase（拆分大文件�
         hatredNote("bbfail","!! 庞镇生存（Boss 仇恨）：黑板目标键 "..table.concat(BB_KEYS," / ").." 都写不进，黑板目标没写")
         return false
     end
+    -- 12-27 客机的替身停了 AI，黑板上的目标是空的：写着"没目标就不发射"的招（荆野甩头的血弹等）技能照跑、飞行物一个不出，看不到也打不到人。
+    -- 主人在打谁就给替身写上谁，它的马也写。目标没换时每秒看一次（游戏会清掉）
+    function E.replicaTarget(a,target,h)
+        local t=os.clock()
+        local want=G.pathOf(target)
+        if h.bbWant==want and t-(h.bbAt or -1e9)<1.0 then return end
+        h.bbWant,h.bbAt=want,t
+        blackboardTarget(a,target)
+        local m=G.mountOf and G.mountOf(a)
+        if valid(m) then blackboardTarget(m,target) end
+    end
     local function lockHatred(h,target,keepPaths)
         local a=actor(h)
         local removed,added={},false

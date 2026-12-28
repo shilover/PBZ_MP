@@ -713,10 +713,15 @@ function S.enter(why, challenge, trial)
     return true
 end
 -- 登楼的临时存档：真实进度原样拷一份，只改关卡和出生点
+-- 12-28 实测：同一关再进一次，上一次留下的临时档出生点一模一样，只核对出生点会把旧档当成写好了（读出来是上次的装备）→ 每次带一个新记号
+function S.newStamp()
+    S.stampN = (S.stampN or 0) + 1
+    return (string.format("t%d_%d_%d_%s", os.time(), math.floor(os.clock() * 1000), S.stampN, tostring({}):gsub("[^%w]", "")))
+end
 function S.writeTrialCopy(why)
-    local tr = S.trial
+    local tr, stamp = S.trial, S.newStamp()
     local okW, err = pcall(function()
-        local str = STORY.trialCopyString(jsonOf(S.REAL), tr.pos, tr.mutate)
+        local str = STORY.trialCopyString(jsonOf(S.REAL), tr.pos, tr.mutate, stamp)
         local r = UE.sub():ReplaceSaveString({ SaveSlotName = S.ROYALE, bSaveAdvanced = false, bShowSaveTip = false, Reason = 4 }, nil, str)
         local rt
         pcall(function() rt = r.ResultType end)
@@ -728,7 +733,7 @@ function S.writeTrialCopy(why)
         if S.busyErr(err) then out("庞镇存档：存档系统正忙（上一次还在写盘），1 秒后再写临时槽")
         else out("!! 庞镇存档：临时槽没写成（%s）：%s", tostring(why), tostring(err)) end
     end
-    return okW, nil, tr.pos
+    return okW, stamp, tr.pos
 end
 -- 还没开始读档就放弃：人一直在真实存档里，状态改回去就行
 function S.abortTrial(why)

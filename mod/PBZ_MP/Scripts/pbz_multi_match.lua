@@ -1307,7 +1307,7 @@ function MP.rulesRows(items, pT, brief)      -- brief = 房间页只要能改的
 
     local modeName = MODEX.of(MP.cfg.mode) and MP.modeTitle(MP.cfg.mode, T_)
                      or MP.isRanked() and T_("武林盟主", "RANKED")
-                     or MP.cfg.mode == "duel" and T_("1v1 对决（测试中）", "1V1 DUEL (BETA)")
+                     or MP.cfg.mode == "duel" and T_("1v1 对决", "1V1 DUEL")
                      or (MP.cfg.mode == "score" and T_("积分赛", "SCORE ATTACK") or T_("单局淘汰", "ELIMINATION"))
     items[#items + 1] = { id = "modepick", label = string.format(T_("玩法：< %s >", "MODE: < %s >"), modeName),
                           act = not MP.isRanked() and actIfIdle(function() MP.stepMode() end) or nil }     -- 11-15 房间人数跟着带过去；12-24 盟主房不能换玩法

@@ -273,7 +273,7 @@ ROY.MED_NAME = {
     Hulu = "药葫芦", GuiShen = "归神汤", RongQi = "容器维护液体", NingFengDan = "凝锋丹",
     Medicine_Duration = "慈花甘露", Medicine_Recover = "不尽水", Medicine_ResistanceElement = "青蛇药剂",
     Medicine_Interrupt = "幽冥鬼药", Medicine_ShachiAttack = "杀气溶血催化剂", Medicine_AdditionalRecover = "济生神药",
-    KuYe = "苦叶露", FeiJiu = "沸酒酿", Medicine_Ghost = "幻体灵药", Medicine_Element = "法事药酒",
+    KuYe = "苦叶露", Kuye = "苦叶露", FeiJiu = "沸酒酿", Medicine_Ghost = "幻体灵药", Medicine_Element = "法事药酒",
     Medicine_UltimateCharge = "长生饮", JinJiHeJi = "禁忌合剂", Medicine_Attack = "悲鸣药",
 }
 local okK, mkKit = pcall(require, "pbz_royale_kit")

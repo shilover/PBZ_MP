@@ -82,6 +82,9 @@ FNET = (function()     -- fornet 网络封装模块（全局：主块 local 已�
         profile = function(label, started) if NET.pt then NET.pt(label, started) end end })
 end)()
 LAT = FNET.LAT
+-- 12-27 多人房每个替身各有一份延迟记录（PEER 换的是全局名字 LAT），fornet 那边的函数按这个取"现在这份"。以前一律写公共那份，
+-- 替身自己那份停在它生成的那一刻 → 包龄越算越大 → NPM.frame 当包早就过期、整局不跟：替身一出招就滑走两三米
+function LAT.cur() return LAT end
 LAT.SKIP_MAX, LAT.SKIP_MIN, LAT.WINDUP_FLOOR, LAT.WINDUP_KEEP, LAT.SKIP_WAIT, LAT.NOTE_LOGS = 0.10, 0.03, 0.25, 0.6, 0.25, 10
 LAT.LEARN_MIN, LAT.LEARN_LO, LAT.LEARN_HI, LAT.SAVE_EVERY, LAT.LEARN_LOGS = 2, 0.08, 2.0, 60, 60     -- §84 学到的前摇 10 → 60 秒落一次盘
 -- 通知状态类名里带这些（不分大小写）算攻击判定窗口；带 BAD 里的不算

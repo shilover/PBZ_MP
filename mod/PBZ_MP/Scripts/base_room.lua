@@ -124,7 +124,8 @@ local function blankBar(a, last)
     if not last then for _, x in pairs(MOBBAR.lent) do if valid(x.bar) and valid(x.a) then skip[#skip + 1] = x.bar end end end
     return rawBarOf(a, true, skip)
 end
-function MOBBAR.step(h, a, tn, frac, label, name)
+-- ex（12-27）= 主人那边报来的 { shield = 0–1 或 nil（没盾）, shachi = 0–1 }；没有 ex（对方是旧版）= 杀气用这台替身自己的、不管盾
+function MOBBAR.step(h, a, tn, frac, label, name, ex)
     if tn >= (h.checkAt or -1e9) then
         h.checkAt = tn + MOBBAR.CHECK
         local hud = G.hudLayout()
@@ -139,14 +140,14 @@ function MOBBAR.step(h, a, tn, frac, label, name)
             local c = G.bossBarChar(h.bar)
             if c and not G.sameObj(c, a) then letGo(h); h.tryAt = nil      -- 后来绑上了别的怪：自己那条还在，重新找
             elseif h.tries < MOBBAR.TRIES and not G.bossBarListed(h.bar) then letGo(h); h.tryAt, h.lost = nil, true
-            else h.own, h.hp, h.sh, h.named = c ~= nil, nil, nil, nil end      -- 每秒整个重写一次：控件初始化晚了会把写过的盖掉
+            else h.own, h.hp, h.sh, h.named, h.shield = c ~= nil, nil, nil, nil, nil end      -- 每秒整个重写一次：控件初始化晚了会把写过的盖掉
         end
         if not h.bar then
             local b = not h.lost and rawBarOf(a) or nil      -- 游戏自己注册过的也直接用
             local bound = b ~= nil
             if not b and MOBBAR.turn == h and not h.lost then b = blankBar(a, h.tries >= MOBBAR.TRIES) end
             if b then
-                h.bar, h.own, h.hud, h.hp, h.sh, h.shAt, h.named = b, bound, hud, nil, nil, nil, nil
+                h.bar, h.own, h.hud, h.hp, h.sh, h.shAt, h.named, h.shield, h.shUp = b, bound, hud, nil, nil, nil, nil, nil, nil
                 MOBBAR.held[h] = b
                 if MOBBAR.turn == h then MOBBAR.turn = nil end
                 out("怪物替身血条：%s 有了（注册 %d 次%s）", label, h.tries, bound and "" or "，没绑怪，由模组写")
@@ -173,12 +174,24 @@ function MOBBAR.step(h, a, tn, frac, label, name)
     if not h.hp or math.abs(frac - h.hp) > 0.0005 then h.hp = frac; v = { hp = frac } end
     if not h.own then
         if not h.named then h.named = true; v = v or {}; v.name = name or label end
-        if tn >= (h.shAt or -1e9) then      -- 杀气没有同步，用这台替身自己的
+        if ex and ex.shachi then
+            if not h.sh or math.abs(ex.shachi - h.sh) > 0.004 then h.sh = ex.shachi; v = v or {}; v.sh = ex.shachi end
+        elseif tn >= (h.shAt or -1e9) then
             h.shAt = tn + MOBBAR.SH_SEC
             local sc, sm = tonumber((G.attrOf(a, "Shachi"))), tonumber((G.attrOf(a, "Shachi_Max")))
             local p = sc and sm and sm > 0 and math.max(0, math.min(1, sc / sm)) or nil
             if p and (not h.sh or math.abs(p - h.sh) > 0.005) then h.sh = p; v = v or {}; v.sh = p end
         end
+    end
+    if ex then      -- 盾：盖住杀气的那条蓝条
+        local s = ex.shield or false
+        if s and (not h.shield or math.abs(s - h.shield) > 0.004) or not s and h.shUp then
+            v = v or {}
+            v.shield, v.shieldNew = s, not h.shUp
+            h.shUp = s ~= false
+            if s and not h.shLogged then h.shLogged = true; out("怪物替身血条：%s 开盾了，蓝条 %.0f%%", label, s * 100) end
+        end
+        h.shield = s
     end
     if v then G.bossBarSet(h.bar, v) end
     return true
@@ -189,6 +202,47 @@ function MOBBAR.off(h, a)
     if h.hud and a then G.bossBarHide(a, h.hud) end
     if MOBBAR.turn == h then MOBBAR.turn = nil end
     letGo(h)
+end
+
+-- ---------------------------------------------------------------- 3c 队友替身打怪的倍率
+-- 12-27 双开实测：替身是 AI 控制的，游戏按"怪打怪"算它的伤害 = 玩家的（怪现在的最大血量 ÷ 它 1 级的最大血量）倍，几十到上百倍。
+-- 血由模组还原看不出来，杀气没还原 → 队友打两下 Boss 就破防，整场站着挨打、从不格挡。
+-- 这种算法不看出手者的攻击力（写成几十分之一照样扣那么多），只认"造成伤害"的系数 → 替身是玩家方（打不到我）时把这几项除掉这个倍数，
+-- 实测每下和我自己打的一样。敌对的替身（六十六天）同一个数也用来打我：除掉的同时把攻击力乘回来，打我不变（打怪不看攻击力）。
+-- 攻击力是放招那一刻拍下的、系数是砍中时才读：倍数变大马上换（中途那刀只会偏轻），变小 / 不用了要等他 IDLE 秒没出招（不然那刀大几十倍；召唤的剑客、留在场上的飞行物都带着放招时的攻击力，所以等 30 秒，多压一会儿打我还是不变）。每类伤害只能压一个总系数，再压分项（利器 / 火…）就除了两遍。
+-- src = 玩法给的函数：返回替身正在打的怪该除多少（没有怪 = nil）
+MOBDIV = { src = nil, SEC = 0.5, IDLE = 30.0, box = {}, KEYS = { DealtReductionMultiplier_Physical = true, DealtReductionMultiplier_Elemental = true,
+    DealtReductionMultiplier_ElementalAccumulation = true, DealtReductionMultiplier_ImpactShachi = true,
+    DealtReductionMultiplier_DefenceShachi = true, DealtReductionMultiplier_ReflectShachi = true } }
+-- 真实伤害没有系数可压（12-27 实测：琵琶一下 126 变成满血 850）→ 带真实伤害的招攻击力不乘回来：只有琵琶、远程影武处决，拙壁盾只有杀气那份是
+-- 返回 扣血要不要照原样, 扣杀气要不要照原样
+function MOBDIV.raw(name)
+    if not name then return false, false end
+    if name:find("Lute", 1, true) or name:find("Execution", 1, true) then return true, true end
+    return false, name:find("ZhuoBiDun", 1, true) ~= nil
+end
+function MOBDIV.rawKey(name) local a, b = MOBDIV.raw(name); return (a and 2 or 0) + (b and 1 or 0) end
+-- 返回 除多少, 攻击力乘多少（只有敌对的替身才 > 1）
+function MOBDIV.of(pup, key)
+    if not MOBDIV.src then return 1, 1 end
+    local t, b = os.clock(), MOBDIV.box[key]
+    if b and t - b.at < MOBDIV.SEC then return b.v, b.up end
+    if not b then
+        local n = 0
+        for _ in pairs(MOBDIV.box) do n = n + 1 end
+        if n > 32 then MOBDIV.box = {} end
+    end
+    local ok, v = pcall(MOBDIV.src, pup)
+    v = math.max(0.05, ok and tonumber(v) or 1)      -- 小于 1 = 怪的血被调低了（难度），替身打出来反而偏轻，同样补回去
+    local up = 1
+    if G.factionName(pup) ~= "Faction.Player" then
+        if not (BAL and BAL.active and BAL.active()) then return 1, 1 end      -- 不知道他在放哪招，分不出真实伤害 → 照旧
+        local st = PEER and PEER.ST
+        if b and b.up > v and st and st.pupAtkAt and now() - st.pupAtkAt < MOBDIV.IDLE then v = b.up end
+        up = v
+    end
+    MOBDIV.box[key] = { at = t, v = v, up = up }
+    return v, up
 end
 
 -- ---------------------------------------------------------------- 3d 头顶名字 / 血条

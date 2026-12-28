@@ -63,9 +63,11 @@ function E.mountGround(a)
     return true
 end
 E.MOUNT_GROUND = 10.0      -- 刷出来这么多秒内每半秒看一次
+-- 带 AIScript_Rider 的怪类名都有 _Rider，只有荆野没有（12-27 扫过全部怪物资产）：漏了它，客机上的荆野没有马
+E.RIDERS = { BP_Monster_JingYe_C = true }
 local function isRider(a)
     local ok, n = pcall(function() return a:GetClass():GetFName():ToString() end)
-    return ok and type(n) == "string" and n:find("_Rider", 1, true) ~= nil
+    return ok and type(n) == "string" and (n:find("_Rider", 1, true) ~= nil or E.RIDERS[n] == true)
 end
 function E.rideWait(a)
     if not isRider(a) or not G.mountOf or valid(G.mountOf(a)) then return false end
@@ -84,6 +86,7 @@ local F = {
     STUCK = 150.0, STUCK_SEC = 0.6, -- 走路时一直差这么多（被挡住）：直接拉过去
     RIDE_DZ = 40.0,                 -- 马在地上跑，高差这么多以内不管
     JUMP = 600.0, DZ = 150.0,       -- 一下差这么远直接到位 / 高差超过就摆高度
+    OWN = 12.0,                     -- 只在这边挨打（主人那边没播这个受击）：每秒补掉几成偏差
     LATE = 0.6,                     -- 刚看见这只怪时招已经放了这么久：不从头补放
 }
 E.F2 = F
@@ -146,6 +149,22 @@ function E.followTo(h, s)
     if s.vx then f.vAt, f.ride, f.combat, f.hseq, f.hact = t, s.ride == true, s.combat == true, s.hseq, s.hpath end
 end
 
+-- 12-27 客机砍中替身，它在这边自己播受击，动作里带着后退；主人那边的怪没退，两边差出一两米 →
+-- 客机照自己看到的砍，主人那边的替身砍空（怪不僵直、杀气不掉）。这种受击只播动作，位置跟主人
+local HURT = { "CharacterState.Hitreact.State", "CharacterState.HitReact.State", "CharacterState.Stand.Break" }
+local function ownHurt(a, h, f, mont)
+    local okK, k = pcall(function() return mont:GetAddress() end)
+    if not okK then k = G.pathOf(mont) end
+    if f.mk ~= k then
+        f.mk, f.own = k, false
+        if not (h.actNow and h.actNow ~= "" and G.pathOf(mont) == h.actNow) then
+            local ok, hit = pcall(G.tagsMatching, a, HURT)
+            f.own = ok and type(hit) == "table" and #hit > 0
+            for _, g in ipairs(f.own and hit or {}) do if tostring(g):find("Executing", 1, true) then f.own = false end end      -- 处决的位移要留着，两个人的动作才对得上
+        end
+    end
+    return f.own
+end
 local function seat(a)      -- 骑手挂在马鞍插槽上，相对位置本来是 0；被挪偏了就摆回去
     pcall(function()
         local r = a.RootComponent.RelativeLocation
@@ -180,13 +199,22 @@ local function step2(a, h, f)
     local l = (f.ride and body or a):K2_GetActorLocation()      -- 骑着马：两边都比马的位置
     local okM, mont = pcall(function() return a:GetCurrentMontage() end)
     local acting = okM and valid(mont)
-    local mode = (body ~= a or f.air) and "pos" or acting and "act" or "walk"
+    -- 站在桩上的 Boss（调用方标 h.perch）：主人那边是悬空的。这边也悬着、每帧贴着主人；不然往下掉，还会被上面 f.fly 带到地上（12-27 用户「客机看boss在地上」）
+    if h.perch or f.perch then
+        if h.perch then f.fly, f.ground = nil, nil end
+        local cm = p(a, "CharacterMovement")
+        if valid(cm) and (h.perch and tonumber((p(cm, "MovementMode"))) ~= 0 or not h.perch) then pcall(function() cm:SetMovementMode(h.perch and 0 or 3, 0) end) end      -- 0 = 不归移动组件管；设 5（飞行）会被游戏改成下落
+        f.perch = h.perch
+    end
+    local mode = (body ~= a or f.air or h.perch) and "pos" or acting and "act" or "walk"
     f.mode = mode
+    local own = false
+    if mode == "act" then own = ownHurt(a, h, f, mont) else f.mk = nil end
     local ahead = min(t - f.at, F.EXT)
     local fresh = t - f.at <= F.EXT
     local vx, vy = fresh and f.vx or 0, fresh and f.vy or 0
     local tx, ty = f.x, f.y
-    if mode ~= "act" then tx, ty = tx + f.vx * ahead, ty + f.vy * ahead end      -- 招式比主人晚放一个延迟，位置也晚一个延迟：不往前推
+    if mode ~= "act" or own then tx, ty = tx + f.vx * ahead, ty + f.vy * ahead end      -- 招式比主人晚放一个延迟，位置也晚一个延迟：不往前推
     local ex, ey, ez = tx - l.X, ty - l.Y, f.z - l.Z
     local d = sqrt(ex * ex + ey * ey)
     local st = E.f2
@@ -203,7 +231,10 @@ local function step2(a, h, f)
         mx, my, mz = ex * k, ey * k, ez * k
         if f.ground and not f.air and abs(ez) <= (f.ride and F.RIDE_DZ or F.DZ) then mz = 0 end      -- 马在地上跑：高低归它自己贴地
     elseif mode == "act" then
-        if d > F.SOFT then
+        if own then
+            local k = ease(F.OWN, dt)
+            mx, my = ex * k, ey * k
+        elseif d > F.SOFT then
             local k = ease(d > F.HARD and 8 or 2.5, dt) * (d - F.SOFT) / d
             mx, my = ex * k, ey * k
             if d > F.HARD then st.pull = st.pull + 1 end
@@ -231,7 +262,7 @@ local function step2(a, h, f)
     if f.fly and mode ~= "pos" and not tele then      -- 直接带到主人的高度，贴地了切走路
         if abs(ez) > 15 then mz = ez * ease(12, dt) else f.fly = nil; pcall(function() f.cm:SetMovementMode(1, 0) end) end
     end
-    rootMotion(a, f, mode ~= "pos")
+    rootMotion(a, f, mode ~= "pos" and not own)
     takeTurn(a, f, mode ~= "act" and body == a)
     if mode == "walk" and not tele then
         local sp = sqrt(vx * vx + vy * vy)
@@ -277,7 +308,7 @@ end
 function E.followStep(a, h)
     local f = h.fol
     if not f or not valid(a) then return end
-    if h.seg then E.segStep(a, h) end
+    if h.seg or h.pend then E.segStep(a, h) end
     if f.combat ~= nil and f.combat ~= (h.combatTag or false) then combatTag(a, h, f.combat) end
     if f.v2 then return step2(a, h, f) end
     return oldStep(a, h)
@@ -303,10 +334,21 @@ function E.f2Take()      -- 日志用：这一段的统计，取完清零
     return s
 end
 
+-- 位置包比名字快：动作名早就知道、技能名是新的时，以前当成没有技能，只播动作（12-27 舞狮尊主第二次跳桩，客机一只小狮子都没召）→
+-- 技能名没到先等，最多 NAME_WAIT 秒。d = 按怪存的一张表
+E.NAME_WAIT = 0.6
+function E.nameWait(d, seq, t)
+    if d.nwSeq ~= seq then d.nwSeq, d.nwAt = seq, t end
+    return t - d.nwAt < E.NAME_WAIT
+end
+
 -- ---------------------------------------------------------------- 位置包（状态包里的 mb=）
 -- <序号>,<局>;<编号>,x,y,z,朝向,vx,vy,状态（1 空中 + 2 骑马、位置是马的 + 4 战斗中）,动作号,动作名,技能名,目标,动作放了几毫秒[,马的动作号,马的动作名];…
 E.POSE = { SEC = 1 / 15, MAX = 12, HOLD = 0.35 }
-local function r0(v) return floor((tonumber(v) or 0) + 0.5) end
+local function r0(v)      -- 引擎偶尔给出 NaN / 无穷大的速度：当 0，不然 %d 报错、这一包所有怪都没发出去
+    v = tonumber(v) or 0
+    return v > -1e9 and v < 1e9 and floor(v + 0.5) or 0
+end
 -- w = 上次发的样子（调用方按怪存着）；动过的 HOLD 秒内都发，站着不动的不发（可靠通道每秒有一条保底）
 function E.poseChanged(w, s, tn)
     local x, y, z = s.hx or s.x, s.hy or s.y, s.hz or s.z
@@ -322,6 +364,43 @@ function E.poseItem(id, s, act, abil, hact)
         (s.air and 1 or 0) + (s.hx and 2 or 0) + (s.combat and 4 or 0),
         s.actSeq or 0, act, abil, s.target or 0, min(99999, r0((s.actPos or 0) * 1000))) .. (s.hx and string.format(",%d,%d", s.hseq or 0, hact or 0) or "")
 end
+-- 12-27 Boss 的盾（盖住杀气的蓝条）和杀气：替身停了 AI，自己不开盾、杀气也对不上 → 主人读了带过来。
+-- 短条目 <编号>,<盾千分比 + 1，0 = 没盾>,<杀气千分比>，和位置条目混在一起发；旧版按条目长度认，会跳过它
+E.BAR = { SEC = 0.2, KEEP = 1.0, STEP = 5 }
+local SHIELD_TAG = "CharacterState.AbilityState.Shield.HasShield"
+local function permille(a, k)
+    local v, m = tonumber((G.attrOf(a, k))), tonumber((G.attrOf(a, k .. "_Max")))
+    return v and m and m > 0 and max(0, min(1000, r0(v / m * 1000))) or nil
+end
+-- w = 调用方按怪存的一张表。返回要发的条目 / nil（没变，不用发）
+function E.barItem(w, id, a, tn)
+    if tn - (w.at or -1e9) >= E.BAR.SEC then
+        w.at = tn
+        local sh = permille(a, "Shield") or 0
+        if sh > 0 then
+            local ok, hit = pcall(G.tagsMatching, a, { SHIELD_TAG })
+            sh = ok and type(hit) == "table" and #hit > 0 and sh + 1 or 0
+        end
+        local sc = permille(a, "Shachi") or 0
+        if w.sh == nil or (sh > 0) ~= (w.sh > 0) or abs(sh - w.sh) >= E.BAR.STEP or abs(sc - w.sc) >= E.BAR.STEP or tn - w.chg >= E.BAR.KEEP then w.sh, w.sc, w.chg = sh, sc, tn end
+    end
+    if tn - (w.chg or -1e9) >= E.POSE.HOLD then return nil end
+    return string.format("%d,%d,%d", id, w.sh, w.sc)
+end
+-- 替身的杀气跟着主人的走：我打空它，它在我这边也照样破防；主人那边没空，我这边也不会先破防
+function E.shachiTo(a, frac)
+    local m, c = tonumber((G.attrOf(a, "Shachi_Max"))), tonumber((G.attrOf(a, "Shachi")))
+    if not (m and c and m > 0) or abs(c / m - frac) < 0.01 then return false end
+    local v = max(1, m * frac)
+    if G.setAttrBase then pcall(G.setAttrBase, a, "Shachi", v) end
+    return (pcall(G.setAttrCur, a, "Shachi", v))
+end
+-- 盾也跟着主人的走（没碎的才写；主人那边碎了 = 留 1，我下一刀就碎）
+function E.shieldTo(a, frac)
+    local m, c = tonumber((G.attrOf(a, "Shield_Max"))), tonumber((G.attrOf(a, "Shield")))
+    if not (m and c and m > 0) or c <= 1 or abs(c / m - (frac or 0)) < 0.01 then return false end
+    return E.hardAttr(a, "Shield", max(1, m * (frac or 0)))
+end
 local LIM = { 1e6, 1e7, 1e7, 1e7, 360, 20000, 20000, 7, 2147483647, 4096, 4096, 2147483647, 99999, 2147483647, 4096 }
 local NEG = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true }
 -- box = 按发的人存的 { serial }。返回 列表 / nil（不是这一局、旧包、写法不对）
@@ -333,7 +412,7 @@ function E.poseRead(data, key, box)
     local gone = box.serial and box.serial - serial or -1
     if gone >= 0 and gone < 200 then return nil end      -- 差得多 = 对方重开了一间房，序号从头数
     box.serial = serial
-    local list = {}
+    local list = {}      -- list.bars[编号] = { shield = 0–1 或 nil, shachi = 0–1 }
     for item in data:match(";(.*)$"):gmatch("[^;]+") do
         local v, ok = {}, true
         for x in item:gmatch("[^,]+") do
@@ -342,7 +421,10 @@ function E.poseRead(data, key, box)
             if not n or not LIM[i] or n > LIM[i] or n < (NEG[i] and -LIM[i] or 0) then ok = false; break end
             v[i] = n
         end
-        if ok and (#v == 13 or #v == 15) then
+        if ok and #v == 3 and v[2] >= 0 and v[2] <= 1001 and v[3] >= 0 and v[3] <= 1000 then
+            list.bars = list.bars or {}
+            list.bars[v[1]] = { shield = v[2] > 0 and (v[2] - 1) / 1000 or nil, shachi = v[3] / 1000 }
+        elseif ok and (#v == 13 or #v == 15) then
             list[#list + 1] = { id = v[1], x = v[2], y = v[3], z = v[4], yaw = v[5], vx = v[6], vy = v[7], air = v[8] % 2 == 1, ride = v[8] // 2 % 2 == 1, combat = v[8] >= 4, actSeq = v[9], act = v[10], abil = v[11],
                 target = v[12], age = v[13] / 1000, hseq = v[14], hact = v[15] }
         end

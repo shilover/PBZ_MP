@@ -12,7 +12,7 @@ local MATCH = P__.MATCH
 local K = P__.kit
 local ICONS = P__.icons or {}
 
-local SK = { scroll = {}, sub = {}, filter = "all", openOnly = false, modal = { consent = true, srvset = true } }
+local SK = { scroll = {}, sub = {}, gcard = {}, filter = "all", openOnly = false, modal = { consent = true, srvset = true } }
 GUISKIN = SK
 SK.K = K
 
@@ -42,7 +42,7 @@ local PIC = {
     brush = CH .. "T_SecondTab_SelectedBar", paper = CH .. "T_SelectedBG_Common", frame = CH .. "T_UI_Frame", btn = CH .. "T_ButtonDefault",
     duel = CH .. "T_UI_Weapon_All_Selected", royale = U .. "Hud/Art/ItemIconSource/T_Icon_Oddity", ranked = U .. "Hud/Art/ItemIconSource/T_Icon_Story",
     elim = CH .. "T_SecondTab_TuJian", score = CH .. "T_SecondTab_Quest_All", other = CH .. "T_SecondTab_Quest_Puzzle", classic = CH .. "T_UI_Weapon_Danshou_Selected",
-    tower = CH .. "T_SecondTab_Quest_Collection", prophunt = CH .. "T_SecondTab_Quest_Puzzle",
+    tower = CH .. "T_SecondTab_Quest_Collection", prophunt = CH .. "T_SecondTab_Quest_Puzzle", side = U .. "InGame/Map/Texture/T_Map_Portal", lion = U .. "Hud/Art/ico_Lionhead_small", fun = U .. "Hud/Art/ico_Lionhead_small", brawl = CH .. "T_SecondTab_TuJian",
     dummy = CH .. "T_SecondTab_QiMen", ai = CH .. "T_SecondTab__Wuqi_All", gear = CH .. "T_UI_Settings_Selected",
     balance = CH .. "T_SecondTab__Wuqi_Shuangchi", match = CH .. "T_UI_Weapon_All_Selected", combat = CH .. "T_SecondTab__ShaQiWuqi_Pohuai",
     res = CH .. "T_SecondTab_Medicine_All", spec = CH .. "T_SecondTab_Quest_Story", rules = U .. "Settings/Texture/T_SecondTab_Settings_YouXi",
@@ -52,7 +52,7 @@ local PIC = {
     add = CH .. "T_Slot_add", back = U .. "Settings/Texture/T_SettingArrow_White", hook = U .. "Settings/Texture/T_Hook", cross = CH .. "T_Selected_X",
 }
 local CARD = {       -- 玩法卡：图 + 取图的哪一段（0–1）
-    duel = { "65", 0.45 }, royale = { "19", 0.4 }, ranked = { "25", 0.5 }, elim = { "42", 0.5 }, score = { "13", 0.45 }, tower = { "31", 0.45 }, prophunt = { "08", 0.5 }, classic = { "54", 0.5 },
+    duel = { "65", 0.45 }, royale = { "19", 0.4 }, ranked = { "25", 0.5 }, elim = { "42", 0.5 }, score = { "13", 0.45 }, tower = { "31", 0.45 }, prophunt = { "08", 0.5 }, side = { "54", 0.45 }, lion = { "40", 0.45 }, fun = { "40", 0.45 }, brawl = { "42", 0.5 }, classic = { "54", 0.5 },
     dummy = { "02", 0.5 }, ai = { "53", 0.45 },
 }
 local MAPPIC = {     -- 关卡名（小写）→ 地点图
@@ -546,6 +546,7 @@ local function header(v, lb, inRoom, ai)
         if t.dot and t.dot() then K.rect(x + tw - 42, 32, 10, 10, RED) end
         local act = function()
                 if t[1] == "play" then
+                    SK.group = nil
                     if lb.mode == "ai" then switch(netMode(), goPage("main")) else goPage("main")() end
                 elseif t[1] == "list" then
                     local go = function() NETUI.roomWatch = false; if (NETUI.lobby or {}).specnoq == "1" then netuiCmd("specq", "on=1\n") end; NETUI.openRooms() end
@@ -629,7 +630,9 @@ end
 local DESC = {
     duel = { "双人对决，余者观战候场", "Two fight, the rest watch and queue" }, duelrk = { "排位争夺盟主，或自由对决", "Climb the ranks or duel for fun" }, royale = { "深入庞镇，猎杀 Boss，夺取兵器", "Explore Pangzhen, hunt bosses, take gear" },
     prophunt = { "化为物件藏身，被抓则转为搜寻者", "Hide as a prop; get caught and you join the seekers" },
+    lion = { "戴狮头立于木桩互喷火球，先落桩者败", "Lion heads, fireballs and poles: first one off loses" },
     tower = { "逐层登楼：挑战、Boss Rush 与玩家自制关卡", "Climb floor by floor: challenge, boss rush, player-made levels" },
+    side = { "横版闯关，单人或双人合作，沿路线图选关", "Side-scrolling, solo or co-op; pick your route on the map" },
     ranked = { "1v1 排位积分，规则固定", "Rated 1v1 matches, fixed rules" }, elim = { "多人混战，命数耗尽即出局", "Free-for-all, out when lives run out" },
     score = { "限时较量击败数", "Most defeats before time runs out" },
 }
@@ -683,11 +686,19 @@ local function drawCard(x, y, w, h, key, title, desc, on, corner)
     img(PIC[key] and key or "other", x + 16, y + h - 124, 46, 46, on and GOLD or PAPER)
     title = nice(title)
     local fs = K.tw(title, 29) > w - 92 and 22 or 29
-    text(K.cut(title, fs, w - 84), x + 72, y + h - 100, w - 76, fs, on and GOLD or PAPER)
+    if K.tw(title, fs) > w - 84 then      -- 卡多了没选中的很窄，「武林盟主 / 1v1」一行放不下：折成两行，不截断
+        for i, l in ipairs(K.wrap(title, 20, w - 84, 2)) do text(l, x + 72, y + h - 112 + (i - 1) * 24, w - 76, 20, on and GOLD or PAPER) end
+    else text(title, x + 72, y + h - 100, w - 76, fs, on and GOLD or PAPER) end
     for i, l in ipairs(K.wrap(desc, 17, w - 34, 2)) do text(l, x + 18, y + h - 58 + (i - 1) * 24, w - 24, 17, C("c3beb2")) end
     if corner then K.rect(x + w - K.tw(corner, 16) - 24, y + 10, K.tw(corner, 16) + 14, 28, C("080707", 0.7)); text(corner, x, y + 24, w - 17, 16, GREEN, 2) end
     K.frame(x, y, w, h, on and LINE or hov and C("ffffff", 0.4) or HAIR, on and 3 or 1)
     return click
+end
+-- 12-28 用户"还是做一个完整的二级菜单界面，不作为子入口"：点「江湖百戏」「群雄混战」进整页，里面的玩法各一张大卡，选好再开房。
+-- 还是 main 页（按钮用的都是主页那几行），只多记一个 SK.group = 正在看哪个入口；返回 / 手柄 B / 点「对战」页签回到上一层
+local function groupOf(cards)
+    for _, m in ipairs(cards) do if m.group and m.key == SK.group then return m end end
+    SK.group = nil
 end
 local function play(v, lb)
     local cards = cardsOf()
@@ -700,28 +711,51 @@ local function play(v, lb)
     local mp = BASEHOOK.mp
     if mode ~= "ranked" and SK.card == "ranked" and not SK.after and not rkNew(lb) then SK.card = nil end
     if mode == "ranked" and not SK.after then SK.card = "ranked" end
+    if SK.card == "ranked" and not rkNew(lb) then SK.group = nil end
     local cur = SK.card or (mp and mp.cfg and mp.cfg.mode)
+    local grp = groupOf(cards)
+    if grp then
+        cards, cur = {}, SK.gcard[grp.key] or (mp and mp.cfg and mp.cfg.mode)
+        for i, s in ipairs(grp.subs) do cards[i] = { key = s.mode, title = s.title } end
+    end
     if cur == "ranked" and rkNew(lb) then cur = "duel" end
     local sel = cards[1]
-    for _, m in ipairs(cards) do if m.key == cur then sel = m end end
+    for _, m in ipairs(cards) do if NETUI.holds(m, cur) then sel = m end end
     local _, rooms, away = UI.netuiTargets(lb)
     local cnt = mode ~= "ranked" and counts(rooms) or {}
-    heading(T("选择玩法", "Choose a mode"), 60, 128)
+    heading(grp and grp.title or T("选择玩法", "Choose a mode"), 60, 128)
+    if grp then button(1410, 104, 130, 40, T("返回", "Back"), { act = function() SK.group = nil end, size = 20 }) end
     local gap = 16
     local big = 430
     local w = (1480 - gap * (#cards - 1) - big) / math.max(1, #cards - 1)
+    if #cards > 1 and w >= big then      -- 只有两三张：平分，选中的那张宽一点
+        local all = 1480 - gap * (#cards - 1)
+        big = math.floor(all / #cards * 1.15)
+        w = (all - big) / (#cards - 1)
+    end
     local x = 60
     for _, m in ipairs(cards) do
         local on = m == sel
         local cw = on and (#cards == 1 and 1480 or big) or w
         local d = DESC[m.base and "duelrk" or m.key]
         local n = cnt[m.key]
+        if m.group then      -- 几个玩法共用的入口（12-28）：小字列出里面有什么，房间数合计
+            local ts = {}
+            for i, s in ipairs(m.subs) do
+                ts[i] = s.title
+                local c = cnt[s.mode]
+                if c then n = { (n and n[1] or 0) + c[1], (n and n[2] or 0) + c[2] } end
+            end
+            d = { table.concat(ts, " · "), table.concat(ts, " · ") }
+        end
         if m.base and cnt.ranked then local a, b = cnt.ranked, n or { 0, 0 }; n = { a[1] + b[1], a[2] + b[2] } end
         local rn = m.key == "ranked" and not rkNew(lb) and (mode == "ranked" and #rooms or #(away or {})) or 0
         local corner = m.key == "ranked" and (mode == "ranked" or rn > 0) and string.format(T("%d 间房", "Rooms %d"), rn)
                        or n and string.format(T("%d 间房 · %d 人", "Rooms %d · Players %d"), n[1], n[2]) or nil
-        if drawCard(x, 154, cw, 440, m.key, m.title, d and T(d[1], d[2]) or "", on, corner) and not on then
+        if drawCard(x, 154, cw, 440, m.key, m.title, d and T(d[1], d[2]) or "", on, corner) and (not on or m.group) then
             doit(function()
+                if grp then SK.gcard[grp.key] = m.key; return end
+                if m.group then SK.group = m.key end
                 SK.card = m.key
                 if m.key == "ranked" then switch("ranked"); return end
                 if SK.after and SK.after.mode == "ranked" and not NETUI.busy then SK.after, NETUI.want = nil, nil end      -- 还在等盟主：改主意了
@@ -734,7 +768,7 @@ local function play(v, lb)
     local y1, y2 = 616, 676
     if v.busy or SK.after then text(T("正在切换…", "Switching..."), 60, y1 + 20, 600, 21, GOLD); return end
     local sub, cx = nil, 60      -- 子类（里武林：挑战 / 六十六天 / 收集；登楼；1v1：武林盟主 / 1v1 对决）
-    if sel.subs then
+    if sel.subs and not sel.group then
         for _, s in ipairs(sel.subs) do
             if (SK.sub[sel.key] == nil and s.last) or SK.sub[sel.key] == s.key then sub = s end
         end
@@ -802,7 +836,7 @@ local function play(v, lb)
         for _, q in ipairs(tmp) do if q.quick and q.qmode == sel.key then quick[#quick + 1] = q end end
         if sub then
             if sub.sub then text(K.cut(sub.sub, 18, 1520 - cx), cx + 10, y1 + 19, 1530 - cx, 18, MUTE) end
-        else text(T("沿用上次设置，进入房间后仍可更改", "Hosts with your last settings; you can change them inside"), 60, y1 + 19, 900, 18, MUTE) end
+        elseif not sel.group then text(T("沿用上次设置，进入房间后仍可更改", "Hosts with your last settings; you can change them inside"), 60, y1 + 19, 900, 18, MUTE) end
         local xx = 60
         local first = true
         for _, q in ipairs(quick) do      -- 快速开始放第一位（12-22 用户）：有合适的房就进，没有就按预设开
@@ -814,7 +848,7 @@ local function play(v, lb)
             if sub and sub.key == "col" and q.quick ~= sel.key then keep = false end
             if keep then
                 local ttl = #quick > 1 and q.quick:find("solo", 1, true) and T("快速 · 单人", "Quick · Solo") or q.quick:find("duo", 1, true) and T("快速 · 双人", "Quick · Duo") or T("快速开始", "Quick start")
-                button(xx, y2, 250, 64, ttl, { kind = first and "main" or nil, act = q.act, sub = q.canJoin and T("有可加入的房间", "Join") or T("创建新房间", "Host") })
+                button(xx, y2, 250, 64, ttl, { kind = first and "main" or nil, act = q.act, sub = q.note or q.canJoin and T("有可加入的房间", "Join") or T("创建新房间", "Host") })
                 xx, first = xx + 266, false
             end
         end
@@ -822,16 +856,22 @@ local function play(v, lb)
             button(xx, y2, 270, 64, sub.pageTitle or T("打开", "Open"), { icon = sel.key, kind = "main", act = sub.page })
             xx, first = xx + 286, false
         end
-        button(xx, y2, 270, 64, T("创建房间", "Host a room"), { icon = sel.key, kind = first and "main" or nil, act = function() hostAs(sel, sub) end })
+        if sel.group then button(xx, y2, 270, 64, T("选择玩法", "Choose a mode"), { icon = sel.key, kind = "main", act = function() SK.group = sel.key end })
+        else button(xx, y2, 270, 64, T("创建房间", "Host a room"), { icon = sel.key, kind = first and "main" or nil, act = function() hostAs(sel, sub) end }) end
         xx = xx + 286
         local r, j = byId(v.items, "rooms"), byId(v.items, "join")
-        if r then button(xx, y2, 200, 64, T("找房间", "Rooms"), { icon = "portal", act = function() SK.filter = sel.key; r.act() end, it = r, off = not r.act }); xx = xx + 216 end
+        if r then button(xx, y2, 200, 64, T("找房间", "Rooms"), { icon = "portal", act = function() SK.filter = grp and grp.key or sel.key; r.act() end, it = r, off = not r.act }); xx = xx + 216 end
         if j then button(xx, y2, 220, 64, mode == "server" and T("输入房间号", "Enter a code") or T("输入地址", "Enter address"), { icon = "scroll", act = j.act, it = j, off = not j.act }) end
     end
     -- 剩下的入口：剪贴板 / 最近的地址、排行榜、扩展加的行
     local xx, y3 = 60, 764
     local rl = byId(v.items, "rules")
-    if rl and rank then SK.drawn[rl] = true      -- 盟主规则固定，通用规则不生效，不列（看「规则说明」）
+    local useless = rank
+    if not useless and mp and mp.modeFixed then      -- 12-28 用户：里武林 / 登楼 / 躲猫猫这些自己定死规则的，通用规则用不到，不列；一组玩法要全都用不到才不列
+        if sel.group then useless = #(sel.subs or {}) > 0; for _, s in ipairs(sel.subs or {}) do if not mp.modeFixed(s.mode) then useless = false end end
+        else useless = mp.modeFixed(NETUI.subMode(sel, sub)) end
+    end
+    if rl and useless then SK.drawn[rl] = true      -- 盟主规则固定，通用规则不生效，不列（看「规则说明」）
     elseif rl then xx = xx + 12 + chip(xx, y3, T("通用对局规则", "Match rules"), false, { icon = "rules", col = rl.changed and GOLD or nil, act = rl.act }); SK.drawn[rl] = true end
     if (sel.key == "royale" or sel.key == "tower") and mp and mp.headButton then
         local okh, hb = pcall(mp.headButton, T, sel.key)
@@ -855,7 +895,10 @@ end
 
 -- ---------------------------------------------------------------- 找房间
 local function modeName(k, cards)
-    for _, m in ipairs(cards) do if m.key == k then return m.base or m.title end end
+    for _, m in ipairs(cards) do
+        if m.key == k then return m.base or m.title end
+        for _, s in ipairs(m.group and m.subs or {}) do if s.mode == k then return s.title end end
+    end
     local rt = UI.ROOM_TAG and UI.ROOM_TAG[k]
     return rt and T(rt[1], rt[2]) or k == "old" and T("旧版 1v1", "Classic 1v1") or T("其他玩法", "Other")
 end
@@ -884,10 +927,12 @@ local function rooms(v, lb)
     local x = 60
     -- 武林盟主的房只有切到那种方式联机程序才去要（和普通房分两份列表）：也放一个筛选，点了换方式再开列表。
     -- 以前这里没有入口，在"找房间"里怎么筛都看不到别人开的排位房（12-22 用户）
+    local inGroup = {}
     local fl, onKey = { { "all", T("全部", "All") } }, mode == "ranked" and "ranked" or SK.filter
     for _, m in ipairs(cards) do
         if m.base then fl[#fl + 1] = { "ranked", m.subs[1].title } end      -- 找房间照旧分开筛：排位和不计分的不是一回事
         fl[#fl + 1] = { m.key, m.base or m.title }
+        if m.group and m.key == SK.filter then for _, s in ipairs(m.subs) do inGroup[s.mode] = true end end      -- 按入口筛，每间房照旧写具体玩法
     end
     local ow = K.tw(T("仅看可加入", "Joinable only"), 19) + 34
     local full, fs = 60, 19
@@ -916,7 +961,7 @@ local function rooms(v, lb)
     for _, t in ipairs(all) do
         local k = t.tg and (t.tg.k == "mp" or t.tg.k == "srv") and (t.tg.m or "elim") or "old"
         if mode == "ranked" or t.tg and t.tg.rk == "1" then k = "ranked" end
-        if (mode == "ranked" or SK.filter == "all" or SK.filter == k) and (not SK.openOnly or UI.roomOpen(t)) then list[#list + 1] = { t = t, k = k } end
+        if (mode == "ranked" or SK.filter == "all" or SK.filter == k or inGroup[k]) and (not SK.openOnly or UI.roomOpen(t)) then list[#list + 1] = { t = t, k = k } end
     end
     box(60, 160, 960, 660)
     local cur
@@ -997,7 +1042,8 @@ local function rooms(v, lb)
 end
 
 -- ---------------------------------------------------------------- 本房间
-local RUSED = { copy = true, copy4 = true, copy6 = true, stop = true, rules = true, settings = true, members = true, ready = true, mode = true, watch = true, chat = true, tp = true, forfeit = true, srvup = true }
+local RUSED = { copy = true, copy4 = true, copy6 = true, stop = true, rules = true, settings = true, members = true, ready = true, mode = true, watch = true, chat = true, tp = true, forfeit = true, srvup = true,
+                roomhead = true }      -- 12-28 用户「这句话没用」：我是几号、几个人、打到哪了、房主是谁，席位卡上都有；旧文字面板照旧写
 local RULECHIPS = { { "bal", "balance" }, { "dm", "combat" }, { "accn", "accessory" }, { "med", "medicine" }, { "wpnban", "weapon" }, { "edgeban", "phantom" }, { "accban", "accessory" } }
 function SK.myWeapon() local w = WBAN and WBAN.mine and WBAN.mine(); return w and w[1] or nil end      -- 我手上的主武器（和状态包 wpn= 同一份，自带缓存）
 local function seat(x, y, w, h, m)
@@ -1094,14 +1140,14 @@ local function room(v, lb)
     local y = SK.seatY + 24
     if y < 640 then
         local md, rl = byId(items, "mode"), byId(items, "rules")
-        heading(T("本局规则", "Rules"), 60, y, T("金色为已更改项", "Gold = changed from default"))
+        local fx = mp and mp.fixedRuleTitle and mp.fixedRuleTitle() or NET.locked and NET.locked()      -- 规则固定（玩法定死的 / 武林盟主）：通用规则改了也没用，不列
+        if md and md.act or not fx then heading(T("本局规则", "Rules"), 60, y, not fx and T("金色为已更改项", "Gold = changed from default") or nil) end
         y = y + 26
-        local fx = mp and mp.fixedRuleTitle and mp.fixedRuleTitle()
         local x = 60
         if md and md.act then x = x + 10 + chip(x, y, T("玩法设置", "Mode settings"), true, { act = md.act }); SK.drawn[md] = true end
-        if rl and rl.act then x = x + 10 + chip(x, y, T("通用规则", "Match rules"), true, { act = rl.act }); SK.drawn[rl] = true end
-        if fx then text(string.format(T("%s规则固定", "%s uses fixed rules"), T(fx[1], fx[2])), x + 8, y + 19, 700, 18, MUTE)
-        else
+        if rl and fx then SK.drawn[rl] = true
+        elseif rl and rl.act then x = x + 10 + chip(x, y, T("通用规则", "Match rules"), true, { act = rl.act }); SK.drawn[rl] = true end
+        if not fx then
             if not SK.chipAt or now() - SK.chipAt > 0.5 or now() < SK.chipAt or SK.chipZh ~= LANG.zh then
                 SK.chipAt, SK.chipZh, SK.chips = now(), LANG.zh, {}
                 for _, k in ipairs(RULECHIPS) do
@@ -1342,9 +1388,7 @@ local function conf(v, lb)
         return
     end
     local extra
-    if page == "settings:ui" then
-        extra = { label = T("面板样式：< 图形 >（点击切换至旧面板）", "PANEL STYLE: < GRAPHIC > (CLICK FOR THE OLD PANEL)"), act = function() SK.setStyle(false) end }
-    elseif page == "mods" and NETUI.lobby and (NETUI.lobby.role or "none") == "none" and BASEHOOK.mp then
+    if page == "mods" and NETUI.lobby and (NETUI.lobby.role or "none") == "none" and BASEHOOK.mp then
         extra = { label = T("旧版 1v1 房间（即将下线）…", "CLASSIC 1V1 ROOMS (RETIRING)..."), act = goPage("classic") }
     end
     if extra then local t = {}; for i, x in ipairs(rows) do t[i] = x end; t[#t + 1] = extra; rows = t; SK.items = rows end
@@ -1639,9 +1683,11 @@ local function padKey(k, v, lb, page, inRoom, fight)
         if v.edit then return doit(function() UI.editEnd("手柄 B") end, "取消") end
         if SK.pop then SK.pop = nil; return end
         -- 首页 / 短语窗口 = 关面板；有返回行的按返回；协议页没有返回行时不替玩家选，也是关；别的页回首页
-        local say = page == "phrases" or ONLINE and page == ONLINE.PAGE_SAY
+        local pg = UI.pages and UI.pages[page]
+        local say = page == "phrases" or ONLINE and page == ONLINE.PAGE_SAY or pg and pg.card and not pg.bad
         local back = page ~= "main" and not say and row(isBack)
         if back then return doit(back, "返回") end
+        if page == "main" and SK.group and not inRoom and lb.mode ~= "ai" then SK.group = nil; return end      -- 二级界面：回上一层
         if page == "main" or say or SK.modal[page] then return doit(function() UI.netuiSetOpen(false, "手柄 B") end, "关闭") end
         return doit(goPage("main"), "回首页")
     end
@@ -1667,22 +1713,11 @@ local function navRing()
 end
 
 -- ---------------------------------------------------------------- 宿主接口（fornet_ui.lua 的 guiBuild / base_chatui.lua 的 guiTick 调）
--- 屏幕上的对局文字（倒计时、比分、准备……）用和界面一样的字体；换回旧面板就用回原来的
-function SK.hudFont()
-    if SK.style == nil then SK.style = not (PREF and PREF.get and PREF.get("gui_style") == "0") end
-    if P__.HUD then P__.HUD.fontPath = SK.style and (U .. "Fonts/ZH_FZKaiTi_Font.ZH_FZKaiTi_Font") or nil end
-end
-SK.hudFont()
-function SK.want() return not SK.bad and SK.style ~= false end
-function SK.setStyle(on)
-    SK.style = on
-    SK.hudFont()
-    if PREF and PREF.set then PREF.set("gui_style", on and "1" or "0") end
-    out("图形界面：换成%s", on and "图形面板" or "旧面板")
-    SK.redo = true
-end
+-- 屏幕上的对局文字（倒计时、比分、准备……）用和界面一样的字体
+if P__.HUD then P__.HUD.fontPath = U .. "Fonts/ZH_FZKaiTi_Font.ZH_FZKaiTi_Font" end
+-- 12-26 用户"只有新的"：去掉"面板样式"开关（旧面板里没有切回来的入口）；以前存下的 gui_style=0 不再看。旧面板只剩出错时的退路，重启再用图形面板
+function SK.want() return not SK.bad end
 function SK.build(pc)
-    if SK.style == nil then SK.style = not (PREF and PREF.get and PREF.get("gui_style") == "0") end
     if not SK.want() then return nil end
     K.FONT = U .. "Fonts/ZH_FZKaiTi_Font"
     local w = K.build(pc)
@@ -1710,7 +1745,7 @@ function SK.tick(v)
     local pk = SK.pad
     SK.pad = nil
     if K.navReset then      -- 换页 / 开关弹窗：选中框回到新内容最上面
-        local key = tostring(NETUI.page) .. (v.edit and "|e" or "") .. (SK.pop and "|p" or "")
+        local key = tostring(NETUI.page) .. (v.edit and "|e" or "") .. (SK.pop and "|p" or "") .. (SK.group and "|" .. SK.group or "")
         if key ~= SK.navPage then SK.navPage = key; K.navReset() end
     end
     K.begin(); K.input()
@@ -1740,9 +1775,16 @@ function SK.tick(v)
         return
     end
     local say = not v.edit and (page == "phrases" or (ONLINE and page == ONLINE.PAGE_SAY))
-    if say then      -- 短语窗口自己一个样，不分大小界面
+    local own = not v.edit and UI.pages and UI.pages[page]      -- 12-27 玩法 mod 自己的小窗（addPage 的 card）
+    own = own and own.card and not own.bad and own or nil
+    if say or own then      -- 短语窗口自己一个样，不分大小界面
         SK.big = nil
-        editBox(false); K.backdrop(nil); sayCard(v)
+        editBox(false); K.backdrop(nil)
+        if say then sayCard(v)
+        else
+            local okC, errC = pcall(own.card, SK.kit, v)
+            if not okC then own.bad = true; out("!! 图形界面：%s 小窗出错，改用列表：%s", tostring(page), tostring(errC)) end
+        end
         v.items = SK.items
         SK.kbMove = false
         if pk then padKey(pk, v, lb, page, inRoom, fight) end
@@ -1804,7 +1846,6 @@ function SK.tick(v)
         local ok, err = pcall(td[1])
         if not ok then out("!! 图形界面：点「%s」出错 %s", tostring(td[2]), tostring(err)) end
     end
-    if SK.redo then SK.redo = nil; GUI.rebuild = true end
 end
 return SK
 end

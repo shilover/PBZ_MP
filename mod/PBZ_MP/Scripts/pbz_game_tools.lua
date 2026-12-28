@@ -54,6 +54,52 @@ function LO.spawnHome(st, a, path, at, r, tn)
     return note
 end
 
+-- ---------------------------------------------------------------- 大招落点标记
+-- 12-27 玩家：三号·乐师偶「玉瓒」放大招跳到角落。她的大招用 GetActorOfClass 在关卡里找一个标记物（原场地正中摆着），当位移落点；
+-- 模组的场地里没有 → 读出来是世界原点 (0,0,0)，朝原点飞、被场边挡在角落。扫全部怪的技能，同样写法的还有下面这几家。
+-- 刷这种怪时在 at（登楼 = 场地正中，里武林 = 它的出生点）放一个同样的标记物，每个世界每种一个，再刷就挪过去。
+-- 房主和客机都要放：客机那只放同一招时也按它位移。标记物只有组件（个别带调试文字），藏起来、关碰撞。
+-- 左边 = 怪蓝图路径里认的字（不分大小写）
+-- 【适配】BP_*_Snap_Center / *_SnapPoint / *_ToCenter / *_DomainCenter；UWorld:SpawnActor
+local MOBS_DIR = "/PBZCombatAsset/ActorData/Mobs/"
+LO.MARKS = {
+    { "yuzan", "068_YuZan/BP_YuZan_CA_Snap_Center" },
+    { "chilian_p2", "065_ChiLian_P2/BP_ChiLian_P2_Center" },
+    { "duyan", "059_DuYan/BP_DuYan_CA_Snap_Center" },
+    { "yanqiansui", "073_YanQianSui/BP_YanQianSui_SnapPoint" },
+    { "danghui", "DangHui/Ability/Passive/BP_Monster_DangHui_ToCenter" },
+    { "zuoshang", "054_ZuoShang/BP_ZuoShang_CA_02_SnapPoint" },
+    { "zuoshang", "054_ZuoShang/BP_ZuoShang_CA_03_SnapPoint" },
+    { "zuoshang", "054_ZuoShang/BP_ZuoShang_CA_03_DomainCenter" },
+    { "wuxuan", "JiangJun/Ability/WuXuan/Passive/BP_Monster_WuXuan_CAToCenter" },
+    { "bihai", "CanQu_BiHai/Ability/Passive/BP_Monster_CanQu_BiHai_ToCenter" },
+    { "qishu", "Qishu/ShowUp/BP_Monster_QiShu_SnapPoint_01" },
+}
+-- 返回 要记的日志 / nil（这种怪用不着）
+function LO.bossMarks(path, at)
+    local low, note = tostring(path):lower(), nil
+    for _, m in ipairs(LO.MARKS) do
+        if low:find(m[1], 1, true) then
+            LO.markA = LO.markA or {}
+            local name = m[2]:match("([^/]+)$")
+            local ok, err = pcall(function()
+                local a, p = LO.markA[name], { X = at.X, Y = at.Y, Z = at.Z }
+                if valid(a) then a:K2_SetActorLocation(p, false, {}, true); return end
+                local full = MOBS_DIR .. m[2] .. "." .. name .. "_C"
+                local cls = StaticFindObject(full)
+                if not valid(cls) then LoadAsset(full); cls = StaticFindObject(full) end      -- 要带 _C 的完整路径，只给包名读不出类
+                if not valid(cls) then error("类读不到", 0) end
+                a = E.world():SpawnActor(cls, p, { Pitch = 0, Yaw = 0, Roll = 0 })
+                if not valid(a) then error("生成失败", 0) end
+                pcall(function() a:SetActorHiddenInGame(true); a:SetActorEnableCollision(false) end)
+                LO.markA[name] = a
+            end)
+            note = (note and note .. "；" or "大招落点标记 ") .. name .. (ok and " 放好了" or " !! " .. tostring(err))
+        end
+    end
+    return note
+end
+
 -- ---------------------------------------------------------------- 退避重试
 -- rec = 调用方自己的记录表；opt.n / opt.at = 记在 rec 的哪两个字段（默认 n / at，里武林小怪用 failN / retryAt）。
 -- 这次失败后等 first × mul^(第几次 − 1) 秒，最多 cap 秒：里武林 first = 2 / cap 30（2、4、8…30）；召唤物阵营 first = 1（1、2、4…）；

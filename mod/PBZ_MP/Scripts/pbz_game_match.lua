@@ -315,6 +315,12 @@ function E.hudInView(h)
     return ok and v == true
 end
 -- 【适配】UserWidget:IsInViewport / GetOwningPlayer / GetVisibility
+-- 本地双人（mods/couch）给 2P 也建了一份同类的界面：找"我的界面 / 血条"时跳过
+function E.hudIsP2(w)
+    if not (ST and ST.couchPC) then return false end
+    local ok, o = pcall(function() return w:GetOwningPlayer() end)
+    return ok and valid(o) and sameObj(o, ST.couchPC)
+end
 function E.hudScore(h, pc)
     local inv = E.hudInView(h)
     local okO, owner = pcall(function() return h:GetOwningPlayer() end)
@@ -342,7 +348,7 @@ local function hudLayout()
     P.at = sec
     local pick, best, bestSuf, n, rows = nil, -1, nil, 0, {}
     for _, h in pairs(FindAllOf("PBZHUDLayout") or {}) do
-        if valid(h) then
+        if valid(h) and not E.hudIsP2(h) then
             n = n + 1
             local sc, why = E.hudScore(h, pc)
             local suf = E.hudSuffix(h)
@@ -535,12 +541,21 @@ local function bossBarDiag(actor)
 end
 
 -- 【适配】WB_BossHPBar_C:ForSeq_UpdateHealth / ForSeq_UpdateShachi(0~1)、ForSeq_SetNameText(FText)；字段 hp / sh / name，没给的不动
+-- 【适配】WB_BossHPBar_C.W_ShieldBar:SetBarPercent / UpdateBar(0~1)、.WidgetSwitcher_0:SetActiveWidgetIndex；字段 shield（0~1 / false）
 local function bossBarSet(bar, v)
     if not valid(bar) then return false end
     local ok = true
     if v.hp then ok = pcall(function() bar:ForSeq_UpdateHealth(v.hp) end) and ok end
     if v.sh then ok = pcall(function() bar:ForSeq_UpdateShachi(v.sh) end) and ok end
     if v.name then ok = pcall(function() bar:ForSeq_SetNameText(FText(v.name)) end) and ok end
+    if v.shield ~= nil then      -- 盾条和杀气条叠在同一格：0 = 杀气、1 = 盾；false = 没盾
+        ok = pcall(function()
+            if v.shield then
+                if v.shieldNew then bar.W_ShieldBar:SetBarPercent(v.shield) else bar.W_ShieldBar:UpdateBar(v.shield) end
+            end
+            bar.WidgetSwitcher_0:SetActiveWidgetIndex(v.shield and 1 or 0)
+        end) and ok
+    end
     return ok
 end
 
@@ -603,7 +618,7 @@ local function hpBarOwn(tn, p1)
     HPW.at = tn or 0
     for _, cls in ipairs({ "WB_PlayerHPBar_V1_C", "WB_PlayerHPBar_C" }) do
         for _, w in ipairs(FindAllOf(cls) or {}) do
-            local b = valid(w) and rawProp(w, "AnimHPBar_1")
+            local b = valid(w) and not E.hudIsP2(w) and rawProp(w, "AnimHPBar_1")
             if valid(b) and valid(rawProp(b, "MID_Bar")) then HPW.w = w; return w end
         end
     end

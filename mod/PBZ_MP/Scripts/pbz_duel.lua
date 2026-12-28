@@ -442,6 +442,17 @@ local function announceText(kind, pid)
     end
     return nil
 end
+-- 12-28 可靠通道把最近 128 条里一字不差的消息当重复丢掉：第二次换走对决的 off|、"准备 → 取消 → 再准备"的第二个 r| 对方都收不到。
+-- 同样的话再发时在数字前补 0（收方按数字读，旧版也认），第一次照原样
+function DUEL.say(fmt, v)
+    v = type(v) == "number" and string.format("%d", v) or tostring(v)
+    local key = fmt .. v
+    DUEL.said = DUEL.said or {}
+    local n = DUEL.said[key] or 0
+    DUEL.said[key] = n + 1
+    mp.relChat(string.format(fmt, ("0"):rep(n % 64) .. v))
+end
+
 local function showAnnounce(kind, pid)
     local msg = announceText(kind, pid)
     if msg then mp.notice(msg, msg, 3.5) end
@@ -449,7 +460,7 @@ end
 local function announce(kind, pid)
     if DUEL.rank then DUEL.rank.mark(kind, pid) end
     showAnnounce(kind, pid)
-    mp.relChat(string.format("t|%s|%d", kind, tostring(pid or 0)))
+    DUEL.say("t|" .. kind .. "|%s", pid or 0)
 end
 
 -- 回合 / 一场的结果另发一份（房主当观众时状态包走可靠聊天，这份保证各端都知道赢家 / 输家）
@@ -770,7 +781,7 @@ local function parseMdq(str)
                 if not DUEL.watchResendAt or t - DUEL.watchResendAt >= 3.0 then
                     DUEL.watchResendAt = t
                     DUEL.watchResendN = (DUEL.watchResendN or 0) + 1
-                    mp.relChat(string.format("w|%d|%d", me, mine and 1 or 0))
+                    DUEL.say("w|%s|" .. (mine and "1" or "0"), me)
                     if DUEL.watchResendN == 3 then
                         out("对决：房主还没收到我的只看不上场设置（继续每 3 秒补发，状态包也带着）")
                     end
@@ -807,6 +818,7 @@ local function applyNetState(mduStr, mdqStr, tn, mdaStr, mdmStr, rel)
     if staleState(nMid, nRd, st, tn, rel) then return false end
     DUEL.stateFrom = mp.hostPid()
     if not rel then DUEL.mduAt = tn end
+    DUEL.netAt, DUEL.leftAt = tn, nil
 
     local changed = (DUEL.mid ~= nMid or DUEL.fa ~= nFa or DUEL.fb ~= nFb or DUEL.round ~= nRd or DUEL.state ~= st)
     DUEL.mid, DUEL.fa, DUEL.fb = nMid, nFa, nFb
@@ -858,7 +870,9 @@ local function broadcastHostState(tn, force)
         local rkv = BC.hostRulesKv()
         if rkv and rkv ~= "" then
             DUEL.lastRuAt = tn
-            mp.relChat("ru|" .. rkv)
+            if DUEL.lastRu and rkv ~= DUEL.lastRu then DUEL.ruN = ((DUEL.ruN or 0) + 1) % 64 end      -- 规则改过去又改回来：尾巴多几个分号，别被当成重复的
+            DUEL.lastRu = rkv
+            mp.relChat("ru|" .. rkv .. (";"):rep(DUEL.ruN or 0))
         end
     end
 end
@@ -972,7 +986,7 @@ end
 -- 不过 = 那位当作没准备（走现有的准备超时换人路径），横幅点名，并给本人发一条提示。
 local function tellPid(pid, code)
     if not (pid and pid > 0) then return end
-    mp.relChat(string.format("e|%d|%s", pid, code))
+    DUEL.say("e|%s|" .. code, pid)
 end
 
 local function wbanGateBeforeCd(tn)

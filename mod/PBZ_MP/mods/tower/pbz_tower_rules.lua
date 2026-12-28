@@ -7,8 +7,10 @@
 --     P.weaponLevel(f) / snapped(f) / accSlots(f) / grown(f) 打第 f 层时拿了几次成长 / grows(f) 打完这层给不给成长 / picks(f) 给不给三选一 / noHitSec(f) / mobHp(f, v)
 --   束缚（R.BINDS）：准备层选，换折算分；R.bindVal / bindPct / bindScore / bindGoal
 --   P.floor(f) → { floor, kind = "mob" | "boss" | "final" | "top", level, list = { { rec, kind = "mob"/"elite"/"boss"/"comp", after = k }… } }
---     after = 第几只死了才出（顶层左殇二阶段接在一阶段后面，出在它倒下的地方）
+--     after = 第几只死了才出（二阶段接在一阶段后面，出在它倒下的地方）；also = 还要等第几只（同伴）；hp = 这只的血乘多少（没写按整层的）；sec = 打死加几秒（没写按 R.KILL）
+--     phases = 2：守底 Boss 两个阶段连打（12-27 用户，R.PHASE_*）
 --   P.preload(f) → 从第 f 层打到下一个休息层会用到的蓝图记录（休息时提前读好，第一次读一种要卡 0.1–3 秒）
+--   P.floor(f, true) / P.preload(f, true) → 两个人都在打时的那份：小怪层更多、单 Boss 层带小怪（R.DUO_*）；自定义关卡不变
 return function(TIER)
 local R = {
     TOP = 51,                       -- 顶层：左殇两阶段
@@ -28,11 +30,19 @@ local R = {
     -- 一局抽到哪几种差太多。平均：1–15 层 1039 → 943，16 层起约 1420 → 1356 / 1408（全用 700–1200 会少近三成）。精英、Boss 不动
     MOB_HP = { { 700, 1200 }, { 1100, 1900 }, { 1100, 1900 } },
     ALIVE_SOLO = 5, ALIVE_DUO = 6,  -- 同时最多几只，多的等死了一只再补
+    ALIVE_DENSE = 8,                -- 双人加难的层（不含自定义关卡）：小怪多了 1.6 倍，还是 6 只的话只是拖长、不会更难
+    -- 双人加难（12-27 用户）：小怪层的只数 ×1.6，多出来的都是普通小怪、精英不加；场上只有一只 Boss 的层另带 3–6 只小怪，越往上越多
+    DUO_MOB = 1.6, DUO_ADDS = { 3, 6 },
     INTER = 4.0,                    -- 层间歇几秒（不计时）
     PICK_SEC = 30.0,                -- 三选一多久不选就替你选
     -- 成长：Boss 数 0 → 8
     ATTACK = { 100, 200 }, HEALTH = { 850, 3086 }, SHACHI = { 400, 800 }, INFLICT = { 1000, 3630 },
     BOSS_GROW = 8,
+    -- 守底 Boss 两个阶段连打（12-27 用户：只有每段最后那只守底的连打，别的层只出一阶段）：每个阶段血 ×0.6、打死 +120 秒。
+    -- 玉琮的二阶段是三只一起上：每只血 ×0.3、+40 秒。都是先估的，要实测
+    PHASE_HP = 0.6, PHASE_SEC = 120, PHASE_HP3 = 0.3,
+    ESCORT_HP = 0.5, ESCORT_FEW = 3,      -- Boss 自己的随从（小雪、大师兄）：血减半（原版每只只有她的一点零头）；小雪和别的 Boss 同场时只带 3 只
+    PHASE_ONLY = {},      -- 连打太拖的那只写在这里（一阶段的 id = true）：守底直接出二阶段
 }
 
 function R.clampInt(v, lo, hi) v = math.floor(tonumber(v) or lo); return v < lo and lo or v > hi and hi or v end
@@ -87,8 +97,13 @@ function R.eliteCount(f)
     if f < 4 then return 0 end
     return math.min(3, math.floor(f / 20) + (f % 5 == 4 and 1 or 0))
 end
+function R.duoCount(n) return math.floor(n * R.DUO_MOB + 0.5) end
+function R.duoAdds(f, last)      -- 第 f 层的 Boss 带几只小怪；last = 单 Boss 层排到第几层
+    local lo, hi = R.DUO_ADDS[1], R.DUO_ADDS[2]
+    return R.clampInt(lo + (f - 1) * (hi - lo + 1) // last, lo, hi)
+end
 function R.hpMul(n) return (tonumber(n) or 1) >= 2 and R.HP_DUO or R.HP_SOLO end
-function R.aliveMax(n) return (tonumber(n) or 1) >= 2 and R.ALIVE_DUO or R.ALIVE_SOLO end
+function R.aliveMax(n, dense) return (tonumber(n) or 1) >= 2 and (dense and R.ALIVE_DENSE or R.ALIVE_DUO) or R.ALIVE_SOLO end
 
 -- ---------------------------------------------------------------- 种子随机（FNV-1a + 线性同余，各台一样）
 function R.rng(tag)
@@ -131,10 +146,10 @@ local function finish(P)
     P.picks = P.picks or P.grows
     function P.noHitSec(f) return R.NOHIT[R.tier(P.level(f))] * (P.hasBoss(f) and R.NOHIT_BOSS or 1) end
     function P.mobHp(f, v) return R.mobHp(P.level(f), v) end
-    function P.preload(f)      -- 从第 f 层打到下一个休息层会用到的蓝图
+    function P.preload(f, duo)      -- 从第 f 层打到下一个休息层会用到的蓝图
         local out, seen = {}, {}
         for i = f, P.top do
-            for _, x in ipairs(P.floor(i).list) do
+            for _, x in ipairs(P.floor(i, duo).list) do
                 if not seen[x.rec.path] then seen[x.rec.path] = true; out[#out + 1] = x.rec end
             end
             if P.isRest(i) then break end
@@ -143,21 +158,71 @@ local function finish(P)
     end
     return P
 end
-local function addBoss(d, b)      -- 一只 Boss 连它的同伴
+local function addBoss(d, b, alone)      -- 一只 Boss 连它的同伴（alone = 同伴先不上）
     if not b then return end
     d.list[#d.list + 1] = { rec = b, kind = "boss" }
-    for _, c in ipairs(b.companions or {}) do d.list[#d.list + 1] = { rec = c, kind = "comp" } end
+    for _, c in ipairs(not alone and b.companions or {}) do if not c.escort then d.list[#d.list + 1] = { rec = c, kind = "comp" } end end
+end
+local function addEscort(d, b, few)      -- 随从：按小怪算（血、加时），和 Boss 一起在场；自定义关卡不加（作者自己放）
+    for i, c in ipairs(b and b.escort or {}) do
+        if not few or i <= R.ESCORT_FEW then d.list[#d.list + 1] = { rec = c, kind = "mob", hp = R.ESCORT_HP }; d.escort = true end
+    end
+    if d.escort then d.alive = #d.list end      -- 这层同时在场的上限至少这么多
+end
+local function mobPool(tag, t, nMob, nElite)      -- 从第 t 档名单里抽这几种普通怪 / 精英
+    local rand, mobs, elites = R.rng(tag), {}, {}
+    for _, m in ipairs(TIER.mobs(t) or {}) do
+        if m.path and not R.SKIP[m.id] then local to = (m.tier or 1) >= 3 and elites or mobs; to[#to + 1] = m end
+    end
+    mobs, elites = shuffle(mobs, rand), shuffle(elites, rand)
+    while #mobs > nMob do mobs[#mobs] = nil end
+    while #elites > nElite do elites[#elites] = nil end
+    return { mobs = mobs, elites = elites }
+end
+-- 双人那份名单：原来的几只一只不少、顺序不变，只往里加普通小怪（所以按双人提前读的蓝图，剩一个人时也够用）。两只以上 Boss 一起上的层不加
+local function denser(seed, d, mobs, last)
+    local boss, at = 0, #d.list + 1
+    for i, x in ipairs(d.list) do
+        if (x.kind == "boss" or x.kind == "comp") and not x.after then boss = boss + 1 end
+        if x.kind == "elite" and i < at then at = i end      -- 精英照旧最后出
+    end
+    if boss > 1 or #mobs == 0 or d.escort then return d end      -- 自己带着随从的 Boss（小雪、大师兄）不再加
+    local o, rand = {}, R.rng(seed .. "|duo|" .. d.floor)
+    for k, v in pairs(d) do o[k] = v end
+    o.list = { table.unpack(d.list) }
+    for _ = 1, boss == 1 and R.duoAdds(d.floor, last) or R.duoCount(#d.list) - #d.list do
+        table.insert(o.list, at, { rec = mobs[rand(#mobs)], kind = "mob" })
+    end
+    return o
 end
 local function addTop(d) for i, b in ipairs(TIER.HIDDEN or {}) do d.list[#d.list + 1] = { rec = b, kind = "boss", after = i > 1 and #d.list or nil } end end      -- 左殇两阶段
--- 给每个 Boss 层挑一只，整局不重复（那一档抽完了才会重复）；slots = { { f, 名单档, 湮灭? } }
-local function pickBosses(seed, slots)
+local function addGuard(d, b)      -- 守底：有二阶段的两个阶段连打；同伴放到二阶段一起出（红衣女剑客，12-28 用户，原版就是这样）
+    local p2 = b and TIER.PHASE2 and TIER.PHASE2[b.id]
+    if not p2 then return addBoss(d, b) end
+    local only = R.PHASE_ONLY[b.id]
+    if not only then
+        addBoss(d, b, true)
+        for _, x in ipairs(d.list) do x.hp = R.PHASE_HP end
+        d.list[1].sec, d.phases = R.PHASE_SEC, 2
+    end
+    if not only then addEscort(d, b) end      -- 大师兄的 6 个弟子：清完才出二阶段
+    for _, r in ipairs(p2) do
+        d.list[#d.list + 1] = { rec = r, kind = "boss", after = not only and 1 or nil, clear = d.escort,
+            hp = #p2 > 1 and R.PHASE_HP3 or not only and R.PHASE_HP or nil, sec = #p2 > 1 and R.PHASE_SEC // #p2 or not only and R.PHASE_SEC or nil }
+    end
+    for _, c in ipairs(not only and b.companions or {}) do
+        if not c.escort then d.list[#d.list + 1] = { rec = c, kind = "comp", after = 1, clear = d.escort, hp = R.PHASE_HP } end
+    end
+end
+-- 给每个 Boss 层挑一只，整局不重复（那一档抽完了才会重复）；slots = { { f, 名单档, 湮灭? } }；skip(id) = 不要这只
+local function pickBosses(seed, slots, skip)
     local used, bosses = {}, {}
     for _, sl in ipairs(slots) do
         local f, t, final = sl[1], sl[2], sl[3]
         local list = shuffle(final and TIER.finalPool(t) or TIER.challengePool(t), R.rng(seed .. "|boss|" .. f))
         local pick, spare
         for _, b in ipairs(list) do
-            if b.path and not isZuo(b.id) then
+            if b.path and not isZuo(b.id) and not (skip and skip(b.id)) then
                 spare = spare or b
                 if not used[b.id] then pick = b; break end
             end
@@ -176,34 +241,27 @@ local function pickSet(list)
     return function(f) return on[f] == true end
 end
 function R.plan(seed)
-    local P, pools, cache = { seed = tostring(seed), variant = "chal", top = R.TOP, level = R.level, eq = R.level, isRest = R.isRest }, {}, {}
+    local P, pools, cache, dense = { seed = tostring(seed), variant = "chal", top = R.TOP, level = R.level, eq = R.level, isRest = R.isRest }, {}, {}, {}
     P.picks = pickSet(R.CHAL_PICKS)
     function P.hasBoss(f) return R.kind(f) ~= "mob" end
     local function pool(f)
         local t = R.tier(f)
         local key = math.floor((f - 1) / 10) .. ":" .. t
-        if pools[key] then return pools[key] end
-        local rand = R.rng(P.seed .. "|pool|" .. key)
-        local mobs, elites = {}, {}
-        for _, m in ipairs(TIER.mobs(t) or {}) do
-            if m.path and not R.SKIP[m.id] then local to = (m.tier or 1) >= 3 and elites or mobs; to[#to + 1] = m end
-        end
-        mobs, elites = shuffle(mobs, rand), shuffle(elites, rand)
-        while #mobs > R.POOL_MOB do mobs[#mobs] = nil end
-        while #elites > R.POOL_ELITE do elites[#elites] = nil end
-        pools[key] = { mobs = mobs, elites = elites }
+        pools[key] = pools[key] or mobPool(P.seed .. "|pool|" .. key, t, R.POOL_MOB, R.POOL_ELITE)
         return pools[key]
     end
     local slots = {}
     for f = 5, R.LAST, 5 do slots[#slots + 1] = { f, R.tier(f), f % 10 == 0 } end
     local bosses = pickBosses(P.seed, slots)
-    function P.floor(f)
+    function P.floor(f, duo)
         f = R.clampInt(f, 1, R.TOP)
+        if duo then dense[f] = dense[f] or denser(P.seed, P.floor(f), pool(f).mobs, R.LAST); return dense[f] end
         if cache[f] then return cache[f] end
         local d = { floor = f, kind = R.kind(f), level = R.level(f), list = {} }
         local function add(rec, kind, after) if rec then d.list[#d.list + 1] = { rec = rec, kind = kind, after = after } end end
         if d.kind == "top" then addTop(d)
-        elseif d.kind ~= "mob" then addBoss(d, bosses[f])
+        elseif d.kind == "final" then addGuard(d, bosses[f])
+        elseif d.kind ~= "mob" then addBoss(d, bosses[f]); addEscort(d, bosses[f])
         else
             local pl, rand = pool(f), R.rng(P.seed .. "|floor|" .. f)
             local n = R.mobCount(f)
@@ -221,31 +279,35 @@ function R.plan(seed)
     return finish(P)
 end
 
--- ---------------------------------------------------------------- Boss Rush（12-23 用户定的编排）
--- 1–5 / 6–10 / 11–15 层：入阵者 / 破局者 / 逆天者，各四只途中 Boss + 第五层一只湮灭 Boss，不重复；
--- 16–20 层双 Boss、21–25 层三 Boss，从有关联的组合里随机，组不重复；前面打过的 Boss 会在组合里再出现；
+-- ---------------------------------------------------------------- Boss Rush（12-23 用户定的编排，11–20 层 12-27 重排）
+-- 1–4 / 6–9 层：入阵者 / 破局者的途中 Boss，一层一只；5 / 10 / 15 / 20 层守底：入阵者 / 破局者 / 破局者 / 逆天者，两个阶段连打；守底和途中都不重复；
+-- 11–14 层双 Boss，从有关联的组合里随机（R.RUSH_DUO，和守底撞了的那组不用）；16–19 层逆天者途中 Boss 随机两只。
+--   为什么组合在前、逆天者在后（12-27 用户问的）：组合里多是前两档的 Boss，逆天者两只放在 11 层会比 16–20 层还难（耗时多 13%、挨一下多掉两成）；
+-- 21–25 层三 Boss，从有关联的组合里随机，组不重复；前面打过的 Boss 会在组合里再出现（只出一阶段）；
 -- 26–30 层固定的三 Boss（R.RUSH_LAST）。每层打完都休息、写出下一层是谁；给三选一的层写死在 R.RUSH_PICKS（12-23 用户）。
 -- 第 f 层 = 挑战的第 2f 层（怪物等级、兵器等级、成长都照那一层），打完第 5 / 10 层也休息
 R.RUSH_TOP = 30
 R.RUSH_FIX = 25      -- 这层之后是固定的
+R.RUSH_TIER = { 1, 2, 2, 3 }      -- 1–5 / 6–10 / 11–15 / 16–20 层的守底和小怪用哪一档
+R.RUSH_ADDS = 20     -- 双人时单 Boss 层带的小怪加到这层为止
+R.RUSH_MOBS = 3      -- 双人时 Boss 带的小怪，一段（5 层）抽几种：每层都休息、都要现读，种类少一点
 -- 打完哪些层给三选一：写死（12-23 用户），不跟着成长算；加属性仍跟怪物等级
 R.RUSH_PICKS = { 1, 3, 5, 7, 9, 11, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29 }
 -- 几只一起上时每只的血再乘这个，叠在单人 ×0.5 上（12-23 用户定：双 60%、三 50%，不然太难）；每只照样按 Boss 加时
 R.RUSH_HP = { 1, 0.6, 0.5 }
+R.RUSH_DUO_HP = 0.5     -- 11–14 层的组合：那时兵器和成长都没满，血比 16–19 层再少一点
 -- { 键, 中文名, 英文名, { 能用的 Boss }, 必上的几只（排在前面）}；名单比要的多就随机挑
 local LAW = { "QiShu_Huo", "QiShu_Lei", "QiShu_Du", "QiShu_Bing" }
 local DOLL = { "FemaleVessel_YuZan", "YuBi", "FemaleVessel_YuDing", "YuCong_P1" }
-R.RUSH_DUO = {
-    { "guard", "少主护卫", "THE YOUNG LORD'S GUARDS", { "Yuu", "TieGui" } },
-    { "ghost", "鬼差", "GHOST CONSTABLES", { "GuiChai_Yellow_MoDao", "GuiChai_Yellow_ShuangGou", "GuiChai_Cyan_ShuangYue" } },
-    { "law", "灭法之法", "THE LAW-BREAKERS", LAW },
-    { "doll", "编号人偶", "NUMBERED DOLLS", DOLL },
-    { "thug", "暴徒", "THE THUGS", { "MobMan_Elite_Sword", "MobMan_Elite", "PengMeng_Axe" } },
+R.RUSH_DUO = {      -- 三 Boss 用到的几伙不放在这里
     { "husk", "掌门与大师残躯", "THE HUSKS", { "BiYuan", "CanQu_BiHai" } },
     { "dragon", "两个游龙", "TWO YOULONGS", { "YouLong_SecondBrother", "YouLong_Harpoon" } },
     { "puppet", "操偶师与乐师偶", "PUPPETEER AND DOLL", { "Danghui", "FemaleVessel_YuZan" } },
     { "seven", "七星剑阵", "SEVEN-STAR SWORD ARRAY", { "HuaShan_Blue", "EMei_Sword_JianZhen" } },
     { "cannon", "雷枪与虎炮", "SPEAR AND CANNON", { "ChangHong_Spear", "LeiDang" } },
+    -- 12-27 加的两组：上面有两组带守底 Boss，撞上时要有得换
+    { "mania", "剑痴与拳痴", "SWORD AND FIST", { "HuaQianXIao", "LuanShi" } },
+    { "doctor", "神医与女妖骨", "THE DOCTOR AND THE BONE WITCH", { "Maddoctor_Elite", "GuWanYue" } },
 }
 R.RUSH_TRIO = {
     { "guard", "少主与护卫", "THE YOUNG LORD AND GUARDS", { "MuXiaoKui", "Yuu", "TieGui" } },
@@ -262,10 +324,7 @@ R.RUSH_LAST = {      -- 第 26 / 27 / 28 / 29 / 30 层
     { "finale", "魔渊 · 左殇 · 少主", "THE LAST THREE", { "MoTian", "ZuoShang_P2", "MuXiaoKui_P2" } },
 }
 -- 里武林名单里没有、只有登楼用的形态
-R.EXTRA_BOSS = {
-    { id = "BP_Monster_MuXiaoKui_P2", name = "“组织”少主：沐小葵（二阶段）", en = "Mu Xiaokui, Young Mistress of the Order (Phase 2)",
-      path = "/PBZCombatAsset/ActorData/Mobs/064_MuXiaoKui_P2/BP_Monster_MuXiaoKui_P2.BP_Monster_MuXiaoKui_P2_C", cls = "BP_Monster_MuXiaoKui_P2" },
-}
+R.EXTRA_BOSS = { (TIER.PHASE2 or {}).BP_Monster_MuXiaoKui and TIER.PHASE2.BP_Monster_MuXiaoKui[1] }
 local byId
 function R.bossById(id)      -- 蓝图名去掉 BP_Monster_；含湮灭、左殇各形态和同伴
     if not byId then
@@ -296,30 +355,55 @@ local function pickGroups(tag, groups, n, floors, avoid)
     return o
 end
 function R.rush(seed)
-    local P, cache = { seed = tostring(seed), variant = "rush", top = R.RUSH_TOP }, {}
+    local P, cache, dense, pools = { seed = tostring(seed), variant = "rush", top = R.RUSH_TOP }, {}, {}, {}
     function P.level(f) return R.clampInt(f, 1, P.top) * 2 end
     function P.isRest(f) return f > 0 and f < P.top end
     P.picks = pickSet(R.RUSH_PICKS)
     function P.shown(f) return f >= 1 end      -- 打之前先写出这层是谁
     function P.hasBoss() return true end
     local tag, slots, used = P.seed .. "|rush", {}, {}
-    for f = 1, 15 do slots[f] = { f, (f - 1) // 5 + 1, f % 5 == 0 } end
-    local bosses = pickBosses(tag, slots)
+    local function stage(f) return R.RUSH_TIER[(f - 1) // 5 + 1] end
+    for _, f in ipairs({ 5, 10, 15, 20, 1, 2, 3, 4, 6, 7, 8, 9 }) do slots[#slots + 1] = { f, stage(f), f % 5 == 0 } end
+    local function masked(id) return id:find("MoTian", 1, true) ~= nil end      -- 金面具和魔渊留到 27 / 29 / 30 层
+    local bosses = pickBosses(tag, slots, masked)
+    local guard = {}
+    for f = 5, 20, 5 do if bosses[f] then guard[bosses[f].id] = true end end
     local trio = pickGroups(tag .. "|3", R.RUSH_TRIO, 3, 5, {})
     for _, x in ipairs(trio) do used[x[1][1]] = true end
-    local duo = pickGroups(tag .. "|2", R.RUSH_DUO, 2, 5, used)
+    local free = {}
+    for _, g in ipairs(R.RUSH_DUO) do
+        local hit = false
+        for _, id in ipairs(g[4]) do hit = hit or guard["BP_Monster_" .. id] end
+        if not hit then free[#free + 1] = g end
+    end
+    local duo = pickGroups(tag .. "|2", free, 2, 4, used)
+    local hell = {}      -- 16–19 层：逆天者途中 Boss，整局不重复
+    for _, b in ipairs(shuffle(TIER.challengePool(3), R.rng(tag .. "|hell"))) do if b.path and not isZuo(b.id) and not masked(b.id) then hell[#hell + 1] = b end end
     local last = {}
     for i, g in ipairs(R.RUSH_LAST) do last[i] = pickGroups(tag .. "|last|" .. i, { g }, 3, 1, {})[1] end
-    function P.group(f) return f > R.RUSH_FIX and last[f - R.RUSH_FIX] or f > 20 and trio[f - 20] or f > 15 and duo[f - 15] or nil end
-    function P.floor(f)
+    function P.group(f) return f > R.RUSH_FIX and last[f - R.RUSH_FIX] or f > 20 and trio[f - 20] or f > 10 and f < 15 and duo[f - 10] or nil end
+    function P.floor(f, duo)
         f = R.clampInt(f, 1, P.top)
+        if duo and f <= R.RUSH_ADDS then
+            local t = (f - 1) // 5 + 1
+            pools[t] = pools[t] or mobPool(tag .. "|mobs|" .. t, R.RUSH_TIER[t], R.RUSH_MOBS, 0)
+            dense[f] = dense[f] or denser(tag, P.floor(f), pools[t].mobs, R.RUSH_ADDS)
+            return dense[f]
+        end
         if cache[f] then return cache[f] end
         local d = { floor = f, kind = f % 5 == 0 and "final" or "boss", level = P.level(f), list = {} }
         local g = P.group(f)
         if g then
-            d.name, d.hp = { g[1][2], g[1][3] }, R.RUSH_HP[#g[2]]
+            d.name, d.hp = { g[1][2], g[1][3] }, f < 15 and R.RUSH_DUO_HP or R.RUSH_HP[#g[2]]
             for _, b in ipairs(g[2]) do d.list[#d.list + 1] = { rec = b, kind = "boss" } end
-        else addBoss(d, bosses[f]) end
+            if #g[2] == 2 then for _, b in ipairs(g[2]) do addEscort(d, b) end end      -- 七星剑阵那组：6 个弟子全上，血和守底一样（12-28 用户：大师兄 + 6 个弟子本来就是一个完整的 Boss）
+        elseif f > 15 and f < 20 then
+            d.hp = R.RUSH_HP[2]
+            local two = {}
+            for i = 0, 1 do two[i + 1] = hell[((f - 16) * 2 + i) % #hell + 1]; d.list[i + 1] = { rec = two[i + 1], kind = "boss" } end
+            for _, b in ipairs(two) do addEscort(d, b, true) end
+        elseif d.kind == "final" then addGuard(d, bosses[f])
+        else addBoss(d, bosses[f]); addEscort(d, bosses[f]) end
         cache[f] = d
         return d
     end

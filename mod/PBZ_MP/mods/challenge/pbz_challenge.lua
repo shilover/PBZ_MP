@@ -11,10 +11,10 @@ local M = {
 M.MODES = {
     { "duel", "1v1 对决", "1v1 Duel", "pvp", 2, 12, 2, room = "duel" }, { "ranked", "武林盟主", "Ranked", "pvp", 2, 2, 2, room = "duel" },
     { "elim", "单局淘汰", "Elimination", "pvp", 2, 12, 4, room = "elim" }, { "score", "积分赛", "Score Attack", "pvp", 2, 12, 4, room = "score" },
-    { "hunt", "躲猫猫", "Hide and Seek", "pvp", 2, 12, 4, room = "prophunt" },
+    { "hunt", "躲猫猫", "Hide and Seek", "pvp", 2, 12, 4, room = "prophunt" }, { "lion", "舞狮对决", "Lion Duel", "pvp", 2, 4, 2, room = "lion" },
     { "royale66", "六十六天", "Wulin 66 Days", "pve", 2, 12, 4, room = "royale", sub = "d66" }, { "royalechal", "里武林挑战", "Wulin Challenge", "pve", 2, 2, 2, room = "royale", sub = "chal" },
     { "royale", "里武林收集", "Wulin Collect", "pve", 2, 12, 4, room = "royale", sub = "col" }, { "tower", "登楼", "Tower", "pve", 2, 2, 2, room = "tower", sub = "chal" },
-    { "bossrush", "Boss Rush", "Boss Rush", "pve", 2, 2, 2, room = "tower", sub = "rush" },
+    { "bossrush", "Boss Rush", "Boss Rush", "pve", 2, 2, 2, room = "tower", sub = "rush" }, { "side", "横版过关", "Side-Scroller", "pve", 2, 2, 2, room = "side" },
 }
 local BYID = {}
 for _, m in ipairs(M.MODES) do BYID[m[1]] = m end
@@ -395,7 +395,7 @@ function M.draw(U)
     if why then return blocked(U, why, key) end
     if M.down and not M.list and not M.q.list then return blocked(U, M.down) end
     local x = 60
-    for _, t in ipairs({ { "all", T("全部", "All") }, { "pvp", T("对战", "PvP") }, { "pve", T("里武林 · 登楼", "Wulin · Tower") }, { "mine", string.format(T("我的（%d）", "Mine (%d)"), #M.mine) } }) do
+    for _, t in ipairs({ { "all", T("全部", "All") }, { "pvp", T("对战", "PvP") }, { "pve", T("闯关", "PvE") }, { "mine", string.format(T("我的（%d）", "Mine (%d)"), #M.mine) } }) do
         x = x + 10 + U.chip(x, 108, t[2], M.f == t[1], { act = function()
             M.f, M.sel, M.form, M.linking = t[1], nil, nil, nil
             if t[1] ~= "mine" then M.list = nil; M.refresh(1) end

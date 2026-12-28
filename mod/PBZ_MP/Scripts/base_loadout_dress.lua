@@ -69,9 +69,16 @@ function LO.apply(pup, att)
     local names = LO.names(pup)
     if not (names and att and att ~= "") then return end
     local pk = pathOf(pup)
+    local mobDiv, mobUp = 1, 1
+    if MOBDIV then mobDiv, mobUp = MOBDIV.of(pup, pk) end      -- 12-27 队友替身打怪：除掉游戏"怪打怪"的倍率
+    local upOf = { Attack = mobUp, ShachiAttack = mobUp }
+    if mobUp ~= 1 then
+        local rh, rs = MOBDIV.raw(BAL.last)
+        upOf.Attack, upOf.ShachiAttack = rh and 1 or mobUp, rs and 1 or mobUp
+    end
     local attKey = pk .. "|" .. att .. (STD.active() and "|std" or "")
     local key = attKey .. "|" .. LO.atkScale .. "|hp" .. tostring(LO.hpScale or 1) .. DOT.key()      -- §199 持续伤害的增伤变了也重写；§495 状态系数变了也重写
-        .. "|zm" .. tostring(NET and NET.rzmb) .. (STD.active() and ("|w" .. tostring(NET and NET.rwge)) or "")   -- §349 对方损血增伤 / 武器状态变了也重写
+        .. "|zm" .. tostring(NET and NET.rzmb) .. (STD.active() and ("|w" .. tostring(NET and NET.rwge)) or "") .. "|md" .. mobDiv .. "|" .. upOf.Attack .. "|" .. upOf.ShachiAttack   -- §349 对方损血增伤 / 武器状态变了也重写
     local first = key ~= LO.appliedKey
     -- §479 替身放了带状态的武器招（黑魔伤大招挂魔剑 Buff 等，ABUF.TRIG）后 LO.ATK_WATCH 帧内：每帧看替身攻击力还是不是模组写的，
     --   被游戏重算了当帧重写。11-30 18:45:50 / 18:46:02 魔剑挂上后 Attack 回到 280（模组写 3.5），大招第一段原始 -3086 = 一下满血；
@@ -126,7 +133,7 @@ function LO.apply(pup, att)
     local nSet, changed, reset = 0, {}, {}
     LO.lastWant = LO.lastWant or {}
     for _, n in ipairs(names) do
-        local want = DOT.want(n, (vals[n] or LO.neutral(n)) * (LO.SCALED[n] and LO.atkScale or 1.0)
+        local want = DOT.want(n, (vals[n] or LO.neutral(n)) * (LO.SCALED[n] and LO.atkScale or 1.0) / (mobDiv ~= 1 and MOBDIV.KEYS[n] and mobDiv or 1.0) * (upOf[n] or 1.0)
             * (n == "Attack" and (LO.hpScale or 1) or 1))   -- §199；§495 状态系数只乘 Attack
         local cur = read and read(n)
         if type(cur) == "number" and math.abs(cur - want) > 1e-4 then

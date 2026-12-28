@@ -30,7 +30,7 @@ local TW = {
     ENTER_TRIES = 8, ENTER_SEC = 60.0,      -- 试够次数、也过了这么多秒才放弃（存档系统正忙要等）
    
     START = { level = "PBZ_Xigu_WP", X = 4125.0, Y = 289738.0, Z = 1999326.0, yaw = -105.0 },
-    caps = "tower_ease",       -- 告诉房主我认难度（TW.canStart）
+    caps = "tower_ease,tower_duo2",      -- 告诉房主我认难度、认双人加难的名单（TW.canStart）
     cfg = { team = 1, variant = "chal", map = nil, bind = 0, ease = 1 },        -- 房主选的：1 单人 / 2 双人；哪种玩法；自定义用哪个关卡 { name, author, id, rev, data }；束缚（R.BINDS 的编号）；难度（TIER.EASE）
     ROOM = 4,                  -- 房间人数：上场的 1 / 2 个，多出来的观战（12-24 用户）
     WATCH_TRIES = 4, WATCH_GAP = 20.0,      -- 观众去场地最多试几次、隔多久
@@ -126,6 +126,7 @@ MOBS = d.mkMobs({
     dmgMul = function(bd, src) return BODY.dmgMul(R.hitKind(bd, src)) end,
     mobHp = function(f, v) return TW.run and TW.run.plan and TW.run.plan.mobHp(f, v) or v end,
     bossLv1 = d.TIER.bossLv1,
+    weaponMult = function() local run = TW.run; return run and run.plan and ROY.KIT and ROY.KIT.mult and ROY.KIT.mult(run.plan.weaponLevel(run.floor)) or 1 end,      -- 这层的兵器等级 → 伤害倍率（每级 +10%）
     onBonus = function(bd, src, extra) BODY.note(R.hitKind(bd, src), extra) end,
     onKill = function(m) TW.onKill(m) end,
 })
@@ -133,11 +134,11 @@ TW.MOBS = MOBS
 -- 开局那次提前读：第一段要用的 + 这一局后面读一次特别慢的（net/royale_bossload.txt 记着，彭猛 3–5 秒），最慢的先读、加起来不超过 SLOW_MAX。
 -- 12-24 用户"时不时会卡一下"：以前到了那一层的休息层才读，打到一半停两三秒
 TW.SLOW_MS, TW.SLOW_MAX = 800, 10000
-function TW.slowRecs(plan)
-    local first, slow, seen, sum = plan.preload(1), {}, {}, 0
+function TW.slowRecs(plan, duo)
+    local first, slow, seen, sum = plan.preload(1, duo), {}, {}, 0
     for _, r in ipairs(first) do seen[r.path] = true end
     for f = 2, plan.top do
-        for _, x in ipairs(plan.floor(f).list) do
+        for _, x in ipairs(plan.floor(f, duo).list) do
             local ms = not seen[x.rec.path] and ROY.bossLoadOf and tonumber(ROY.bossLoadOf(x.rec))
             seen[x.rec.path] = true
             if ms and ms >= TW.SLOW_MS then slow[#slow + 1] = { r = x.rec, ms = ms, i = #slow } end
@@ -241,9 +242,9 @@ local function sync(force)
     local tn = now()
     if not force and tn - run.sentAt < 1.0 then return end
     run.sentAt, run.serial = tn, run.serial + 1
-    send("S", string.format("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d|%s|%s|%s|%s", run.serial, PHN[run.phase], run.floor, run.cleared,
+    send("S", string.format("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d|%s|%s|%s|%s", run.serial, PHN[run.phase], run.floor, run.cleared,
         math.floor(run.remain * 10), math.floor(run.sec * 10), run.bosses, run.kills, run.downs, math.floor(left(run) * 10),
-        math.floor((run.mul or R.hpMul(run.team)) * 100), run.alive or R.aliveMax(run.team), run.why and run.whyN or 0, run.bind, run.ease,
+        math.floor((run.mul or R.hpMul(run.team)) * 100), run.alive or R.aliveMax(run.team), run.why and run.whyN or 0, run.bind, run.ease, run.duo and 1 or 0,
         run.phase == "fight" and MOBS.deadMask() or "", pack(run.ready), pack(run.out), pack(run.wait)))
     if run.plan and (run.phase == "load" or next(run.wait) or tn - (run.askAt or -1e9) < 3.0) then      -- 还有人在进场、有观众在问：告诉他们玩的是哪种、哪个关卡
         send("K", run.serial .. "," .. run.variant .. (run.map and "," .. run.map.rev or ""))
@@ -293,7 +294,7 @@ local function enter(phase, floor, why)
         gear(floor, "休息层")
         if floor == 1 and fit() then BODY.clean(p1(), true); BODY.applyStats(p1(), run.plan.grown(1), true, "开局"); BODY.potFill("开局") end
         MOBS.clear("休息层", true)      -- 刚打死的留着把死亡动作播完，到时间自己收（12-23：以前这里连尸体一起收，看着像 Boss 直接消失）
-        if mine() or run.scene then MOBS.preload(floor == 1 and TW.slowRecs(run.plan) or run.plan.preload(floor)) end
+        if mine() or run.scene then MOBS.preload(floor == 1 and TW.slowRecs(run.plan, run.team == 2) or run.plan.preload(floor, run.team == 2)) end
     elseif phase == "inter" then
         run.till = now() + R.INTER
         gear(floor, "层间")
@@ -302,7 +303,7 @@ local function enter(phase, floor, why)
         gear(math.min(run.plan.top, floor + 1), "Boss 后")
         if fit() and not run.out[myPid()] and not run.wait[myPid()] then
             run.offer = R.offer(run.plan.seed, floor, myPid(), R.bindVal(run.bind, "med") == 1)
-            say(T("选一项强化", "CHOOSE AN UPGRADE"), T("按 1 / 2 / 3", "Press 1 / 2 / 3"), 4.0)
+            say(T("选一项强化", "CHOOSE AN UPGRADE"), not TW.PICK and T("按 1 / 2 / 3", "Press 1 / 2 / 3") or "", TW.PICK and 1.2 or 4.0)      -- 有窗口：马上就弹（pbz_tower_pick.lua）
         end
     elseif phase == "fight" then
         run.till, run.hurt, run.myHurt, run.lastHp, run.downAt = nil, {}, false, nil, nil
@@ -312,15 +313,15 @@ local function enter(phase, floor, why)
         end
         if isHost() then
             local n = #crew()
-            run.mul, run.alive = R.hpMul(n), R.aliveMax(n)
+            run.mul, run.alive, run.duo = R.hpMul(n), math.max(R.aliveMax(n, run.variant ~= "custom"), run.plan.floor(floor, n >= 2).alive or 0), n >= 2      -- run.duo：这层用双人那份名单，随 S 发给队友和观众；剩一个人时从下一层起回到单人的
         end
         if run.wait[myPid()] then MOBS.clear("刚回来，这层不上场"); MOBS.floor = 0; return end
-        local pl = run.plan.floor(floor)
+        local pl = run.plan.floor(floor, run.duo)
         if TW.testRide and pl.kind == "mob" and not others() then pl = TW.ridePlan(pl) end
         MOBS.begin(pl, run.mul or R.hpMul(run.team), run.alive or R.aliveMax(run.team))
         local sub = pl.kind == "mob" and string.format(T("%d 只", "%d enemies"), #pl.list)
                     or pl.name and T(pl.name[1], pl.name[2])
-                    or pl.list[1] and TW.recName(pl.list[1].rec) or ""
+                    or TW.bossLine(pl)
         say(floor >= run.plan.top and T("顶层", "TOP FLOOR") or string.format(T("第 %d 层", "FLOOR %d"), floor), sub, 2.5)
     elseif phase == "over" then
         run.till = now() + TW.OVER_SEC
@@ -382,7 +383,7 @@ function TW.onKill(m)
     if not run or not isHost() then return end
     run.kills = run.kills + 1
     if m.kind == "boss" then run.bosses = run.bosses + 1 end
-    local add = R.killSec(m.kind) * R.bindVal(run.bind, "time") / 100
+    local add = (m.sec or R.killSec(m.kind)) * R.bindVal(run.bind, "time") / 100
     run.remain = run.remain + add
     run.gain = { sec = add, at = now() }
 end
@@ -467,6 +468,7 @@ local function onState(from, data)
     run.mul, run.alive, run.syncAt = v[11] / 100, v[12], now()
     run.why = WHYS[v[13]]
     TW.useEase(v[15])
+    run.duo = v[16] == 1      -- 旧版房主不发 = 他刷的是原来那份
     if TW.useBind(v[14] or 0, "房主定的") then run.meReady = nil end      -- 要在换阶段之前
     run.out, run.wait = unpackSet(outs), unpackSet(waits)
     if v[4] > 0 and run.phase == "load" and mine() and not TW.loaded() then run.late = true end
@@ -493,6 +495,10 @@ function TW.onChat(rest)
     elseif op == "M" and from == hostPid() then MOBS.onState(data)
     elseif op == "N" and from == hostPid() then MOBS.onName(data)
     elseif op == "X" then MOBS.onHit(from, data)
+    elseif op == "H" then local f, off = data:match("^(%d+),%d+(,?0?)$"); if f then MOBS.onHead(from, tonumber(f), off == ",0") end
+    elseif op == "J" then MOBS.onFire(from, tonumber(data:match("^(%d+),%d+$")))
+    elseif op == "Q" then MOBS.onPoles(from, data, from == hostPid())
+    elseif op == "F" and from == hostPid() then MOBS.onFeet(data)
     elseif op == "D" and from == hostPid() then
         local f, id, who = data:match("^(%d+),(%d+),(%d+)$")
         if f then MOBS.onDead(tonumber(f), tonumber(id), tonumber(who)) end
@@ -856,11 +862,11 @@ function TW.watchStep(tn)
             if not run.scene then
                 run.scene = MOBS.natives()      -- 我这个存档里场地上本来就有的，收召唤物时不碰
                 out("登楼：到场地了，观战")
-                MOBS.preload(run.plan.preload(run.floor))
+                MOBS.preload(run.plan.preload(run.floor, run.team == 2))
                 ask()      -- 动作名单在我来之前就发过了
             end
             -- 传送换了世界，怪的名单跟着清掉了：这一层重新列一遍，位置和死活等下一包
-            if run.phase == "fight" and #MOBS.defs == 0 then MOBS.begin(run.plan.floor(run.floor), run.mul or R.hpMul(run.team), run.alive or R.aliveMax(run.team)) end
+            if run.phase == "fight" and #MOBS.defs == 0 then MOBS.begin(run.plan.floor(run.floor, run.duo), run.mul or R.hpMul(run.team), run.alive or R.aliveMax(run.team)) end
         else run.scene = nil end
     end
     if run.scene then MOBS.step(tn) elseif run.phase ~= "load" then goWatch(tn) end
@@ -918,7 +924,7 @@ function TW.catchUp(tn)      -- 我回来了，已经在临时存档里：把成
     local mx = tonumber((G.attrOf(a, "Health_Max")))
     if mx then BODY.setAttr(a, "Health", mx * TW.REVIVE_HP) end
     run.halfTill = tn + 12      -- 12-23 17:04 实测：读完档约 5 秒后游戏自己补满一次，那次压回来（TW.step）
-    MOBS.preload(run.plan.preload(run.floor))
+    MOBS.preload(run.plan.preload(run.floor, run.team == 2))
     say(T("欢迎归来", "WELCOME BACK"), run.wait[myPid()] and T("通过本层后上场", "You join when this floor is cleared") or "", 4.0)
     out("登楼：回来补齐：打完 %d 层，强化 %d 项，半血，药 %s", run.cleared, n, lf and "接着离开时剩的" or "各 1 次")
     TW.lockStep(true)
@@ -963,9 +969,16 @@ function TW.canStart(parts)
         return false, T("房主须亲自上场；如需观战，请由对方创建房间", "THE HOST HAS TO PLAY: TO WATCH SOMEONE, LET THEM HOST")
     end
     if TW.cfg.team == 2 and type(parts) == "table" and count(parts) < 2 then return false, T("双人模式需 2 人方可开局", "DUO NEEDS 2 PLAYERS") end
+    if TW.cfg.team == 2 and TW.cfg.variant ~= "custom" and mp.peerCap and type(parts) == "table" then      -- 队友是旧版：他按原来的名单摆怪，多出来的看不见
+        for pid in pairs(parts) do
+            if pid ~= myPid() and not mp.peerCap(pid, "tower_duo2") then
+                return false, string.format(T("%s 的模组版本过旧，请更新后再开双人", "%s'S MOD IS TOO OLD FOR DUO: ASK FOR AN UPDATE"), nameOf(pid))
+            end
+        end
+    end
     if TW.easeNow() > 1 and mp.peerCap and type(parts) == "table" then      -- 队友是旧版：他那边怪的血不会变，还会把成绩当正常档交上去
         for pid in pairs(parts) do
-            if pid ~= myPid() and not mp.peerCap(pid, TW.caps) then
+            if pid ~= myPid() and not mp.peerCap(pid, "tower_ease") then
                 return false, string.format(T("%s 的模组版本不支持此难度，请改回正常或更新", "%s'S MOD IS TOO OLD FOR DIFFICULTIES: USE NORMAL OR ASK FOR AN UPDATE"), nameOf(pid))
             end
         end
@@ -975,6 +988,14 @@ end
 function TW.recName(r)
     local n = r.en and T(r.name, r.en) or ROY.dispName and ROY.dispName(r.name) or r.name
     return (n:gsub("（隐藏 · 一阶段）", "（一阶段）"):gsub("（隐藏 · 二阶段）", "（真龙之躯）"))
+end
+-- 这层是谁：一起上的几只连着写；守底两阶段的只写一阶段（二阶段是谁不剧透），后面注明。顶层左殇照旧只写一阶段
+function TW.bossLine(pl, sep)
+    local t = {}
+    for _, x in ipairs(pl.list) do if not x.after and (x.kind == "boss" or x.kind == "comp") then t[#t + 1] = TW.recName(x.rec) end end
+    local s = table.concat(t, sep or " + ")
+    if pl.phases then s = s:gsub("：第一阶段", ""):gsub(",? ?%(?[Pp][Hh][Aa][Ss][Ee] 1%)?", "") .. T("（两阶段）", " (2 PHASES)") end
+    return s
 end
 function TW.uiWant() return mine() and rule().my ~= 2 and not (TW.run and TW.run.phase == "prep" and TW.loaded()) end
 function TW.fighting() return rule().st == "fight" and mine() and rule().my == 0 and TW.run ~= nil and TW.run.phase == "fight" and not TW.run.wait[myPid()] end
@@ -987,11 +1008,15 @@ local GOLD, WHITE, RED, GREEN, GRAY = { R = 255, G = 206, B = 120, A = 255 }, { 
 -- Boss Rush：准备 / 休息 / 选强化时写出下一层是谁（12-23 用户）。单只 Boss 没有组合名，一行写完
 local function nextUp(P, f, mid)
     if not (P.shown and f <= P.top and P.shown(f)) then return end
-    local d, t = P.floor(f), {}
-    for i, x in ipairs(d.list) do t[i] = TW.recName(x.rec) end
-    local who = table.concat(t, "  +  ")
+    local d = P.floor(f)
+    local who = TW.bossLine(d, "  +  ")
     mid(string.format(T("下一关（第 %d 层）：%s", "NEXT (FLOOR %d): %s"), f, d.name and T(d.name[1], d.name[2]) or who), GOLD, 0.85)
     if d.name then mid(who, GOLD, 0.75) end
+end
+function TW.nextRows()      -- 三选一窗口底下写的下一关
+    local t, run = {}, TW.run
+    nextUp(run.plan, run.floor + 1, function(s) t[#t + 1] = s end)
+    return t
 end
 local function times(code) return string.format("×%.2f", R.bindPct(code) / 100) end
 function TW.resultText(l)
@@ -1073,6 +1098,7 @@ function TW.hudRows(tn)
         local wl2 = P.weaponLevel(run.floor)
         local up = wl2 > P.weaponLevel(math.max(1, run.floor - 1)) and T("兵器升到 %d 级，怪物 %d 级", "WEAPONS UP TO LV %d, ENEMIES LV %d") or nil
         mid(up and string.format(up, wl2, P.level(run.floor)) or string.format(T("怪物 %d 级", "ENEMIES LV %d"), P.level(run.floor)), GREEN, 0.7)
+    elseif run.phase == "pick" and TW.PICK and TW.PICK.shown() then      -- 窗口开着：都写在窗口里了
     elseif run.phase == "pick" then
         if run.offer and not run.mePicked then
             mid(string.format(T("选一项强化（%d 秒）", "CHOOSE AN UPGRADE (%d s)"), math.ceil(left(run))), GOLD, 0.9)

@@ -92,7 +92,7 @@ function MP.roomHead(items, pT)
     elseif inMatch() then
         stTxt = "  · " .. T(ST_NAME[RULE.st] or RULE.st, (MP.ST_NAME_EN or {})[RULE.st] or RULE.st)
     end
-    items[#items + 1] = { label = string.format(T_("房间：我是 %s 号，房间 %s 人%s", "ROOM: I AM #%s, %s IN ROOM%s"),
+    items[#items + 1] = { id = "roomhead", label = string.format(T_("房间：我是 %s 号，房间 %s 人%s", "ROOM: I AM #%s, %s IN ROOM%s"),
         tostring(s.mpid), tostring(s.mpn), stTxt) }
     -- §309：房是我开的、我也是对局主机时不再列"对局主机：你"（标题行已经写了房主地址），给面板行数留余量；
     -- 服务器房里当对局主机的玩家照旧显示（标题行看不出来）
@@ -103,7 +103,7 @@ function MP.roomHead(items, pT)
         local lan = a:match("^192%.168%.") or a:match("^10%.") or a:match("^172%.1[6-9]%.") or a:match("^172%.2%d%.")
             or a:match("^172%.3[01]%.") or a:match("^127%.")
         local extraAddr = lan and (" " .. a) or ""
-        items[#items + 1] = { label = string.format(T_("房主：%s（%d号%s）", "MATCH HOST: %s (#%d%s)"), hostName(hp), hp, extraAddr) }
+        items[#items + 1] = { id = "roomhead", label = string.format(T_("房主：%s（%d号%s）", "MATCH HOST: %s (#%d%s)"), hostName(hp), hp, extraAddr) }
     end
 end
 

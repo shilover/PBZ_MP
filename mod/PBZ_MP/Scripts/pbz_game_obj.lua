@@ -122,12 +122,13 @@ end
 
 -- 【适配】FindAllOf("PlayerController") 里 IsLocalPlayerController() 且有 Pawn、不是替身控制器的那个
 local function getP1PC()
-    if valid(ST.p1pc) and not sameObj(ST.p1pc, ST.secondPC) then return ST.p1pc end
+    -- ST.couchPC = 本地双人的 2P（mods/couch，也是本地控制器）
+    if valid(ST.p1pc) and not sameObj(ST.p1pc, ST.secondPC) and not (ST.couchPC and sameObj(ST.p1pc, ST.couchPC)) then return ST.p1pc end
     ST.p1pc = nil
     local pcs = FindAllOf("PlayerController")
     if not pcs then return nil end
     for _, pc in pairs(pcs) do
-        if valid(pc) and not sameObj(pc, ST.secondPC) then
+        if valid(pc) and not sameObj(pc, ST.secondPC) and not (ST.couchPC and sameObj(pc, ST.couchPC)) then
             local ok, isLocal = pcall(function() return pc:IsLocalPlayerController() end)
             if ok and isLocal and valid(rawProp(pc, "Pawn")) then
                 ST.p1pc = pc

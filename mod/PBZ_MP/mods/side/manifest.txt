@@ -1,0 +1,8 @@
+name=side
+version=0.36.0
+title=横版过关
+titleEn=Side-Scroller
+game=pbz
+needsFornet=0.3.0
+needs=base>=0.36.0,multi>=0.36.0,royale>=0.36.0,tower>=0.36.0
+entry=init.lua

@@ -86,6 +86,7 @@ local MS = {
     LEASH_R = 5000.0, LEASH_SEC = 3.0,           -- 主人离自己的怪 50 米外满 3 秒 = 脱战：附近有人就交给他，没人就回出生点、回满血、无主
     LOCAL_MAX = 40,                              -- 每台机器同时最多几只真 actor（主人的 + 替身）
     SPAWN_PER = 1,                               -- 每次扫描（SCAN_SEC）最多生成几只（防卡；12-01 2 → 1）
+    HP_UP = 0.6,      -- 报出去的伤害过这么久主人还没扣 = 没算，血补回来
     SCAN_SEC = 0.5, SAMPLE_SEC = 0.25, ST_SEC = 0.2, SUM_SEC = 10.0, FOCUS_SEC = 1.0,
     ST_KEEP = 1.0,                               -- 主人没变化也每秒发一次（替身那边好知道主人还在）
     WATCH_SYNC = 15.0,                           -- 12-02：观战时每这么多秒找房主要一次全量（补错过的认领）
@@ -304,14 +305,14 @@ function MS.barStep(tn, me)
     if not B then return end
     for id, l in pairs(BOX__.locals) do
         local d = BOX__.defs[id]
-        if l.h and l.role == "rep" and l.scaled and d and not d.dead and alive(l.a) then
+        if l.h and l.role == "rep" and l.scaled and d and not d.dead and not (recOf(d) or {}).escort and alive(l.a) then      -- 随从（小雪的疯妇）没有 Boss 血条
             local at = l.pos or d
             local r = l.bar and MS.BAR_OFF_R or MS.BAR_R
             if (at.x - me.X) ^ 2 + (at.y - me.Y) ^ 2 > r ^ 2 then
                 if l.bar then barOff(l) end
             else
                 l.bar = l.bar or {}
-                local ok, err = pcall(B.step, l.bar, l.a, tn, d.frac / MS.FRAC, nameOf(d), env.dispName and env.dispName(nameOf(d)) or nil)
+                local ok, err = pcall(B.step, l.bar, l.a, tn, d.frac / MS.FRAC, nameOf(d), env.dispName and env.dispName(nameOf(d)) or nil, l.barEx)
                 if not ok and not MS.barErr then MS.barErr = true; log("!! 庞镇生存（怪物）：替身血条出错：%s", tostring(err)) end
             end
         end
@@ -777,6 +778,39 @@ function MS.npcHit(id, permille, lethal)
     return true
 end
 -- 我是主人：from 打了 permille（万分比），lethal = 打到了锁血底线。扣到 0 = 死，击杀者 = from。返回 true = 认了
+-- 12-27 别人报来的伤害等一小会再算：他的替身那一下被怪挡住 / 打在盾上 = 不扣血（同登楼）
+MS.judge = {}
+function MS.judgeStep(tn)
+    while MS.judge[1] and tn - MS.judge[1].at >= env.engine.JUDGE_WAIT do
+        local q = table.remove(MS.judge, 1)
+        local l = BOX__.locals[q.id]
+        local ok, blocked, missed
+        if l and l.a == q.a and alive(l.a) then
+            l.used = l.used or {}
+            ok, blocked, missed = pcall(env.engine.judgeHits, l.a, q.from, q.n, q.clock, env.pidOf, l.used)
+        end
+        if not ok then blocked, missed = 0, 0 end
+        if blocked > 0 then BOX__.defs[q.id].hpDirty = true; MS.blockN = (MS.blockN or 0) + 1; if MS.blockN <= 5 then log("庞镇生存（怪物）：#%d %s 挡住了 %d 号的攻击", q.id, nameOf(BOX__.defs[q.id]), q.from) end end
+        if missed > 0 and q.sc > 0 then env.engine.shachiCut(l.a, q.sc * missed) end
+        if ok and (q.sh or 0) > 0 then env.engine.shieldCut(l.a, q.sh, missed) end
+        if blocked < 1 then MS.hit(q.id, q.from, math.floor(q.v * (1 - blocked) + 0.5), q.le) end
+    end
+end
+-- 队友替身正在打的那只（最近的活怪）该除多少（基础包 MOBDIV）
+function MS.allyDiv(pup)
+    if not BOX__.active or not env.engine.allyMul then return nil end
+    local at = pup:K2_GetActorLocation()
+    local best, lv, a
+    for id, l in pairs(BOX__.locals) do
+        local d = BOX__.defs[id]
+        if d and not d.dead and l.level and alive(l.a) then
+            local p = l.a:K2_GetActorLocation()
+            local dd = (p.X - at.X) ^ 2 + (p.Y - at.Y) ^ 2
+            if not best or dd < best then best, lv, a = dd, (l.lvSet and tonumber(l.lvSet.lv)) or l.level, l.a end
+        end
+    end
+    return lv and env.engine.allyMul(lv, a) or nil
+end
 function MS.hit(id, from, permille, lethal)
     local d = BOX__.defs[id]
     if not BOX__.active or not d or d.dead or d.placeholder or d.owner ~= pid() or not env.participant(from) or permille < 0 then return false end
@@ -931,6 +965,7 @@ function MS.onMessage(from, op, data)
                     local names = BOX__.nameIn[from] or {}
                     s.actPath = s.act == 0 and "" or names[s.act]      -- 名字还没到 = nil：先不动，等下一包
                     s.abilPath = s.abil > 0 and names[s.abil] or ""
+                    if s.abil > 0 and not names[s.abil] and env.engine and env.engine.nameWait and env.engine.nameWait(d, s.actSeq, t()) then s.actPath = nil end
                     s.at = t()
                     d.x, d.y, d.z, d.yaw, d.st, d.heardAt = s.x, s.y, s.z, s.yaw, s, t()
                     d.frac = s.frac      -- 主人说了算
@@ -942,7 +977,18 @@ function MS.onMessage(from, op, data)
         if not list then return false end
         for _, f in ipairs(list) do
             local id, v = int(f[1], 1, MS.MAX_ID), int(f[2], 0, MS.FRAC)
-            if #f == 3 and id and v and (f[3] == "0" or f[3] == "1") and BOX__.defs[id] and BOX__.defs[id].owner == pid() then MS.hit(id, from, v, f[3] == "1") end
+            local ext = not id and env.engine.HIT_EXT and int(f[1], env.engine.HIT_EXT + 1, env.engine.HIT_EXT + MS.MAX_ID)
+            local xd = ext and BOX__.defs[ext - env.engine.HIT_EXT]
+            if xd and #f == 3 and xd.owner == pid() then      -- 附加条目：几成杀气、几刀，说的是紧跟着的那一条
+                xd.ext = xd.ext or {}
+                xd.ext[from] = { int(f[3], 0, 99) or 1, env.engine.extRead(f[2]) }
+            elseif #f == 3 and id and v and (f[3] == "0" or f[3] == "1") and BOX__.defs[id] and BOX__.defs[id].owner == pid() then
+                local d, l = BOX__.defs[id], BOX__.locals[id]
+                local x = d.ext and d.ext[from]
+                d.ext = nil
+                if l and alive(l.a) and env.engine.judgeHits and not (x and x[1] == 0) then MS.judge[#MS.judge + 1] = { id = id, a = l.a, from = from, v = v, le = f[3] == "1", at = t(), clock = os.clock(), n = x and x[1] or 1, sc = x and x[2] or 0, sh = x and x[3] or 0 }
+                else MS.hit(id, from, v, f[3] == "1") end
+            end
         end
     elseif op == "M_HITN" then      -- 12-01 怪物互殴的伤害（谁的机器上看到都报给主人；主人按自己的开关认不认）
         local list = items(data)

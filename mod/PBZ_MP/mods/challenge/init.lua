@@ -36,7 +36,7 @@ local CH = M.require("pbz_challenge")({
 })
 CH.pageId = UIS.addPage({ id = "board", title = "约战", titleEn = "CHALLENGES", back = "main", top = { "约战", "Board" }, dot = function() return CH.dot end,
     draw = function(U) CH.draw(U) end,
-    build = function(items, T) items[#items + 1] = { label = T("此页需使用图形面板：系统设置 → 界面与语言 → 面板样式", "THIS PAGE NEEDS THE GRAPHIC PANEL: SETTINGS → DISPLAY") } end }, M.name)
+    build = function(items, T) items[#items + 1] = { label = T("图形面板未能载入，请重启游戏", "THE GRAPHIC PANEL FAILED TO LOAD. RESTART THE GAME") } end }, M.name)
 M.provide("challenge", CH)
 
 local loop, failed = (M.fornet and M.fornet.loop) or (FORNET and FORNET.loop), 0

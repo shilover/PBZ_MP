@@ -130,7 +130,7 @@ function DUEL.setWatchOnly(on)
             end
         else
             DUEL.watch[me] = DUEL.myWatch or nil
-            mp.relChat(string.format("w|%d|%d", me, DUEL.myWatch and 1 or 0))
+            DUEL.say("w|%s|" .. (DUEL.myWatch and "1" or "0"), me)
         end
     end
     -- 11-17 用户"开了仅观战，场上就一直看不到这个人，全流程都是观战"：不交手的阶段马上进 / 出观战
@@ -166,7 +166,7 @@ function DUEL.syncModeCmd(tn)
         DUEL.lastSentCap = nil
         DUEL.stats = {}
         DUEL.remoteDuel = false
-        mp.relChat("off|")
+        DUEL.say("off|%s", "")
         mp.notifyTag("idle")
     end
 end
@@ -276,7 +276,7 @@ function DUEL.f1()
             DUEL.myRdyWant, DUEL.myRdyAt = false, tn
             duelUiSync("对决 取消准备")
             mp.notice(T("已取消准备", "READY CANCELLED"), "", 2.0)
-            mp.relChat(string.format("u|%d|%d", me, DUEL.mid))
+            DUEL.say(string.format("u|%d|%%s", me), DUEL.mid)
             return true
         end
         -- 客机只有当前被点名的选手在 ready 阶段按 F1 准备
@@ -295,7 +295,7 @@ function DUEL.f1()
             DUEL.readySet[me] = true
             DUEL.myRdyWant, DUEL.myRdyAt = true, tn                          -- §476 房主确认前别被旧的 mdq 盖回去
             duelUiSync("对决 准备")
-            mp.relChat(string.format("r|%d|%d", me, DUEL.mid))
+            DUEL.say(string.format("r|%d|%%s", me), DUEL.mid)
             return true
         end
         if mp.travelF1 and mp.travelF1() then return true end              -- 11-17 没在打时离房主太远 / 在别的图：连按两次 F1 传过去
@@ -326,7 +326,7 @@ function DUEL.step(tn)
             local me = mp.myPid()
             if me and me > 0 then
                 DUEL.joinWatchDone = true
-                if DUEL.myWatch then mp.relChat(string.format("w|%d|1", me)) else DUEL.joinWatchSetDuel = true; DUEL.setWatchOnly(true) end
+                if DUEL.myWatch then DUEL.say("w|%s|1", me) else DUEL.joinWatchSetDuel = true; DUEL.setWatchOnly(true) end
                 out("对决：从观战进房，设为只看不上场（pid=%d）", me)
             end
         end
@@ -441,6 +441,29 @@ function DUEL.onPacket(t, tn)
     return DUEL.isDuel()
 end
 
+-- 客机：房主换成别的玩法了
+local function remoteOff(tn)
+    DUEL.remoteDuel = false
+    DUEL.lastEndWhy = "房主切换模式"
+    DUEL.state = "idle"
+    DUEL.fa, DUEL.fb = 0, 0
+    DUEL.order = {}
+    DUEL.arena, DUEL.arenaKv, DUEL.arenaMap = nil, nil, nil
+    applyLocalPhase(tn)
+end
+
+-- 12-28 off| 没到也能退出：房主的状态包带着别的玩法（mpmo= / mpm=，对决房里从不发）就是已经换走。
+-- 刚收过对决状态的 1.5 秒内不算（换成对决那一下旧包晚到），而且要连着 1 秒都这样（换房主时新房主可能先发一包自己存的玩法）
+function DUEL.checkHostLeft(t, tn)
+    if mp.isHost() or not DUEL.remoteDuel or t.mdu or not (t.mpmo or t.mpm) then return end
+    if tn - (DUEL.netAt or -1e9) < 1.5 then DUEL.leftAt = nil; return end
+    DUEL.leftAt = DUEL.leftAt or tn
+    if tn - DUEL.leftAt < 1.0 then return end
+    DUEL.leftAt = nil
+    out("对决：房主已经换成别的玩法（%s），跟着退出", tostring(t.mpmo or "对局中"))
+    remoteOff(tn)
+end
+
 function DUEL.onChat(rest)
     if type(rest) ~= "string" then return false end
     local _, body = rest:match("^([^|]+)|(.*)$")
@@ -499,13 +522,7 @@ function DUEL.onChat(rest)
             end
         end
     elseif kind == "off" and not mp.isHost() then
-        DUEL.remoteDuel = false
-        DUEL.lastEndWhy = "房主切换模式"
-        DUEL.state = "idle"
-        DUEL.fa, DUEL.fb = 0, 0
-        DUEL.order = {}
-        DUEL.arena, DUEL.arenaKv, DUEL.arenaMap = nil, nil, nil
-        applyLocalPhase(tn)
+        remoteOff(tn)
     elseif kind == "ru" and not mp.isHost() then
         local tbl = {}
         for kv in (data .. ";"):gmatch("([^;]*);") do

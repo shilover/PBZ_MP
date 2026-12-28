@@ -417,6 +417,10 @@ function NPM.setTarget(pup, pos, vel, tn, noExtra, rair, trav)
     NPM.pup, NPM.pos, NPM.vel, NPM.at, NPM.noExtra, NPM.rair, NPM.trav = pup, pos, vel, tn, noExtra, rair, trav == true
 end
 
+-- 12-27 位置算哪一刻的：包龄最多按 EXTRA_MAX 算（再大也只外推这么多）；停不停跟只看真正多久没收到包，包龄测歪了照样跟
+function NPM.stamp(tn, age)
+    return tn - math.max(math.min(age or 0, NPM.EXTRA_MAX), tn - (NET.lastRecvAt or tn))
+end
 -- 每帧：这一刻该在的 XY（纯计算，测试用）
 -- 12-13 两边日志：冲刺 / 下砸那一下（妖锯切刀斩、白影空中 A…）包里速度几十米每秒，× 包龄（最多 0.25 秒）一下推出去 10 米上下，
 -- 超过 drivePuppet 的瞬移门槛就直接摆过去，招一停又缩回来 = 看着像替身瞬移。往前推只按跑步上下的速度（EXTRA_VMAX）推，
@@ -449,6 +453,8 @@ function NPM.frame()
     NPM.lastFrame = tn
     local cur = try("pup loc", function() return pup:K2_GetActorLocation() end)
     if not cur then return end
+    -- 12-27 双开：游戏每次出招都把"动画位移倍数"写回 1，只在驱动里关一次没用
+    if RMS.cur == 0.0 and (tonumber(rawProp(pup, "AnimRootMotionTranslationScale")) or 0) ~= 0 then pcall(function() pup.AnimRootMotionTranslationScale = 0.0 end) end
     local xy, snap = NPM.stepXY(cur, NPM.aim(tn), dt)
     if snap and PHEAL.young(pup) and (xy.X - cur.X) ^ 2 + (xy.Y - cur.Y) ^ 2 > HOV.FAR ^ 2 then return end   -- §162 刚造的先别扔远处
     -- §436 场景动作期间悬空（高度跟包），播完放回走路（悬空等地形加载的 HOV 自己管，不动它）
@@ -524,6 +530,10 @@ local function drivePuppet(pup, pos, vel, yaw)
         local mws, macc = rawProp(cmv, "MaxWalkSpeed"), rawProp(cmv, "MaxAcceleration")
         pcall(function() cmv.MaxWalkSpeed = math.max(tonumber(mws) or 0, CATCHUP_SPEED) end)
         pcall(function() cmv.MaxAcceleration = math.max(tonumber(macc) or 0, 6000.0) end)
+        -- 12-27 玩家的网格是 AlwaysTickPose(1)：不在镜头里就不更新骨骼，武器判定停在原地 → 替身在镜头外的刀大半砍不中
+        -- （双开、镜头背对着：15 刀中 5；改成 2 = 播动作时照样更新骨骼，和怪一样：11 刀中 8）
+        local okB = pcall(function() pup.Mesh.VisibilityBasedAnimTickOption = 2 end)
+        if not okB then out("!! 替身在镜头外也更新骨骼：没设上") end
         out("替身移动上限：MaxWalkSpeed %s -> %s，MaxAcceleration %s -> %s", tostring(mws), tostring(rawProp(cmv, "MaxWalkSpeed")),
             tostring(macc), tostring(rawProp(cmv, "MaxAcceleration")))
     end
@@ -740,7 +750,8 @@ LO.TRV_KEYS = { "Wall_Run", "WallRun", "Traversal", "AM_Hun_Climb", "Trigger_Lad
 -- 返回=false（放招前那套停招 / 换动作把刚播的爬墙动作打断）。资产：GA_SpecialMove_UpRunning(_Base / _Young) 自己播
 -- Hun_Wall_Run_Up_{Low,Middle,Height}_RunStart / Hun_CrossOver_02（Run_Low / Run_Middle / Run_Height 三档），整段爬墙就是这个动作。
 -- 所以：GA_SpecialMove_* 不当招式发（替身放不出，也不该放）；这类技能挂着时播的动作一律算场景动作（名单外的也发）
-function LO.isSpecialMove(n) return type(n) == "string" and n:find("GA_SpecialMove_", 1, true) ~= nil end
+-- 12-27 双开：戴着狮头站在木桩上（GA_StandingOnPole）也走这条——不当招式放，替身悬空贴着对方，不然在桩边滑下去、被桩子挡在外面。处决小狮子（GA_Hun_BEx_HouHouHou）也是：替身真放会在这台又立一组桩，还悬在半空
+function LO.isSpecialMove(n) return type(n) == "string" and (n:find("GA_SpecialMove_", 1, true) ~= nil or n:find("GA_StandingOnPole", 1, true) ~= nil or n:find("GA_Hun_BEx_HouHouHou", 1, true) ~= nil) end
 function LO.specialMoveOn(act)
     if type(act) ~= "table" then return false end
     for n in pairs(act) do if LO.isSpecialMove(n) then return true end end

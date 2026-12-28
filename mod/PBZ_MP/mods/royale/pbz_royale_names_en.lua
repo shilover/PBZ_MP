@@ -18,6 +18,7 @@ return {
   ["一串念珠"] = "PRAYER BEADS",
   ["一朵血肉花"] = "FLESH LILY",
   ["七星剑阵：大师兄"] = "Chief Disciple of the Seven-Stars Formation",
+  ["七星弟子"] = "Disciple of the Seven Stars",
   ["七星弟子的记忆之花"] = "MEMORY FLOWER OF THE SEVEN STARS",
   ["万杀巧锁"] = "DEATHLOCK",
   ["万锻天外异铜"] = "Forged Otherworldly Copper",

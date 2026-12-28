@@ -8,6 +8,7 @@
 --
 -- M = require("pbz_tower_mobs")(o)，o：G、R、engine()、out、now
 --   isHost() / myPid() / targets() → { {pid, a}… } 能打的人 / actorOf(pid) / pidOf(actor) / others() → 房里还有没有别的参赛者 / watched() → 房里有没有观众
+--   横版（mods/side）也用这一份，多给三个：spot(d, 是不是 Boss, 第几次) → x, y, z 落点自己定 / onPlaced(d) 刚生成 / onDie(d) 这台上死了一只（两台都会叫）
 --   send(op, data) / dmgMul(子弹短名, 来源) → 我这一下乘多少 / onKill(d, 谁) / onSpawnFail(d)
 return function(o)
 local G, R = o.G, o.R
@@ -20,6 +21,15 @@ local M = {
     ST_SEC = 0.2, REP_SEC = 0.1, KEEP_SEC = 1.0, PER_PACKET = 10,
     IMMUNE_SEC = 30.0, STALL_SEC = 60.0,
     HOME_R = 1700.0,      -- 灭法之法绕着场地中心飞的半径（原版 2500，场地才 2400）
+    KIDS_SEC = 0.5,                -- Boss 自己召的随从多久看一次
+    FIRE_AT = 0.25, FIRE_UP = 92, FIRE_LOOP = 0.6,      -- 队友喷火：收到后多少秒出火球（本人起手 0.34 秒，路上算掉一点）、离身体中心多高、连点时动作从第几秒接着播（12-27 量的）
+    OFF_AT = { 0.1, 0.6, 1.4 },    -- 他离开桩后第几秒清脚的目标点
+    HEAD_WAIT = 15.0,              -- 队友先抢到狮头：我这边剩下的小狮子再留多少秒（让我也有机会抢），到点收掉
+    STAND_Z = 270.0,               -- 他站在地上最高约 214
+    PERCH_Z = 320.0,               -- 会跳桩的 Boss 在房主那边高过这么多 = 站在桩上（站地上约 214）
+    SINK_SEC = 4.0,                -- 收掉的木桩沉多久再删
+    POLE_PER = 30, POLE_NEAR = 3,      -- 木桩一条消息最多几根 / 差几厘米以内算同一根
+    STAGE_SEC = 4.0,               -- Boss 倒下多久后拆掉给他摆的关卡物件（木桩沉下去要几秒）
     STRAY_R = 3400.0, STRAY_UP = 500.0, STRAY_SEC = 20.0, STRAY_NEAR = 1500.0,  -- 离中心多远 / 离地多高 / 隐身，连着这么久就放回来（空中连招实测滞空 14 秒）；站在地上、人就在这么近 = 在打，不算（入口楼梯那边 36 米也能走）
     CORPSE_SEC = 5.0, MINE_SEC = 8.0, PRELOAD_GAP = 0.3,
     ARENA = { x = 3454.0, y = 287226.0, z = 1999326.0, r = 2400.0 },
@@ -29,6 +39,7 @@ local M = {
 }
 local A = M.ARENA
 local names, nameN, nameIn, hitQ = {}, 0, {}, {}
+local judge = {}      -- 队友报来、等着判挡没挡住的伤害
 local lastSpawn, lastSt, lastRep, serial, lastPre = -1e9, -1e9, -1e9, 0, -1e9
 local bad = {}
 
@@ -49,12 +60,26 @@ end
 local function r0(v) return math.floor((tonumber(v) or 0) + 0.5) end
 
 -- ---------------------------------------------------------------- 开一层 / 收掉
+-- 队友替身正在打的那只（最近的活怪）该除多少（基础包 MOBDIV）
+function M.allyDiv(pup)
+    if not (M.floor > 0 and E() and E().allyMul) then return nil end
+    local at, best, a = pup:K2_GetActorLocation(), nil, nil
+    for _, d in ipairs(M.defs) do
+        if d.state ~= "dead" and d.leveled and d.a and valid(d.a) then
+            local p = d.a:K2_GetActorLocation()
+            local dd = (p.X - at.X) ^ 2 + (p.Y - at.Y) ^ 2
+            if not best or dd < best then best, a = dd, d.a end
+        end
+    end
+    return E().allyMul(M.level, a)
+end
 function M.begin(plan, mul, alive)
     M.clear("开新的一层", true)
     M.floor, M.level, M.mul, M.alive = plan.floor, plan.level, mul, alive
+    if MOBDIV then MOBDIV.src, MOBDIV.box = M.allyDiv, {} end
     M.bossMul = plan.hp or 1      -- 几只 Boss 一起上时每只再少一点，小怪 / 精英不变
     for i, x in ipairs(plan.list) do
-        M.defs[i] = { id = i, rec = x.rec, kind = x.kind, after = x.after, frac = 1, state = "wait", tries = 0 }
+        M.defs[i] = { id = i, rec = x.rec, kind = x.kind, after = x.after, also = x.also, clear = x.clear, part = x.hp, sec = x.sec, q = x.q, px = x.px, py = x.py, frac = 1, state = "wait", tries = 0 }
     end
     out("登楼（怪）：第 %d 层，%d 只，等级 %d，血 ×%.2f%s%s%s，同时最多 %d 只", M.floor, #M.defs, M.level, M.mul, M.bossMul ~= 1 and string.format("（Boss 再 ×%.2f）", M.bossMul) or "",
         M.tough ~= 1 and string.format("（束缚再 ×%.2f）", M.tough) or "", M.ease ~= 1 and string.format("（难度再 ×%.2f）", M.ease) or "", alive)
@@ -65,7 +90,7 @@ local function barStep(d, tn)
     local B = rawget(_G, "MOBBAR")
     if not B or d.role ~= "rep" or d.kind ~= "boss" and d.kind ~= "comp" then return end
     d.bar = d.bar or {}
-    local ok, err = pcall(B.step, d.bar, d.a, tn, d.frac, tostring(d.rec.name), o.recName and o.recName(d.rec) or nil)
+    local ok, err = pcall(B.step, d.bar, d.a, tn, d.frac, tostring(d.rec.name), o.recName and o.recName(d.rec) or nil, d.barEx)
     if not ok and not barErr then barErr = true; out("!! 登楼（怪）：替身血条出错：%s", tostring(err)) end
 end
 local function barOff(d)
@@ -73,30 +98,536 @@ local function barOff(d)
     if B and d.bar then pcall(B.off, d.bar, d.a and same(d) and d.a or nil) end
     d.bar = nil
 end
+-- 有的 Boss 的招要靠关卡里的物件（舞狮尊主跳桩要"舞狮区域"）：他上场时每台各摆一个在场地正中，他没了就收掉
+local stage      -- { a, full, d, off }
+local function stageOn(d)
+    if not d.rec.stage or stage and stage.d == d then return end
+    if stage then gearOff(stage); pcall(function() stage.a:K2_DestroyActor() end); stage = nil end
+    local t0 = os.clock()
+    local ok, a = pcall(function()
+        local cls = E().loadMobClass(d.rec.stage)
+        local x = G.world():SpawnActor(cls, { X = A.x, Y = A.y, Z = A.z }, { Pitch = 0, Yaw = 0, Roll = 0 })
+        local k = d.rec.stageScale or 1
+        x:SetActorScale3D({ X = k, Y = k, Z = 3 })      -- 原来只有 6 米高，在桩上一跳就出去了
+        return x
+    end)
+    if not ok or not valid(a) then out("!! 登楼（怪）：%s 要用的关卡物件没摆出来：%s", tostring(d.rec.name), tostring(a)); return end
+    stage = { a = a, full = full(a), d = d, mine = {}, inbox = {}, guests = {}, marked = {}, sunk = {}, copied = {} }
+    out("登楼（怪）：%s 要用的关卡物件摆好了（%.0f 毫秒）", tostring(d.rec.name), (os.clock() - t0) * 1000)
+end
+-- 他身上抢来的临时武器（狮头）：喷火照兵器等级乘。改的是内存里的武器配置，所有玩法共用，收尾一定改回去
+local function gearSet(s, mul)
+    local ok, n = pcall(function()
+        local cfg, k = StaticFindObject(s.d.rec.gear), 0
+        if not valid(cfg) then return 0 end
+        local first = s.gearWas == nil
+        if first then s.gearWas = {} end
+        cfg["Weapon Attack Multipliers"]:ForEach(function(tag, x)
+            local name = tag:get().TagName:ToString()
+            if first then s.gearWas[name] = tonumber(x:get()) end
+            if s.gearWas[name] then x:set(s.gearWas[name] * mul); k = k + 1 end
+        end)
+        return k
+    end)
+    return ok and n > 0, n
+end
+local function gearOff(s) if s and s.gearWas then gearSet(s, 1); s.gearWas = nil end end
+local function gearStep(s, tn)
+    if not s.d.rec.gear or s.gearWas or tn - (s.gearAt or -1e9) < 2 then return end      -- 没加载的对象找一次约 31 毫秒，2 秒试一次
+    s.gearAt = tn
+    local mul = (o.weaponMult and o.weaponMult() or 1) * (s.d.rec.gearX or 1)
+    if gearSet(s, mul) then out("登楼（怪）：抢来的狮头跟着兵器等级，伤害 ×%.1f", mul) end
+end
+local function stageOff(d)      -- 先让木桩沉下去、站在上面的人下来，过几秒再拆
+    if not stage or stage.off or d and stage.d ~= d then return end
+    stage.off = now()
+    gearOff(stage)
+    if valid(stage.a) and full(stage.a) == stage.full then pcall(function() stage.a:DeactivateAllPoles() end) end
+end
+local function stageStep(tn)
+    if not stage or not stage.off or tn - stage.off < M.STAGE_SEC then return end
+    if valid(stage.a) and full(stage.a) == stage.full then
+        pcall(function()      -- 木桩一起删，不留在场地底下
+            local t = {}
+            for _, k in ipairs({ "ActivatedPoles", "DeactivatedPoles" }) do stage.a[k]:ForEach(function(_, e) t[#t + 1] = e:get() end) end
+            for _, x in ipairs(stage.sunk) do t[#t + 1] = x.a end
+            for _, p in ipairs(t) do if valid(p) then p:K2_DestroyActor() end end
+        end)
+        pcall(function() stage.a:K2_DestroyActor() end)
+    end
+    stage = nil
+end
+-- 他自己召的随从生来没有等级（500 血，一刀没）：跟着这层的等级。原版最后一只打不死、只能处决，锁血线是"Boss 血的 1%"，
+-- 比它自己的血还高就一滴都掉不了（12-27 用户"一个打不动"）→ 换成按它自己的血算，打到底就能处决
+local LOCK = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_LockHealthButCanExecuted.GE_LockHealthButCanExecuted_C"
+local around
+local function tagged(a, tag)
+    local ok, r = pcall(function() return a.AbilitySystemComponent:HasMatchingGameplayTag({ TagName = FName(tag) }) end)
+    return ok and r == true
+end
+local function myKids(s)
+    local t = {}
+    local mine = {}      -- 这层本来就排了同一种小怪（双人配的小兵）：那不是他召的
+    for _, d in ipairs(M.defs) do if d.full then mine[d.full] = true end end
+    for f, a in pairs(around()) do if f:find(s.d.rec.kids, 1, true) and not mine[f] then t[f] = a end end
+    return t
+end
+-- 戴着狮头（12-27 双开）：① 火朝身体的方向喷，没锁定目标就乱喷 → 没锁就锁他；② 小狮子两台各召各的，他要等房主那台的
+-- 死光才肯在桩上出手（之前只挑衅）→ 谁先抢到告诉大家，别人那里剩下的过一会收掉
+local headN = 0
+local function lockPoint(a)
+    for _, e in pairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.ActorComponent"))) do
+        local okG, c = pcall(function() return e:get() end)
+        c = okG and c or e
+        if valid(c) and c:GetFName():ToString():find("LockOn", 1, true) then return c end
+    end
+end
+local function headStep(s, tn)
+    if not s.d.rec.head or not s.d.a then return end
+    local me = o.actorOf(o.myPid())
+    local on = me and valid(me) and tagged(me, s.d.rec.head) or false
+    if on and not s.head then headN = headN + 1; o.send("H", M.floor .. "," .. headN) end
+    s.head = on
+    if on then s.headAt = tn end
+    if on and tn - (s.lockAt or -1e9) >= 1 then
+        s.lockAt = tn
+        pcall(function()
+            local tc = G.LO.targetingComp(me)
+            if not tc or tc:HasLockTarget() then return end
+            local c = lockPoint(s.d.a)
+            if not c then return end
+            local _, _, has = G.LO.tcSetLock(tc, { Component = c, SocketName = FName("None") })
+            if not s.lockSaid then s.lockSaid = true; out("登楼（怪）：戴着狮头，锁定 %s：%s", tostring(s.d.rec.name), tostring(has)) end
+        end)
+    end
+    if s.mate and tn >= s.mate.at then
+        local n = 0
+        for f, a in pairs(myKids(s)) do
+            if s.mate.kids[f] and (attr(a, "Health") or 0) > 0 then
+                n = n + 1
+                pcall(function() G.LO.removeGE(a, LOCK, "登楼：收掉剩下的随从") end)
+                pcall(function() G.attrModSet(a, "Health", 0) end)
+            end
+        end
+        s.mate = nil
+        if n > 0 then out("登楼（怪）：队友抢到狮头 %.0f 秒了，收掉我这边剩下的 %d 只随从", M.HEAD_WAIT, n) end
+    end
+end
+-- 队友在桩上把他的杀气打空：替身在房主这边不会真喷火，杀气写成 0 游戏也不触发破防（只认真的打中）→ 用他的替身在原地补一下，
+-- 他才会摔下桩躺着（12-27 双开：差最后一口，两边一起下了桩，他却没倒）
+local BREAK_BD = "/PBZCombatAsset/ActorData/Players/Hun/BulletData/NiTouChe/BD_NiTouChe_Overlap.BD_NiTouChe_Overlap"
+local function breakBoss(s, from)
+    local tn = now()
+    if s.brkAt and tn - s.brkAt < 10 then return true end
+    local ok, r = pcall(function()
+        local a, pup = s.d.a, o.actorOf(from)
+        local i, bd = pup and G.LO.activeInstance(pup, "GA_CommonUtilitiesPassive_C"), G.LO.loadObject(BREAK_BD)
+        if not i or not valid(bd) then return false end
+        local l = a:K2_GetActorLocation()
+        G.attrModSet(a, "Shachi", 1)
+        s.brkEm = G.laserEmitterSpawn(i, pup, { X = l.X, Y = l.Y, Z = l.Z - 60 }, { Pitch = 0, Yaw = 0, Roll = 0 }, bd)
+        return s.brkEm ~= nil
+    end)
+    s.brkAt = tn
+    out("%s登楼（怪）：%s 号打空了 %s 的杀气，补上破防%s", ok and r and "" or "!! ", tostring(from), tostring(s.d.rec.name), ok and r and "" or "没成：" .. tostring(r))
+    return ok and r
+end
+local function poleEnd(s) local ok, err = pcall(function() s.a:DeactivateAllPoles() end); if not ok then out("!! 登楼（怪）：收木桩出错：%s", tostring(err)) end end
+local function breakStep(s, tn)
+    if s.brkEm and tn - s.brkAt > 0.8 then pcall(G.destroyActor, s.brkEm); s.brkEm = nil end
+    if s.endAt and tn >= s.endAt then s.endAt = nil; if #s.a.ActivatedPoles > 0 then poleEnd(s) end end
+end
+function M.onHead(from, floor, off)      -- 队友抢到狮头 / 被打下桩。小狮子 只记现在场上这几只：下一次跳桩新召的不算
+    local s = stage
+    if not s or s.off or floor ~= M.floor or not s.d.rec.kids then return end
+    s.heads = s.heads or {}
+    s.heads[from] = not off or nil
+    if off then
+        -- 12-27 用户「客机被打下来了，木桩阶段 boss 应该也结束才对」：游戏只收了他那台的桩，房主这边的 Boss 不知道，会一直站在桩上、
+        -- 小狮子也不再来 → 房主也收。还有别人戴着狮头就先不收
+        if o.isHost() and not s.head and next(s.heads) == nil and #s.a.ActivatedPoles > 0 then
+            out("登楼（怪）：%s 号被打下木桩，木桩阶段结束", tostring(from))
+            local c, m = attr(s.d.a, "Shachi"), attr(s.d.a, "Shachi_Max")
+            if c and m and c < m * 0.08 and breakBoss(s, from) then s.endAt = now() + 1.5 else poleEnd(s) end      -- 他那边先打空、桩先没了：我这边只差一口
+        end
+        return
+    end
+    local t = {}
+    for f in pairs(myKids(s)) do t[f] = true end
+    s.mate = { at = now() + M.HEAD_WAIT, kids = t }
+end
+-- 木桩（12-27 双开用户「主机和客机的木桩好像不一样，所以主机看着客机没在木桩上」）：每台自己随机立，对不上 → 互相照着立：
+--   · Boss 立的听房主的：别人把自己随机出来的收掉，在房主那些位置立起来
+--   · 处决小狮子时游戏给本机玩家另立几根能跳上去的，归他自己：发给房主，房主照着立，再随房主的名单到大家那里
+--   · 谁脚下那根（玩家 / Boss）也标上，免得别人跳到同一根
+local POLE = "/Game/RenewalContent/Actors/SpecialMove/Volume/BP_LionDancing_Pole_%s.BP_LionDancing_Pole_%s_C"
+local function poles(s)
+    local t = {}
+    s.a.ActivatedPoles:ForEach(function(_, e)
+        local p = e:get()
+        if not valid(p) then return end
+        local l, r = p:K2_GetActorLocation(), p:K2_GetActorRotation()
+        local x = { a = p, x = r0(l.X - A.x), y = r0(l.Y - A.y), z = r0(l.Z - A.z), yaw = r0(r.Yaw), jump = p.PlayerCanJump == true, link = p.CanCreateLink == true,
+            cls = p:GetClass():GetFName():ToString():match("_Pole_(%a+)_C$") or "Base" }
+        x.k = x.x .. "," .. x.y .. "," .. x.z
+        x.occ = p.Occupied == true and not s.marked[x.k]
+        t[#t + 1] = x
+    end)
+    return t
+end
+local function near(p, q) return p.cls == q.cls and math.abs(p.x - q.x) <= M.POLE_NEAR and math.abs(p.y - q.y) <= M.POLE_NEAR and math.abs(p.z - q.z) <= M.POLE_NEAR end
+local function pick(list, w) for _, p in ipairs(list) do if near(p, w) then return p end end end
+-- 立新的之前先清空他的备用池：SpawnPole 会拿正在下沉的那根再立，下沉动画播完模型就沉在地下 5 米（12-27 用户「客机看boss的木桩不存在」；
+-- 自己被打下桩时游戏会把这台的桩全沉了，也是这样）。清出来的让它沉完再删
+local function poolClear(s, tn)
+    local t = {}
+    s.a.DeactivatedPoles:ForEach(function(_, e) local p = e:get(); if valid(p) then t[#t + 1] = p end end)
+    for _, p in ipairs(t) do s.a:UnregisterPole(p); s.sunk[#s.sunk + 1] = { a = p, at = tn } end
+end
+local function sunkStep(s, tn)
+    while s.sunk[1] and tn - s.sunk[1].at > M.SINK_SEC do
+        local p = table.remove(s.sunk, 1).a
+        if valid(p) then p:K2_DestroyActor() end
+    end
+end
+local function polePut(s, w)
+    if #s.a.DeactivatedPoles > 0 then poolClear(s, now()) end
+    local h, cls = math.rad(w.yaw) / 2, E().loadMobClass(string.format(POLE, w.cls, w.cls))
+    s.a:SpawnPole({ Rotation = { X = 0, Y = 0, Z = math.sin(h), W = math.cos(h) }, Translation = { X = A.x + w.x, Y = A.y + w.y, Z = A.z + w.z }, Scale3D = { X = 1, Y = 1, Z = 1 } }, w.jump, cls, w.link)
+end
+local function poleCut(s, p) s.marked[p.k] = nil; s.a:DeactivatePole(p.a) end
+local function poleMark(s, p, on)
+    if on and not p.occ and not s.marked[p.k] then s.marked[p.k] = true; p.a.Occupied = true
+    elseif not on and s.marked[p.k] then s.marked[p.k] = nil; p.a.Occupied = false end
+end
+-- 我这台的木桩里哪些归我：能跳上去的。别的是他的替身在我这边自己补的，不要（12-27 有一根悬在半空）
+local function polesMine(s, have)
+    for _, p in ipairs(have) do
+        if pick(s.mine, p) then p.own = true
+        elseif p.jump and not (s.want and pick(s.want, p)) and not pick(s.copied, p) then p.own = true; s.mine[#s.mine + 1] = p end
+    end
+end
+local function polesSend(s, have, tn, host)
+    local t = {}
+    for _, p in ipairs(have) do
+        if host or p.own or p.occ then t[#t + 1] = string.format("%d,%d,%d,%d,%d,%s", p.x, p.y, p.z, p.yaw, (p.jump and 1 or 0) + (p.link and 2 or 0) + (p.occ and 4 or 0) + (p.own and 8 or 0), p.cls) end
+    end
+    local all = table.concat(t, ";")
+    if all == (s.poleLast or "") and (all == "" or tn - s.poleAt < 5) then return end      -- 没变也 5 秒补一次（刚进来的观众）
+    s.poleLast, s.poleAt, s.poleN = all, tn, (s.poleN or 0) + 1
+    local parts = math.max(1, math.ceil(#t / M.POLE_PER))
+    for k = 1, parts do o.send("Q", string.format("%d,%d,%d,%d|%s", M.floor, s.poleN, k, parts, table.concat(t, ";", (k - 1) * M.POLE_PER + 1, math.min(#t, k * M.POLE_PER)))) end
+end
+function M.onPoles(from, data, isHost)
+    local f, n, k, parts, rest = tostring(data):match("^(%d+),(%d+),(%d+),(%d+)|(.*)$")
+    local s = stage
+    if not f or not s or s.off or tonumber(f) ~= M.floor or not (isHost or o.isHost()) then return end
+    local c = s.inbox[from]
+    if not c or c.n ~= n then c = { n = n, got = 0, p = {} }; s.inbox[from] = c end
+    k, parts = tonumber(k), tonumber(parts)
+    if not c.p[k] then c.p[k] = rest; c.got = c.got + 1 end
+    if c.got < parts then return end
+    local t = {}
+    for i = 1, parts do
+        for x, y, z, yaw, fl, cls in (c.p[i] or ""):gmatch("(-?%d+),(-?%d+),(-?%d+),(-?%d+),(%d+),(%a+)") do
+            fl = tonumber(fl)
+            t[#t + 1] = { x = tonumber(x), y = tonumber(y), z = tonumber(z), yaw = tonumber(yaw), jump = fl % 2 == 1, link = fl & 2 ~= 0, occ = fl & 4 ~= 0, own = fl & 8 ~= 0, cls = cls }
+        end
+    end
+    if isHost then s.want = t else s.guests[from] = s.guests[from] or { put = {} }; s.guests[from].list = t end
+end
+local function poleSay(s, who, cut, put, n)
+    if cut + put > 0 and (s.poleSaid or 0) < 12 then s.poleSaid = (s.poleSaid or 0) + 1; out("登楼（怪）：木桩照%s的摆：收掉 %d 根，立 %d 根，共 %d 根", who, cut, put, n) end
+end
+local function polesFollow(s, have)      -- 我不是房主：和他的名单一样，我自己那几根除外
+    local want, cut, put = s.want, 0, 0
+    if not want then return end
+    if #want == 0 and #have > 0 then      -- 他那边收桩了：我也收（站在上面的人由游戏放下来）
+        s.mine, s.copied, s.headAt = {}, {}, nil
+        s.a:DeactivateAllPoles()
+        poleSay(s, "房主", #have, 0, 0)
+        return
+    end
+    if #have == 0 and #want > 0 and s.headAt and now() - s.headAt < 3 then      -- 刚才还戴着狮头，桩一下全没了 = 我被打下来了
+        s.headAt, s.mine, s.copied = nil, {}, {}
+        headN = headN + 1
+        o.send("H", M.floor .. "," .. headN .. ",0")
+        s.want = nil      -- 等他的新名单
+        return
+    end
+    for _, p in ipairs(have) do
+        local w = pick(want, p)
+        if w then poleMark(s, p, w.occ) elseif not p.own then poleCut(s, p); cut = cut + 1 end
+    end
+    for _, w in ipairs(want) do if not pick(have, w) and not pick(s.mine, w) then polePut(s, w); s.copied[#s.copied + 1] = w; put = put + 1 end end      -- 照着立的不算我的。我自己的那根沉了，他还没跟上：不补
+    poleSay(s, "房主", cut, put, #want)
+end
+local function polesGuests(s, have)      -- 我是房主：别人抢狮头带出来的那几根，照着立；他那边没了，我也收
+    local occ = {}
+    for pid, g in pairs(s.guests) do
+        local cut, put = 0, 0
+        for _, w in ipairs(g.list) do
+            local p = pick(have, w)
+            if p then occ[p] = occ[p] or w.occ elseif w.own and not pick(g.put, w) then polePut(s, w); g.put[#g.put + 1] = w; put = put + 1 end
+        end
+        for i = #g.put, 1, -1 do
+            if not pick(g.list, g.put[i]) then
+                local p = pick(have, g.put[i])
+                if p then poleCut(s, p); p.gone = true; cut = cut + 1 end
+                table.remove(g.put, i)
+            end
+        end
+        poleSay(s, " " .. tostring(pid) .. " 号", cut, put, #g.list)
+    end
+    for _, p in ipairs(have) do if not p.gone then poleMark(s, p, occ[p]) end end
+end
+local function poleStep(s, tn)
+    local ok, err = pcall(function()
+        local host, have = o.isHost(), poles(s)
+        sunkStep(s, tn)
+        if not host then polesMine(s, have) end
+        polesSend(s, have, tn, host)
+        if host then polesGuests(s, have) else polesFollow(s, have) end
+    end)
+    if not ok and not s.poleErr then s.poleErr = true; out("!! 登楼（怪）：对齐木桩出错：%s", tostring(err)) end
+end
+-- 他的两只脚（12-27 双开用户「客机看boss在地上」）：跳桩被动每帧把左右脚钉在 OccupiedPoleA / B 那两根上。别人那台记的是自己随机立的、
+-- 已经被收掉沉进地下的桩 → 脚钉在地下，身子跟着被拽下去两米。房主发他现在踩哪两根，别人照着指
+local function feetInst(s)
+    if s.footI and valid(s.footI) then return s.footI end
+    local tn = now()
+    if not s.d.a or tn - (s.footAt or -1e9) < 1 then return nil end
+    s.footAt, s.footI = tn, G.LO.activeInstance(s.d.a, s.d.rec.feet)
+    return s.footI
+end
+local FOOT = { "OccupiedPoleA", "OccupiedPoleB" }
+local function feetSend(s, tn)
+    local i = feetInst(s)
+    if not i then return end
+    local t = {}
+    for k, name in ipairs(FOOT) do
+        local p = i[name]
+        if not valid(p) then return end
+        local l = p:K2_GetActorLocation()
+        t[k] = string.format("%d,%d,%d", r0(l.X - A.x), r0(l.Y - A.y), r0(l.Z - A.z))
+    end
+    local all = table.concat(t, ";")
+    if all == s.footLast and tn - s.footSent < 2 then return end
+    s.footLast, s.footSent, s.footN = all, tn, (s.footN or 0) + 1
+    o.send("F", M.floor .. "|" .. all .. "|" .. s.footN)
+end
+function M.onFeet(data)
+    local f, a, b = tostring(data):match("^(%d+)|([%d,%-]+);([%d,%-]+)|%d+$")
+    local s = stage
+    if f and s and not s.off and tonumber(f) == M.floor and not o.isHost() and (not s.feet or s.feet[1] ~= a or s.feet[2] ~= b) then s.feet, s.footP, s.footTry = { a, b }, nil, nil end
+end
+local function feetFollow(s, tn)
+    if not s.feet then return end
+    local i = feetInst(s)
+    if not i then return end
+    local P = s.footP
+    if P and not (valid(P[1]) and valid(P[2]) and P[1].Activated == true and P[2].Activated == true) then P = nil end
+    if not P then
+        if tn - (s.footTry or -1e9) < 0.3 then return end      -- 那根还没照着立出来：过一会再找
+        s.footTry = tn
+        local at = {}
+        for _, p in ipairs(poles(s)) do at[p.k] = p.a end
+        P = { at[s.feet[1]], at[s.feet[2]] }
+        if not (P[1] and P[2]) then return end
+        s.footP = P
+    end
+    for k, name in ipairs(FOOT) do
+        local cur = i[name]
+        if not valid(cur) or cur:GetAddress() ~= P[k]:GetAddress() then i[name] = P[k] end
+    end
+end
+-- 队友戴着狮头喷火（12-27 用户「1号 看不到2号吐出去的弹药」）：火球是 GA_StandingOnPole 自己发的，替身站桩只摆动作、不放这个技能 →
+-- 喷的人每起一口发一条 J，别人用他的替身照样发一颗。只是看的：替身打中怪不算数（扣血扣杀气由他那台报）。
+-- 别靠看替身的动作猜：连点时是同一个动作从 0.6 秒处反复接着播，0.45 秒一颗，替身只看得到第一口（用户「主机只能看见第一炮」）
+local FIRE_BD = "/PBZCombatAsset/ActorData/Players/Hun/Abilities/LionHeadHouHouHou/BulletData_Hun_LionDanceHead_FireBall.BulletData_Hun_LionDanceHead_FireBall"
+local function fireBall(s, a)
+    local i, bd = G.LO.activeInstance(a, "GA_CommonUtilitiesPassive_C"), G.LO.loadObject(FIRE_BD)
+    if not i or not valid(bd) then return end
+    local l, yaw, pitch = a:K2_GetActorLocation(), a:K2_GetActorRotation().Yaw, 0
+    local m = valid(s.d.a) and s.d.a:K2_GetActorLocation()
+    if m then
+        local dx, dy = m.X - l.X, m.Y - l.Y
+        local to = math.deg(math.atan(dy, dx))
+        if math.abs((to - yaw + 540) % 360 - 180) < 45 then yaw, pitch = to, math.deg(math.atan(m.Z - 60 - l.Z - M.FIRE_UP, math.sqrt(dx * dx + dy * dy))) end      -- 他锁着 Boss：朝他身子
+    end
+    local r = math.rad(yaw)
+    G.laserEmitterSpawn(i, a, { X = l.X + math.cos(r) * 25, Y = l.Y + math.sin(r) * 25, Z = l.Z + M.FIRE_UP }, { Pitch = pitch, Yaw = yaw, Roll = 0 }, bd)
+end
+local fireN = 0
+local function myFire(s)
+    if not s.head then s.fireName = nil; return end
+    local me = o.actorOf(o.myPid())
+    if not valid(me) then return end
+    local _, _, name, pos = G.activeMontage(me)
+    name, pos = name or "", pos or 0
+    if name:find("LionHead_.*Attack_") and (name ~= s.fireName or pos < s.firePos - 0.05) then fireN = fireN + 1; o.send("J", M.floor .. "," .. fireN) end
+    s.fireName, s.firePos = name, pos
+end
+function M.onFire(from, floor)
+    local s = stage
+    if not s or s.off or floor ~= M.floor then return end
+    s.look = s.look or {}
+    local g = s.look[from] or {}
+    s.look[from], g.due = g, g.due or {}
+    if #g.due < 8 then g.due[#g.due + 1] = now() + M.FIRE_AT end
+    local a = o.actorOf(from)
+    local ok, _, _, name, pos = pcall(G.activeMontage, a)
+    if ok and name and name:find("LionHead_.*Attack_") and (pos or 0) > M.FIRE_LOOP + 0.3 then pcall(G.montageSetPos, a, M.FIRE_LOOP) end      -- 替身的动作也接着再播一口
+end
+local function matesStep(s, tn)
+    myFire(s)
+    s.look = s.look or {}
+    for pid, g in pairs(s.look) do
+        local a = o.actorOf(pid)
+        while g.due and g.due[1] and tn >= g.due[1] do
+            table.remove(g.due, 1)
+            if valid(a) then fireBall(s, a) end
+        end
+    end
+    for pid in pairs(s.heads or {}) do
+        local a, g = o.actorOf(pid), s.look[pid] or {}
+        s.look[pid] = g
+        if valid(a) then
+            local _, mt, name = G.activeMontage(a)
+            name = name or ""
+            if name:find("LionHead_.*Battle_Idle") then g.idle = mt end
+            -- 被 Boss 打到，替身自己摆一下"被击飞"，之后站桩的姿势就没了 → 补上
+            if name == "" and g.name == "" and valid(g.idle) and tn - (g.idleAt or -1e9) > 0.5 then g.idleAt = tn; G.playOn(a, g.idle) end
+            g.name = name
+        end
+    end
+end
+local function standsOn(cm)      -- 脚下是不是别的角色（有胶囊体的）
+    local ok, w = pcall(function()
+        local c = cm.CurrentFloor.HitResult.Component
+        c = c and c.Get and c:Get() or c
+        local w = valid(c) and c:GetOwner()
+        return valid(w) and valid(w.CapsuleComponent) and w or nil
+    end)
+    return ok and w or nil
+end
+-- 他摔下桩躺着时偶尔身子吊在半空，躺多久就多久砍不到（12-27 双开）：跳桩被动把两只脚的 IK 目标点钉在桩顶，收得不干净就一直留着 →
+-- 一离开桩就清掉（每台各清各的）。人还停在高处的，房主放回地面
+local function offPole(s, tn)
+    local a = s.d.a
+    if not s.d.rec.perch or not valid(a) then return end
+    if tagged(a, s.d.rec.perch) then s.up, s.offAt, s.offN, s.offDown = true, nil, 0, nil; return end
+    if not s.up then return end
+    s.offAt = s.offAt or tn
+    local dt = tn - s.offAt
+    if s.offN < 3 and dt >= M.OFF_AT[s.offN + 1] then
+        s.offN = s.offN + 1
+        local before = a.Mesh:GetSocketLocation(FName("pelvis")).Z - a:K2_GetActorLocation().Z
+        for _, e in pairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.ActorComponent"))) do
+            local okG, c = pcall(function() return e:get() end)
+            c = okG and c or e
+            if valid(c) and c:GetFName():ToString() == "IKRig" then c:ClearAllGoals() end
+        end
+        if before > 100 then out("登楼（怪）：%s 下了桩身子还吊着（骨盆比人高 %.0f 厘米），清掉脚的目标点", tostring(s.d.rec.name), before) end
+    end
+    if dt > 14 then s.up = nil; return end
+    if not o.isHost() or tn - (s.offLook or -1e9) < 0.3 then return end
+    s.offLook = tn
+    local l, cm = a:K2_GetActorLocation(), a.CharacterMovement
+    local on = standsOn(cm)
+    if on then      -- 正好落在玩家 / 小狮子头上：往旁边挪开，让他自己掉下去
+        local q = on:K2_GetActorLocation()
+        local dx, dy = l.X - q.X, l.Y - q.Y
+        if dx * dx + dy * dy < 1 then dx, dy = A.x - l.X, A.y - l.Y end
+        local r = math.max(1, math.sqrt(dx * dx + dy * dy))
+        out("登楼（怪）：%s 摔在 %s 头上，挪开", tostring(s.d.rec.name), tostring(full(on)):match("([%w_]+)$") or "?")
+        a:K2_SetActorLocation({ X = q.X + dx / r * 220, Y = q.Y + dy / r * 220, Z = l.Z }, false, {}, true)
+        cm:SetMovementMode(3, 0)
+        return
+    end
+    if (dt > 2.5 and l.Z - A.z > M.PERCH_Z or dt > 0.8 and cm.MovementMode == 1 and l.Z - A.z > M.STAND_Z) and (s.offDown or 0) < 4 then      -- 1 = 已经"站住"了却这么高：踩着别的东西
+        s.offDown = (s.offDown or 0) + 1
+        out("登楼（怪）：%s 下了桩人还停在半空（离地 %.0f 厘米，移动模式 %s），放回地面", tostring(s.d.rec.name), l.Z - A.z, tostring(cm.MovementMode))
+        a:K2_SetActorLocation({ X = l.X, Y = l.Y, Z = A.z + 240 }, false, {}, true)
+        cm:SetMovementMode(3, 0)
+    end
+end
+local function feetStep(tn)
+    local s = stage
+    if not s or s.off or not s.d.rec.feet or not valid(s.a) then return end
+    breakStep(s, tn)
+    local okM, eM = pcall(matesStep, s, tn)
+    if not okM and not s.lookErr then s.lookErr = true; out("!! 登楼（怪）：替队友喷火出错：%s", tostring(eM)) end
+    local okU, eU = pcall(offPole, s, tn)
+    if not okU and not s.upErr then s.upErr = true; out("!! 登楼（怪）：下桩收尾出错：%s", tostring(eU)) end
+    local ok, err = pcall(o.isHost() and feetSend or feetFollow, s, tn)
+    if not ok and not s.footErr then s.footErr = true; out("!! 登楼（怪）：对齐 Boss 的脚出错：%s", tostring(err)) end
+end
+local function kidsStep(tn)
+    local s = stage
+    if not s or s.off or not s.d.rec.kids or tn - (s.kidsAt or -1e9) < M.KIDS_SEC then return end
+    s.kidsAt, s.kids = tn, s.kids or {}
+    gearStep(s, tn)
+    headStep(s, tn)
+    poleStep(s, tn)
+    for f, a in pairs(myKids(s)) do
+        local mx = attr(a, "Health_Max") or 0
+        if mx > 0 then
+            local k = s.kids[f]
+            if not k then
+                k = { frac = 1 }
+                s.kids[f] = k
+                local ok, want = pcall(function() return (E().levelKeep(a, M.level, { frac = 1, hp = M.mul * M.tough * M.ease * (s.d.rec.kidsHp or 1) })) end)
+                if ok then k.want = want else out("!! 登楼（怪）：随从定等级出错：%s", tostring(want)) end
+                s.kidN = (s.kidN or 0) + 1
+                if s.kidN <= 3 then out("登楼（怪）：%s 召的随从跟到 %d 级，血 %.0f → %.0f", tostring(s.d.rec.name), M.level, mx, attr(a, "Health_Max") or -1) end
+            else
+                k.frac = math.max(0.001, math.min(1, (attr(a, "Health") or mx) / mx))
+                if k.want then pcall(function() E().levelHold(a, k.want, k.frac) end) end
+            end
+            if not k.lock and (attr(a, "Health_Min") or 0) > 1 then
+                k.lock = true
+                local why = "登楼：最后一只随从"
+                pcall(function() G.LO.removeGE(a, LOCK, why) end)
+                local ok, r = pcall(function() return G.LO.applyGE(a, LOCK, why) end)
+                out("%s登楼（怪）：最后一只随从的锁血线改成按它自己的血算（%.0f / %.0f）", ok and r == true and "" or "!! ", attr(a, "Health_Min") or -1, attr(a, "Health_Max") or -1)
+            end
+        end
+    end
+end
+local function perched(d)      -- 站在桩上：本来就在半空，别当成飞丢了
+    if not d.rec.perch or not d.a then return false end
+    local ok, r = pcall(function() return d.a.AbilitySystemComponent:HasMatchingGameplayTag({ TagName = FName(d.rec.perch) }) end)
+    return ok and r == true
+end
 local function drop(d)
     barOff(d)
+    stageOff(d)
     if d.a and same(d) then pcall(function() E().destroyMob(d.a) end) end
     d.a, d.full, d.leveled, d.h = nil, nil, nil, nil
 end
 function M.clear(why, keepCorpses)
     for _, d in ipairs(M.defs) do drop(d) end
-    M.defs, hitQ, bad = {}, {}, {}
+    M.defs, hitQ, bad, judge = {}, {}, {}, {}
     if not keepCorpses then
         for _, c in ipairs(M.corpses) do if valid(c.a) and full(c.a) == c.full then pcall(function() E().destroyMob(c.a) end) end end
         M.corpses = {}
     end
 end
 function M.forget()      -- 换了世界：旧对象一个都不碰，只扔记录
-    M.defs, M.corpses, M.queue, hitQ, bad = {}, {}, {}, {}, {}
+    M.defs, M.corpses, M.queue, hitQ, bad, judge = {}, {}, {}, {}, {}, {}
+    gearOff(stage)
+    stage = nil
 end
 function M.stop()
+    if MOBDIV then MOBDIV.src = nil end
     M.clear("结束")
     M.queue, names, nameN, nameIn, M.floor, M.poseOut = {}, {}, 0, {}, 0, nil
     pcall(function() E().releaseClasses() end)
 end
 -- 一层打完：场地里剩下的召唤物（驯犬客的狗、操偶师的人偶…）和关卡自带的怪一起收掉；玩家自己的分身（类名带 Hun）不碰
 -- 场地附近现在有哪些怪（名字）：观众用的是自己的存档，本来就在那的不能收
-local function around()
+function around()
     local t = {}
     for _, a in ipairs(o.npcs and o.npcs() or {}) do
         local okC, cn = pcall(function() return a:GetClass():GetFName():ToString() end)
@@ -185,20 +716,31 @@ local function place(d, pos, yaw, replica)
     end
     pcall(e.mobPrep, a, replica)
     pcall(e.setFaction, a, "Faction.Enemy")
+    if (d.kind == "boss" or d.kind == "comp") and G.LO and G.LO.bossMarks then      -- 12-27 大招落点标记放场地正中，不然朝世界原点飞、挡在角落
+        local note = G.LO.bossMarks(d.rec.path, { X = A.x, Y = A.y, Z = A.z })
+        if note then out("登楼（怪）：%s %s", tostring(d.rec.name), note) end
+    end
     d.a, d.full, d.at, d.role = a, full(a), now(), replica and "rep" or "own"
+    stageOn(d)
+    if o.onPlaced then o.onPlaced(d) end
     d.h, d.leveled, d.grounded, d.fought, d.want, d.hp, d.sample, d.wire = { actor = a }, nil, nil, nil, nil, nil, nil, nil
     d.mount, d.rideEnd, d.rideOk, d.stSeen, d.mgAt = nil, nil, nil, nil, nil
-    d.homed, d.home, d.strayAt, d.strayFrac, d.bar = nil, nil, nil, nil, nil
+    d.homed, d.home, d.strayAt, d.strayFrac, d.bar, d.barW, d.barEx = nil, nil, nil, nil, nil, nil, nil
     if (tonumber(ms) or 0) > 100 then out("登楼（怪）：%s 现读蓝图 %.0f 毫秒（没提前读到）", tostring(d.rec.name), ms) end
+    return true
+end
+local function cleared(d)      -- 它前面那批（一阶段连随从）都倒下了
+    for i = 1, d.after do if M.defs[i].state ~= "dead" then return false end end
+    for i = d.after + 1, d.id - 1 do local x = M.defs[i]; if not x.after and x.state ~= "dead" then return false end end
     return true
 end
 local function spawnStep(tn)      -- 房主：按顺序补，场上不超过 alive 只
     if tn - lastSpawn < M.SPAWN_GAP then return end
     local live = 0
     for _, d in ipairs(M.defs) do if d.state == "live" then live = live + 1 end end
-    if live >= M.alive then return end
+    local fullUp = live >= M.alive      -- 满了也放二阶段的 Boss 上来：不然双人配的小怪占着位子，玉琮三只只出两只
     for _, d in ipairs(M.defs) do
-        if d.state == "wait" and tn >= (d.retryAt or -1e9) and (not d.after or M.defs[d.after].state == "dead") then
+        if (not fullUp or d.after and d.kind == "boss") and d.state == "wait" and tn >= (d.retryAt or -1e9) and (not d.after or M.defs[d.after].state == "dead") and (not d.also or M.defs[d.also].state == "dead") and (not d.clear or cleared(d)) then
             lastSpawn = tn
             local boss = d.kind == "boss" or d.kind == "comp"
             local x, y
@@ -208,14 +750,16 @@ local function spawnStep(tn)      -- 房主：按顺序补，场上不超过 ali
                 local ang = math.rad((d.id * 137) % 360)
                 x, y = A.x + math.cos(ang) * (boss and 0 or 1300), A.y + math.sin(ang) * (boss and 0 or 1300)
             end
-            x, y = spot(x, y, boss)
+            local z = A.z
+            if o.spot then x, y, z = o.spot(d, boss, d.tries) else x, y = spot(x, y, boss) end
             local t = o.targets()[1]
             local l = t and loc(t.a)
-            if place(d, { x = x, y = y, z = A.z + 200 }, l and math.deg(math.atan(l.Y - y, l.X - x)) or 0, false) then
+            if place(d, { x = x, y = y, z = z + 200 }, l and math.deg(math.atan(l.Y - y, l.X - x)) or 0, false) then
                 d.state, d.sx, d.sy = "live", x, y
             elseif d.tries >= M.TRIES then
                 d.state = "dead"      -- 刷不出来就算它没了，别把人卡在这一层
                 out("!! 登楼（怪）：#%d %s 试了 %d 次刷不出来，跳过", d.id, tostring(d.rec.name), d.tries)
+                if o.onDie then o.onDie(d) end
                 if o.onSpawnFail then o.onSpawnFail(d) end
             end
             return
@@ -231,7 +775,7 @@ local function setLevel(d)
     setAttr(d.a, "Level", M.level)
     d.want = e.levelKeep(d.a, M.level, {
         frac = d.frac,
-        hp = M.mul * M.tough * M.ease * ((d.kind == "boss" or d.kind == "comp") and M.bossMul or 1),
+        hp = M.mul * M.tough * M.ease * ((d.kind == "boss" or d.kind == "comp") and (d.part or M.bossMul) or d.part or 1),
         lv1Of = function(k, v)
             if k == "Health_Max" and d.kind == "mob" and o.mobHp then v = o.mobHp(M.floor, v) end      -- 小怪血量往中间拉
             return o.bossLv1 and o.bossLv1(d.rec.id, k, v) or v
@@ -252,6 +796,7 @@ end
 -- ---------------------------------------------------------------- 伤害 / 死亡
 local function die(d, who)      -- 本机这只走死亡动作
     barOff(d)
+    stageOff(d)
     if d.a and same(d) then
         local l = loc(d.a)
         if l then d.px, d.py = l.X, l.Y end
@@ -263,6 +808,7 @@ local function die(d, who)      -- 本机这只走死亡动作
         end
     end
     d.a, d.full, d.h, d.state, d.frac = nil, nil, nil, "dead", 0
+    if o.onDie then o.onDie(d) end
 end
 local function kill(d, who)      -- 房主判死
     if d.state == "dead" then return end
@@ -278,10 +824,22 @@ function M.applyHit(d, frac, lethal, who)      -- 房主：扣共享血量
     d.hitBy, d.progAt = who, now()
     if lethal or d.frac <= 0.0005 or (d.rec.done_hp and d.frac <= d.rec.done_hp) then return kill(d, who) end
 end
+function M.lookHits(d)      -- 客机：我砍中几刀、扣了几成杀气，攒着和扣血一起报
+    if not E().lookHits then return end
+    d.look = d.look or {}
+    local n, sc, sh = E().lookHits(d.a, d.look, o.pidOf, o.myPid())
+    local q = hitQ[d.id]
+    if n > 0 or q then
+        q = q or { f = 0 }
+        q.n, q.sc, q.sh = (q.n or 0) + n, (q.sc or 0) + sc, (q.sh or 0) + (sh or 0)
+        hitQ[d.id] = q
+    end
+end
 local function hpCheck(d, host)
     local hp = attr(d.a, "Health")
     if not hp or not d.maxHp then return end
     local floor = (attr(d.a, "Health_Min") or 0) + 0.5
+    if not host then M.lookHits(d) end
     if d.hp and hp < d.hp - 0.01 then
         local okH, owner, src, bd = pcall(G.hitOwnerOf, d.a)
         if not okH then owner, src, bd = nil, nil, nil end
@@ -300,6 +858,7 @@ local function hpCheck(d, host)
             else
                 local q = hitQ[d.id] or { f = 0 }
                 q.f, q.lethal = q.f + frac, q.lethal or lethal
+                if E().lookHits then q.n, q.sc = q.n or 0, q.sc or 0 end
                 hitQ[d.id] = q
                 d.frac = math.max(0.0005, d.frac - frac)      -- 本机先扣，房主的状态包会更正
             end
@@ -342,7 +901,7 @@ local function rideStep(d, tn)
     local m = G.mountOf(d.a)
     if m then
         d.mount = true
-        if d.kind ~= "boss" and E().mountGround and tn - d.at < E().MOUNT_GROUND and tn - (d.mgAt or -1e9) >= 0.5 then d.mgAt = tn; pcall(E().mountGround, d.a) end
+        if E().mountGround and tn - d.at < E().MOUNT_GROUND and tn - (d.mgAt or -1e9) >= 0.5 then d.mgAt = tn; pcall(E().mountGround, d.a) end
         if not d.rideOk and tn - d.at >= 3.0 then d.rideOk = true; out("登楼（骑马）：%s 出来 3 秒了，还骑着", tostring(d.rec.name)) end
     elseif d.mount then
         d.rideEnd = true
@@ -380,6 +939,7 @@ end
 local function strayStep(d, l, tn)
     if d.kind ~= "boss" and d.kind ~= "comp" then return false end
     local r, up, hid = d2(l, A.x, A.y), l.Z - A.z, false
+    if perched(d) then d.strayAt = nil; return false end
     pcall(function() hid = d.a.bHidden == true end)
     local _, far = nearest(l)
     if not (r > M.STRAY_R and (far or 1e9) > M.STRAY_NEAR or up > M.STRAY_UP or hid) or d.strayFrac ~= d.frac then d.strayAt, d.strayFrac = nil, d.frac; return false end
@@ -460,7 +1020,7 @@ function M.poseStep()
     if tn - lastPose < e.POSE.SEC - 0.004 then return end
     if o.isSendFrame and not M.poseYield and o.isSendFrame() then M.poseYield = true; return end
     M.poseYield, lastPose = nil, tn
-    local list = {}
+    local list, bars = {}, {}
     if o.others() or o.watched and o.watched() then
         for _, d in ipairs(M.defs) do
             if #list >= e.POSE.MAX then break end
@@ -468,25 +1028,45 @@ function M.poseStep()
                 local s = e.mobSample(d.a, d.sample, o.pidOf, false)
                 if s then
                     d.sample, d.poseAt, d.poseW = s, tn, d.poseW or {}
+                    if e.barItem then
+                        d.barW = d.barW or {}
+                        local it = e.barItem(d.barW, d.id, d.a, tn)
+                        if it then bars[#bars + 1] = it end
+                    end
                     if e.poseChanged(d.poseW, s, tn) then list[#list + 1] = e.poseItem(d.id, s, nameIdx(s.act), nameIdx(s.abil), s.hx and nameIdx(s.hact) or 0) end
                 end
             end
         end
     end
+    for _, it in ipairs(bars) do list[#list + 1] = it end
     if #list == 0 then M.poseOut = nil; return end
     poseSerial = poseSerial + 1
     M.poseOut = poseSerial .. "," .. o.poseKey() .. ";" .. table.concat(list, ";")
 end
 function M.poseWire() return o.isHost() and #M.defs > 0 and M.poseOut or nil end
+-- 动作 / 技能的编号换成名字。act 空着 = 名字还没到，先不放（技能名没到最多等 E.NAME_WAIT 秒）
+local function named(d, s, act, abil)
+    s.ids = { act, abil }
+    s.act = act == 0 and "" or nameIn[act]
+    s.abil = abil > 0 and nameIn[abil] or nil
+    if abil > 0 and not s.abil and E() and E().nameWait and E().nameWait(d, s.actSeq, now()) then s.act = nil end
+end
 function M.poseRecv(data, from)
     if o.isHost() or not E() or not E().poseRead then return end
     from = from or 0      -- 序号按发的人分开记：换了房主，新房主从 1 数起
     poseBoxes[from] = poseBoxes[from] or {}
-    for _, s in ipairs(E().poseRead(data, o.poseKey(), poseBoxes[from]) or {}) do
+    local got = E().poseRead(data, o.poseKey(), poseBoxes[from]) or {}
+    for id, b in pairs(got.bars or {}) do
+        local d = M.defs[id]
+        if d and d.state == "live" and d.poseFloor == M.floor then
+            d.barEx = b
+            if d.a and d.role == "rep" and d.leveled and valid(d.a) then M.lookHits(d); E().shachiTo(d.a, b.shachi); E().shieldTo(d.a, b.shield); if d.look then d.look.sc, d.look.sh = attr(d.a, "Shachi"), attr(d.a, "Shield") end end
+        end
+    end
+    for _, s in ipairs(got) do
         local d = M.defs[s.id]
         if d and d.state == "live" and d.st and d.poseFloor == M.floor then      -- 这一层的先由可靠通道报过一次，免得上一层的晚包认错怪
-            s.act = s.act == 0 and "" or nameIn[s.act]
-            s.abil = s.abil > 0 and nameIn[s.abil] or nil
+            named(d, s, s.act, s.abil)
             s.hpath = s.hact and (s.hact == 0 and "" or nameIn[s.hact])
             d.st, d.stAt, d.poseGot = s, now(), now()
             if d.a and d.h and d.h.follow then d.stSeen = s; E().followTo(d.h, s) end
@@ -514,7 +1094,7 @@ function M.onState(data)      -- 队友收房主的怪
         local d = #v == 10 and M.defs[v[1]] or nil
         if d and d.state ~= "dead" then
             d.poseFloor = M.floor
-            if now() - (d.poseGot or -1e9) >= 1.0 then d.st = { x = v[2], y = v[3], z = v[4], yaw = v[5], actSeq = v[6], act = v[7] == 0 and "" or nameIn[v[7]], abil = nameIn[v[8]], target = v[9] } end      -- 位置包正在来：这条只要血量
+            if now() - (d.poseGot or -1e9) >= 1.0 then d.st = { x = v[2], y = v[3], z = v[4], yaw = v[5], actSeq = v[6], target = v[9] }; named(d, d.st, v[7], v[8]) end      -- 位置包正在来：这条只要血量
             d.state, d.stAt = "live", now()
             local fr = v[10] / 10000
             if not hitQ[d.id] and now() - (d.sentAt or -1e9) > 0.4 or fr < d.frac then d.frac = fr end      -- 我刚报出去的那几下房主还没算进来，先不听高的
@@ -522,14 +1102,45 @@ function M.onState(data)      -- 队友收房主的怪
     end
 end
 function M.renames() names = {} end      -- 有人刚回来：动作名重新报一遍（编号接着往下排），他没收过
-function M.onName(data) local i, p = data:match("^(%d+),(/[%w_/%.%-]+)$"); if i and #p <= 180 then nameIn[tonumber(i)] = p end end
+function M.onName(data)
+    local i, p = data:match("^(%d+),(/[%w_/%.%-]+)$")
+    if not i or #p > 180 then return end
+    nameIn[tonumber(i)] = p
+    for _, d in ipairs(M.defs) do local s = d.st; if s and s.ids and s.act == nil then named(d, s, s.ids[1], s.ids[2]) end end
+end
+-- 队友报来的伤害等一小会再算：看他的替身那一下是不是被怪挡住了（挡住 / 打在盾上 = 不扣血，和房主自己打一样）
+local function judgeStep(tn)
+    while judge[1] and tn - judge[1].at >= E().JUDGE_WAIT do
+        local q = table.remove(judge, 1)
+        local d = q.d
+        if d.state == "live" and d.a == q.a then
+            d.used = d.used or {}
+            local ok, blocked, missed = pcall(E().judgeHits, d.a, q.from, q.n, q.clock, o.pidOf, d.used)
+            if ok and blocked > 0 then d.blockN = (d.blockN or 0) + 1; if d.blockN == 1 then out("登楼（怪）：%s 挡住了 %s 号的攻击", tostring(d.rec.name), tostring(q.from)) end end
+            if ok and missed > 0 and q.sc > 0 then d.scOwed = (d.scOwed or 0) + q.sc * missed; E().shachiCut(d.a, q.sc * missed) end
+            local st = stage
+            if st and st.d == d and not st.off and st.heads and st.heads[q.from] and (attr(d.a, "Shachi") or 99) <= 2 then breakBoss(st, q.from) end
+            if ok and (q.sh or 0) > 0 then E().shieldCut(d.a, q.sh, missed) end
+            if not ok then blocked = 0 end
+            if blocked < 1 then M.applyHit(d, q.f * (1 - blocked), q.le, q.from) end
+        end
+    end
+end
 function M.onHit(from, data)
     if not o.isHost() then return end
     local f, rest = data:match("^(%d+);(.*)$")
     if tonumber(f) ~= M.floor then return end
     for item in rest:gmatch("[^;]+") do
-        local id, pm, le = item:match("^(%d+),(%d+),([01])$")
-        if id then M.applyHit(M.defs[tonumber(id)], math.min(6000, tonumber(pm)) / 10000, le == "1", from) end
+        local id, pm, le = item:match("^(%d+),(%d+),(%d+)$")
+        id = tonumber(id)
+        local ext = E() and E().HIT_EXT or math.huge
+        local d = id and M.defs[id > ext and id - ext or id]
+        local x = d and d.ext and d.ext[from]      -- 这一条前面的附加条目 { 几刀, 几成杀气 }；旧版没有 = 当一刀判
+        if d and id > ext then d.ext = d.ext or {}; d.ext[from] = { tonumber(le), E().extRead(pm) }
+        elseif d and d.a and E().judgeHits and not (x and x[1] == 0) then
+            d.ext = nil
+            judge[#judge + 1] = { d = d, a = d.a, f = math.min(6000, tonumber(pm)) / 10000, le = le == "1", from = from, at = now(), clock = os.clock(), n = x and x[1] or 1, sc = x and x[2] or 0, sh = x and x[3] or 0 }
+        elseif d then d.ext = nil; M.applyHit(d, math.min(6000, tonumber(pm)) / 10000, le == "1", from) end
     end
 end
 function M.onDead(floor, id, who)
@@ -544,6 +1155,7 @@ end
 local function sendHits(tn)
     local t = {}
     for id, q in pairs(hitQ) do
+        if q.n then t[#t + 1] = string.format("%d,%d,%d", id + E().HIT_EXT, E().extPack(q.sc, q.sh), q.n) end
         t[#t + 1] = string.format("%d,%d,%d", id, math.min(6000, r0(q.f * 10000)), q.lethal and 1 or 0)
         if M.defs[id] then M.defs[id].sentAt = tn end
     end
@@ -596,6 +1208,7 @@ local function followAll()
                 if t then pcall(e.mobFocus, d.a, t) end
                 pcall(e.mobAct, d.a, s, d.h)
             end
+            d.h.perch = d.rec.perch and s and s.z - A.z > M.PERCH_Z or nil
             local ok, err = pcall(e.followStep, d.a, d.h)
             if not ok and not followErr then followErr = true; out("!! 登楼（怪）：替身每帧跟随出错：%s", tostring(err)) end
         end
@@ -616,6 +1229,9 @@ end
 -- ---------------------------------------------------------------- 每拍（约 0.1 秒）
 function M.step(tn)
     preStep(tn)
+    stageStep(tn)
+    kidsStep(tn)
+    feetStep(tn)
     for i = #M.corpses, 1, -1 do
         local c = M.corpses[i]
         if tn - c.at >= M.CORPSE_SEC then
@@ -625,7 +1241,7 @@ function M.step(tn)
     end
     if #M.defs == 0 or not E() then return end
     local host = o.isHost()
-    if host then spawnStep(tn) end
+    if host then judgeStep(tn); spawnStep(tn) end
     local rep = not host and tn - lastRep >= M.REP_SEC
     if rep then lastRep = tn end
     for _, d in ipairs(M.defs) do

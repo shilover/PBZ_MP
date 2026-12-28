@@ -606,6 +606,7 @@ function ROY.makeMobSync(engine)
         mobs = function() return ROY.mobList() end, points = function() return ROY.mobPools() end,
         bosses = function() return ROY.bossList() end, bossEngine = engine.boss,
         spawnHome = G.LO and G.LO.spawnHome or nil,      -- 12-24 给模组刷的 Boss 补刷怪点（老基础包没有 = 不补）
+        bossMarks = G.LO and G.LO.bossMarks or nil,      -- 12-27 大招要找的落点标记
         tier = haveTiers() and function() return ROY.tier() end or nil,
         spotR = function() return ROY.spotM() end,      -- 12-03 小怪密度（米，各台一样；0 = 不限制）
         spawnChance = function() return ROY.chanceP() end,      -- 12-03 每个点刷几成（%，各台一样）

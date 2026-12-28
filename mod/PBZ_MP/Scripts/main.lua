@@ -21,7 +21,7 @@
 
 local UEHelpers = require("UEHelpers")
 
-local VERSION = "0.36.06"
+local VERSION = "0.36.08"
 local TAG = "[PBZ_MP] "
 -- v0.14.0：所有文件都放在模组自己的目录（…/Mods/PBZ_MP/），不再写死本机的游戏路径，别人的电脑上也能用。
 -- 从本脚本的路径推出模组目录（脚本在 PBZ_MP/Scripts/main.lua）；拿不到时退回 UE4SS 的工作目录（游戏 exe 所在的 platform/steam）下的相对路径
@@ -436,7 +436,7 @@ local MAPGO, MAPGO_ARM_SEC, matchStart, followHost, lobbyStep, UI, NETUI, NETUI_
 local netuiStatus, netuiRows, BG_DOWN, BG_HOVER, BG_NONE, BG_OFF, BG_ROW, BG_SEL, guiBg, guiClicked, guiLabel, guiRoot, guiVis, netuiSetOpen = BASEPARTS.part("base_aiload", {
     ST = ST, NET = NET, MATCH = MATCH, out = function(...) return out(...) end,
     getP1 = function(...) return getP1(...) end, now = function(...) return now(...) end, FN = FN, fileWrite = function(...) return fileWrite(...) end,
-    LANG = LANG, T = T, COL_LABEL = COL_LABEL, COL_GREEN = COL_GREEN,
+    LANG = LANG, T = T, COL_LABEL = COL_LABEL, COL_GREEN = COL_GREEN, G = G,
     COL_ORANGE = COL_ORANGE, sessionRole = sessionRole, MAPGO = MAPGO, UI = UI,
     NETUI = NETUI, NETUI_QUICK = NETUI_QUICK, netModeName = netModeName, clipText = clipText,
     netuiCmd = netuiCmd, GUI = GUI, editStart = editStart, joinItem = joinItem,
@@ -1201,6 +1201,10 @@ if FORNET then
             addConsent = function(d, owner) return BASEUI.addConsent(owner or "?", d) end,  -- 11-14：玩法 mod 自己的同意项（manifest 也写 consent=@<键>）
             addRoomTag = function(m, zh, en) return BASEUI.addRoomTag(m, zh, en) end,       -- 往多人房加玩法的 mod：房间列表里的玩法标签 [xx]
             go = function(pageId) return BASEUI.go(pageId) end,                            -- 翻到某页（加在首页 / 系统设置的行用它进自己的页）
+            open = function(pageId, why) return BASEUI.open(pageId, why) end,              -- 12-27 直接弹出某页 / 收掉它 / 现在开着哪页（nil = 面板关着）
+            close = function(pageId, why) return BASEUI.close(pageId, why) end,
+            shown = function() return BASEUI.shown() end,
+            hide = function(why) return BASEUI.hide(why) end,                              -- 收掉面板，不管在哪页
             ask = function(...) return BASEUI.ask(...) end,                                -- 弹输入框：ask(kind, 提示, 预填, 灰字, fn)
             host = function(mode, preset, size) return BASEUI.host(mode, preset, size) end,      -- 按这个玩法开房
             T = function(zh, en) local X = EXTCTX; return (X and X.T) and X.T(zh, en) or zh end,

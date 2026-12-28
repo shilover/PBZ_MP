@@ -302,7 +302,7 @@ function NET.drive(p1, pup, tn)
         -- 只从收到包起推 WATCH_EXTRA 秒补两包之间的空当
         local watch = NPM.watching()
         NPM.extraMax = watch and NPM.WATCH_EXTRA or nil
-        NPM.setTarget(pup, NET.pos, NET.vel, watch and (NET.lastRecvAt or tn) or (tn - (age or 0)),
+        NPM.setTarget(pup, NET.pos, NET.vel, watch and (NET.lastRecvAt or tn) or NPM.stamp(tn, age),
             why == "急转" or why == "急停" or not age, AIR.rair,
             NET.rtrv == true and tn - (NET.rtrvAt or -100) < NPM.TRV_HOLD)     -- §436 对方在爬墙 / 翻越：高度也跟
         local a = NPM.aim(tn)

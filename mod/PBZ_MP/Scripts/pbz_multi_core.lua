@@ -88,6 +88,10 @@ end
 --   noReady()    我这台现在不能准备（如存档不支持）：返回提示的标题、小字；能准备 = nil。只问这间房的玩法
 --   busy()       对局结束后还在收尾（里武林等庞镇存档落盘、读回真实存档）：返回提示文字 = 这时不能准备 / 开局（MODEX.busy）
 -- any = true：不管这一局开没开（开局快照、还原时这局可能还没 / 已经不算"在打"）
+function MP.modeFixed(key)      -- 这个玩法是不是自己定死一套规则（开房前就要知道：通用对局规则对它没用，面板不列）
+    local x = MODEX.defs[key or ""]
+    return x ~= nil and type(x.hooks) == "table" and x.hooks.forceRule ~= nil
+end
 function MP.fixedRuleTitle()     -- 现在这间房的玩法规则是固定的 → 玩法名（通用对局规则页写明不受影响）；不是 = nil
     if not (MP.inMp and MP.inMp()) then return nil end
     local x = MODEX.defs[MP.roomMode and MP.roomMode() or ""]

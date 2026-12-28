@@ -352,9 +352,21 @@ MS.UNKNOWN_SEC = 8.0      -- 认不出出手者时，我这么多秒内亲手打
 local function putHp(l, v)
     if l.want and env.engine.hardAttr then env.engine.hardAttr(l.a, "Health", v) else env.setAttr(l.a, "Health", v) end
 end
+function MS.lookHits(id, l)      -- 替身：我砍中几刀、扣了几成杀气，和扣血一起报给主人（同登楼）
+    if not env.engine.lookHits then return end
+    l.look = l.look or {}
+    local n, sc, sh = env.engine.lookHits(l.a, l.look, env.pidOf, pid())
+    local q = BOX__.hitQ[id]
+    if n > 0 or q then
+        q = q or { pm = 0, lethal = false }
+        q.n, q.sc, q.sh = (q.n or 0) + n, (q.sc or 0) + sc, (q.sh or 0) + (sh or 0)
+        BOX__.hitQ[id] = q
+    end
+end
 local function hpCheck(id, l, d)
     local hp, mx = env.attrOf(l.a, "Health"), l.maxHp
     if not (hp and mx and mx > 0) then return end
+    if l.role ~= "own" then MS.lookHits(id, l) end
     if l.hp and hp < l.hp - 0.01 then
         local who, bd, src, npc
         if env.hitPid then who, bd, src, npc = env.hitPid(l.a) end
@@ -411,6 +423,7 @@ local function hpCheck(id, l, d)
             local q = BOX__.hitQ[id] or { pm = 0, lethal = false }
             q.pm = q.pm + math.max(0, pm)
             if hp <= floor then q.lethal = true end
+            if env.engine.lookHits and l.role ~= "own" then q.n, q.sc = q.n or 0, q.sc or 0 end
             BOX__.hitQ[id] = q
         elseif not fight then
             putHp(l, l.hp)      -- 别人的替身打的：他自己那边会报，这里还原（不重复算）；怪打的（开关关着）/ 认不出的也还原
@@ -421,7 +434,10 @@ local function hpCheck(id, l, d)
     local floor = env.attrOf(l.a, "Health_Min") or 0
     local shared = math.max(d.frac / MS.FRAC * mx, floor + 1)
     if hp > shared + 1 then putHp(l, shared); hp = shared
-    elseif floor > 0 and hp <= floor + 0.5 then putHp(l, floor + 1); hp = floor + 1 end
+    elseif floor > 0 and hp <= floor + 0.5 then putHp(l, floor + 1); hp = floor + 1
+    elseif l.role ~= "own" and hp < shared - 1 and not BOX__.hitQ[id] and t() - (d.sentAt or -1e9) > MS.HP_UP then      -- 12-27 刚才那几下被挡住了，主人没扣：补回来。
+        putHp(l, shared); hp = shared                                                                       -- 不补的话这边先见底，会报成致命一击
+    end
     l.hp = hp
 end
 local function nameIdx(path)
@@ -623,6 +639,14 @@ function MS.homeStep(id, l, d, tn)
     if not ok then note, err = "补刷怪点出错：" .. tostring(note), true end
     if note then log("%s庞镇生存（怪物）：Boss #%d %s %s", err and "!! " or "", id, nameOf(d), note) end
 end
+-- 12-27 玉瓒这类 Boss 的大招要在关卡里找落点标记，没有就飞向世界原点（基础包 LO.bossMarks）；替身放同一招也要，主人 / 替身都放
+function MS.markStep(id, l, d)
+    if not l.h or l.marked or not env.bossMarks then return end
+    l.marked = true
+    local rec = recOf(d)
+    local ok, note = pcall(env.bossMarks, rec and rec.path, { X = d.hx or d.x, Y = d.hy or d.y, Z = d.hz or d.z })
+    if note then log("%s庞镇生存（怪物）：Boss #%d %s %s", ok and "" or "!! ", id, nameOf(d), tostring(note)) end
+end
 local function focus(l, tn)
     if l.h and env.bossEngine and env.bossEngine.focus then      -- Boss：引擎原来的选目标（最近的活着的参赛者，没启动 AI 就 StartAI）
         if tn - l.lastFocus >= MS.FOCUS_SEC then
@@ -809,6 +833,7 @@ local function sample(tn)
                 hpCheck(id, l, d)
                 if l.want and BOX__.locals[id] == l then MS.holdLevel(id, l, d, tn) end
             end
+            MS.markStep(id, l, d)
             if l.role == "own" and d.owner == pid() then
                 MS.groundStep(l, d, tn)
                 MS.homeStep(id, l, d, tn)
@@ -876,16 +901,21 @@ function MS.poseStep()
         if l.role == "own" and l.poseD and not l.dormant and d and not d.dead and d.owner == pid() then want[#want + 1] = { id = id, l = l, d = d } end
     end
     if #want > eng.POSE.MAX then table.sort(want, function(a, b) if a.l.poseD ~= b.l.poseD then return a.l.poseD < b.l.poseD end; return a.id < b.id end) end
-    local out = {}
+    local out, bars = {}, {}
     for i = 1, math.min(#want, eng.POSE.MAX) do
         local id, l, d = want[i].id, want[i].l, want[i].d
         local s = alive(l.a) and eng.mobSample(l.a, l.sample, env.pidOf, false) or nil
         if s then
             l.sample, l.poseAt, l.poseW = s, tn, l.poseW or {}
             d.x, d.y, d.z, d.yaw = s.x, s.y, s.z, s.yaw
+            if eng.barItem then      -- 12-27 盾 / 杀气（小怪也带：替身跟着主人破防）
+                l.barW = l.barW or {}
+                bars[#bars + 1] = eng.barItem(l.barW, id, l.a, tn)
+            end
             if eng.poseChanged(l.poseW, s, tn) then out[#out + 1] = eng.poseItem(id, s, nameIdx(s.act), nameIdx(s.abil), s.hx and nameIdx(s.hact) or 0) end
         end
     end
+    for _, it in ipairs(bars) do out[#out + 1] = it end
     if #out > 0 then
         MS.poseSerial = (MS.poseSerial or 0) % 2000000000 + 1
         BOX__.poseOut = MS.poseSerial .. "," .. tostring(env.poseKey and env.poseKey() or 0) .. ";" .. table.concat(out, ";")
@@ -922,11 +952,19 @@ function MS.poseRecv(from, data)
     if not list then return end
     MS.poseGot = (MS.poseGot or 0) + 1
     local names, tn = BOX__.nameIn[from] or {}, t()
+    for id, b in pairs(list.bars or {}) do
+        local d, l = BOX__.defs[id], BOX__.locals[id]
+        if d and not d.dead and d.owner == from and l and l.role == "rep" then
+            l.barEx = b
+            if l.scaled and alive(l.a) then MS.lookHits(id, l); env.engine.shachiTo(l.a, b.shachi); env.engine.shieldTo(l.a, b.shield); if l.look then l.look.sc, l.look.sh = env.attrOf(l.a, "Shachi"), env.attrOf(l.a, "Shield") end end
+        end
+    end
     for _, s in ipairs(list) do
         local d = s.id <= MS.MAX_ID and BOX__.defs[s.id] or nil
         if d and not d.dead and d.owner == from then
             s.actPath = s.act == 0 and "" or names[s.act]      -- 名字还没到 = nil：等下一包
             s.abilPath = s.abil > 0 and names[s.abil] or ""
+            if s.abil > 0 and not names[s.abil] and env.engine.nameWait and env.engine.nameWait(d, s.actSeq, tn) then s.actPath = nil end
             s.hpath = s.hact and (s.hact == 0 and "" or names[s.hact])
             s.at, s.frac = tn, d.frac
             d.x, d.y, d.z, d.yaw, d.st, d.heardAt = s.x, s.y, s.z, s.yaw, s, tn
@@ -1221,6 +1259,7 @@ function MS.setRange(near, far, why)
 end
 function MS.step(tn, o)
     if not BOX__.active then return end
+    if MS.judge[1] then MS.judgeStep(t()) end
     local cStep = os.clock()
     do
         local nl = 0
@@ -1338,12 +1377,14 @@ function MS.step(tn, o)
                 d.frac = math.max(1, d.frac - pm)
             end
         end
-        if d and not d.dead and (q.pm > 0 or q.lethal) then
+        if d and not d.dead and (q.pm > 0 or q.lethal or (q.n or 0) > 0) then
             if d.owner == pid() then MS.hit(id, pid(), q.pm, q.lethal)
             elseif d.owner ~= 0 then
                 local pm = math.min(MS.HIT_MAX, q.pm)
+                if q.n then out[#out + 1] = string.format("%d,%d,%d", id + env.engine.HIT_EXT, env.engine.extPack(q.sc, q.sh), q.n) end
                 out[#out + 1] = string.format("%d,%d,%d", id, pm, q.lethal and 1 or 0)
                 d.frac = math.max(1, d.frac - pm)      -- 本机先扣（主人的状态包会更正）
+                d.sentAt = tn
             end
         end
     end
@@ -1468,6 +1509,8 @@ function MS.reset(epoch, mid)
     MS.reviveEpoch = 0
     BOX__.seedStr = tostring(epoch or 0) .. ":" .. tostring(mid or 0)      -- 这局大家一样的种子（消息信封也按它们过滤）
     BOX__.active = true
+    MS.judge = {}
+    if MOBDIV then MOBDIV.src, MOBDIV.box = MS.allyDiv, {} end
     local okN, now = pcall(env.now)
     if okN and now then BOX__.lastSum = now - rand() * MS.SUM_SEC end      -- 各人错开发对账
     return true
@@ -1489,6 +1532,8 @@ function MS.onMapLoad()
     BOX__.lastScan = -1e9
 end
 function MS.stop()
+    MS.judge = {}
+    if MOBDIV and MOBDIV.src == MS.allyDiv then MOBDIV.src = nil end
     sweepCorpses(true)
     for _, k in pairs(BOX__.keep) do
         if alive(k.a) and env.engine and env.engine.destroyMob then pcall(env.engine.destroyMob, k.a) end

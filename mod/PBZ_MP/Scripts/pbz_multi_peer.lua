@@ -1254,6 +1254,7 @@ function MP.feed(t, tn)
     end
     if checkHostChange then checkHostChange(tn) end
     if MP.training and pid == hostPid() and not isHost() then MP.training.receive(t, true) end
+    if BOX__.DUEL and pid == hostPid() then BOX__.DUEL.checkHostLeft(t, tn) end
     if BOX__.DUEL and BOX__.DUEL.isDuel() then
         BOX__.DUEL.onPacket(t, tn)
         -- §295 选手拿对手包里的规则指纹比（房主当观众时不发状态包，不能只比房主的）；和替身无关，放在生成替身之前
