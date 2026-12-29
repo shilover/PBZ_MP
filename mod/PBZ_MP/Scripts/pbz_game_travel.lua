@@ -1254,8 +1254,11 @@ end
 -- 【适配】StaticFindObject(InputAction) + SGameInputComponent.HoldingInputs:Add / Remove + IsHolding(InputAction)
 function E.inputHold(comp, iaPath, on, value)
     if not valid(comp) then return "没有组件", nil end
+    -- §593 StaticFindObject 找不到时每次 40 多 ms：找不到就记住，这个世界里不再找（E.noteWorldLoad 清）
+    LO.iaMiss = LO.iaMiss or {}
+    if LO.iaMiss[iaPath] then return "找不到（不再找）" .. iaPath, nil end
     local ia = StaticFindObject(iaPath)
-    if not valid(ia) then return "找不到 " .. iaPath, nil end
+    if not valid(ia) then LO.iaMiss[iaPath] = true; return "找不到 " .. iaPath, nil end
     local h = rawProp(comp, "HoldingInputs")
     if h == nil then return "读不到 HoldingInputs", nil end
     local ok, err

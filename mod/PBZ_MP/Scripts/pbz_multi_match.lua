@@ -767,6 +767,7 @@ function MP.members()
             end
         end
         local isAi = MP.isAiPid(pid)
+        if not (nm and nm ~= "") and not isAi and pid ~= myPid() then nm = MP.pname and MP.pname[pid] end
         if pid == myPid() and nm == "玩家" .. pid then nm = nil end      -- 联机程序不知道我的昵称时填的占位
         if not (nm and nm ~= "") then nm = pid == myPid() and "你" or (pid .. "号") end
         if RS and RS.ai then nm = RS.ai(nm, isAi)
@@ -892,9 +893,14 @@ function MP.hudRows(tn)
     local xh = MODEX.cur()
     if xh and xh.hudRows then
         local xr = xh.hudRows(tn or now())
+        local nr = MP.NEXT.hudRow()
+        if not nr and MP.seatFull() then nr = { c = MP.seatFullText(), col = RC.title, size = 0.75, nolog = true } end
+        if nr then xr = xr or {}; xr[#xr + 1] = nr end
         return withRoster(xr, tn)
     end
-    local rows = withRoster(hudRowsBase(tn), tn)
+    local base, nb = hudRowsBase(tn), MP.NEXT.hudRow()
+    if base and nb then base[#base + 1] = nb end
+    local rows = withRoster(base, tn)
     -- 11-17 排查补齐：房里有人版本和我不同（以前只有旧版 1v1 的空闲提示有，房间里看不到）——对局外右侧一行小字
     if rows and ctx.version and NETP.pav and not inMatch() and not (BOX__.DUEL and BOX__.DUEL.inMatch()) then
         local diff = {}
@@ -929,6 +935,7 @@ hudRowsBase = function(tn)
         -- 改按 MP.roomMode()（房主 = 自己的设置，客机 = 房主发的 mpmo=；旧房主不发 = 不写）
         local rm = MP.roomMode and MP.roomMode() or (isHost() and c.mode or nil)
         local modeName = nil
+        if MP.roomUnknown() then rm = nil end
         if rm == "score" then modeName = T("积分赛", "SCORE ATTACK")
         elseif rm and MODEX.of(rm) then modeName = MP.modeTitle(rm)
         elseif rm == "elim" then modeName = T("单局淘汰", "ELIMINATION") end
@@ -941,10 +948,12 @@ hudRowsBase = function(tn)
         if RDY.active() then      -- 12-01 全员确认
             local k, a, b = RDY.progress()
             local see = RDY.watching()      -- 名额满了没排上 / 只观战：按 F1 没用，写观战
+            local short = MP.teamShortText()      -- 分三队、人不够：写还差人，不写「全员准备后开局」
             how = (see and T("本局观战", "SPECTATING") or RDY.isMine() and T("已准备 · F1 取消", "READY (F1 TO UNREADY)") or T("F1 准备", "PRESS F1 WHEN READY"))
-                  .. (k == "s" and string.format(T("  ·  已准备 %d/%d，全员准备后开局", "  ·  %d/%d READY, STARTS WHEN ALL ARE"), a, b)
+                  .. (short and "  ·  " .. short or k == "s" and string.format(T("  ·  已准备 %d/%d，全员准备后开局", "  ·  %d/%d READY, STARTS WHEN ALL ARE"), a, b)
                       or T("  ·  全员准备后开局", "  ·  STARTS WHEN ALL ARE READY"))
         end
+        how = MP.roomUnknown() and MP.unknownText() or MP.NEXT.backText() or how
         local busy = MODEX.busy()      -- 12-03 还在切回存档：不写"按 F1"，写等收尾
         if busy then
             rows[#rows + 1] = { c = busy, col = { R = 255, G = 170, B = 60, A = 255 } }
@@ -1262,7 +1271,8 @@ function MP.memberRows(items, T_)
     end
     -- §306 T6：两队对局外，每个玩家都能选自己的队
     -- §318 只看不上场（对局外能改；对决有自己的那份）
-    if roomModeOf() ~= "duel" and not (BOX__.DUEL and BOX__.DUEL.isDuel()) then
+    if MP.seatFull() then items[#items + 1] = { label = MP.seatFullText(T_) }      -- 开关关着却在观战：写原因（12-29 用户截图）
+    elseif roomModeOf() ~= "duel" and not (BOX__.DUEL and BOX__.DUEL.isDuel()) then
         items[#items + 1] = { label = string.format(T_("仅观战：< %s >", "WATCH ONLY: < %s >"), MP.myWatch and T_("开", "ON") or T_("关", "OFF")),
                               act = idle and function()
                                   MP.myWatch = not MP.myWatch
@@ -1305,7 +1315,8 @@ function MP.rulesRows(items, pT, brief)      -- brief = 房间页只要能改的
     elseif not idle then items[#items + 1] = { label = T_("（对局中不可更改）", "(LOCKED DURING A MATCH)") } end
     local actIfIdle = function(fn) return idle and fn or nil end
 
-    local modeName = MODEX.of(MP.cfg.mode) and MP.modeTitle(MP.cfg.mode, T_)
+    local mm = MP.modeMenu and MP.modeMenu(T_)
+    local modeName = mm and mm.title or MODEX.of(MP.cfg.mode) and MP.modeTitle(MP.cfg.mode, T_)
                      or MP.isRanked() and T_("武林盟主", "RANKED")
                      or MP.cfg.mode == "duel" and T_("1v1 对决", "1V1 DUEL")
                      or (MP.cfg.mode == "score" and T_("积分赛", "SCORE ATTACK") or T_("单局淘汰", "ELIMINATION"))
@@ -1419,7 +1430,7 @@ function MP.quickRules(items, T_)
     MP.rulesRows(t, T_, true)
     local n0 = #items
     for _, it in ipairs(t) do
-        if it.act then      -- 12-25 换玩法也列在这里：以前要再进一层「玩法设置…」，里面和这几行重复（用户）
+        if it.act or it.keep then      -- keep = 只是告诉你现在是什么（单双人随房间人数）。12-25 换玩法也列在这里：以前要再进一层「玩法设置…」，里面和这几行重复（用户）
             local s = it.id == "size" and string.format(T_("房间人数：< %d >", "ROOM SIZE: < %d >"), MP.cfg.size) or it.label
             it.label = s:gsub("（点击切换.-）$", ""):gsub("%s*%(CLICK.-%)$", ""):gsub("^%s+", "")
             items[#items + 1] = it
@@ -1456,12 +1467,25 @@ end
 -- 之后走远了（别的图 / 50 米以外）：对局外一直挂提示"连按两次 F1 传送过去"；面板里也有一行。
 -- 传送前先撤房间锁血（MAPGO.dirty 见到锁血会拒绝：游戏要自动存档），到了以后房间循环自己会再挂上。
 MP.TRAVEL_NEAR, MP.TRAVEL_NAG = 50.0, 6.0     -- 11-17 实测：提示 3 秒、15 秒一次太短，改成离远期间一直挂着（每 6 秒续 6 秒）
+-- 12-28 双开：房主在单人横版里等人时，进房的人被自动传到横版关卡半路上（还自动存了档）。房主报 mpsl=1，别人这期间不传、不提示；
+-- 房主切回自己的存档后照旧传过去。我已经准备好了的话先等几秒：多半是马上开局，由玩法自己放人
+MP.SOLO_HOLD = 10.0
+MP.HOST_QUIET = 2.0      -- 这么多秒没收到房主的包，传不了就说连接断了
+function MP.soloWire()      -- 切回自己的存档途中也报：那时位置还是横版里的
+    return (MODEX.solo() or RULE.st == "idle" and MODEX.away()) and "mpsl=1\n" or ""
+end
+function MP.hostAway(tn)
+    if MP.hostSolo then return true end
+    return MP.hostSoloEnd ~= nil and tn - MP.hostSoloEnd < MP.SOLO_HOLD and MP.RDY ~= nil and MP.RDY.isMine()
+end
 function MP.travelTarget()
     local xv = MODEX.cur()
     -- 12-24 双开测出来：退出后马上再进来，切回存档还在写自动存档，进房自动传送同时开始 → 存档里地图是新的、坐标是旧的，读出来掉进虚空
     if MODEX.busy() then return nil end
+    if MODEX.solo() then return nil end      -- 12-28 单人横版里等着：不拽人，收掉横版以后再传
     if xv and xv.holdTravel and xv.holdTravel() then return nil end     -- 扩展玩法自己说不传（比如庞镇生存已经归位）
     if not MP.inMp() or isHost() then return nil end
+    if MP.hostAway(now()) then return nil end
     -- 11-18 用户："观众也传"：对局中进房的观众以前要等整场打完（回合之间只隔 3 秒）才传送 / 提示，人在别的图什么都看不到。
     -- 只拦正在打的人：多人对局的参赛者、对决当前上场的两位选手；只看不上场 / 中途进房 / 排队的照常传
     if inMatch() and part(myPid()) and not MODEX.flag("detached") then return nil end
@@ -1513,6 +1537,13 @@ function MP.travelGo(why)
     if not tt then return false, "现在不能传送" end
     if not ctx.goToMap then return false, "这个版本没有传送" end
     if tt.wait then
+        -- 12-28 只收到房主不到 0.3 秒的包就断了：攒不出站稳的位置，以前一直说"房主尚未站稳"（用户截图）
+        local age = tt.pos and tt.pos.at and now() - tt.pos.at
+        if age and age > MP.HOST_QUIET then
+            out("多人：%s传送不了，%.1f 秒没收到房主的包", why or "", age)
+            if ctx.notice then ctx.notice(T("无法传送至房主身边", "CAN'T TRAVEL TO THE HOST"), T("与房主的连接已中断", "CONNECTION TO THE HOST WAS LOST"), 3.0) end
+            return false, "收不到房主的包"
+        end
         out("多人：%s传送先等等，房主在空中 / 刚到，还没有站稳过的位置", why or "")
         if ctx.notice then ctx.notice(T("无法传送至房主身边", "CAN'T TRAVEL TO THE HOST"), T("房主尚未站稳，请稍后再试", "THE HOST IS IN THE AIR, TRY AGAIN IN A MOMENT"), 3.0) end
         return false, "房主还没站稳"

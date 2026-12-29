@@ -992,6 +992,20 @@ NET.lobby = function() return netuiRead(now()) end
 -- ---- v0.18.6 游戏内输入框（用户 2026-11-04："所有操作都可以在游戏内实现"）：输入地址 / 昵称 / 端口不再弹联机窗口。
 -- F3b-2（docs/FORNET_SPLIT.md）：输入框整段搬到 fornet_ui.lua（和鼠标面板 GUI 一起）；这里只取别名，行为一字不差
 local GUI, editBox, editCommit, editEnd, editStart, editTick, inputMode = UI.GUI, UI.editBox, UI.editCommit, UI.editEnd, UI.editStart, UI.editTick, UI.inputMode
+do      -- 12-28 房间标签附加说明末尾的 -w-<玩法>（房主正在单人玩它，pbz_multi_next.lua）：在这里拆成 tg.w，别处看到的 tg.x 照旧
+    local raw = UI.netuiTargets
+    UI.netuiTargets = function(...)
+        local r = table.pack(raw(...))
+        for i = 1, r.n do
+            for _, t in ipairs(type(r[i]) == "table" and r[i] or {}) do
+                local tg = type(t) == "table" and t.tg or nil
+                local x, w = tostring(tg and tg.x or ""):match("^(.-)%-?w%-([%a_]+)$")
+                if w then tg.x, tg.w = x ~= "" and x or nil, w end
+            end
+        end
+        return table.unpack(r, 1, r.n)
+    end
+end
 local joinItem, netuiFlash, netuiTargets, perPage, roomOpen, roomPages = UI.joinItem, UI.netuiFlash, UI.netuiTargets, UI.perPage, UI.roomOpen, UI.roomPages
 
 -- ---- §110 武林盟主（排位）：排行榜 / 账号 / 规则说明 / 统计四页、客机复核、积分行、结算提示、规则来源、同意文案 → pbz_ranked.lua（F4b），经 UI.addMode / FMATCH 的钩子接回

@@ -164,6 +164,7 @@ function E.noteWorldLoad()
     LO.worldAt, LO.settleSkip, LO.classOk, LO.geWait = now(), {}, {}, {}
     LO.buffPuppets, LO.buffNext = {}, nil      -- 12-06 旧世界的替身：只丢引用，不碰（valid() 兜不住已释放的对象）
     LO.cfgMiss = {}
+    LO.iaMiss = {}                         -- 12-29 §593 找不到的按键资源（E.inputHold）：换世界再找一次
     LO.markA = nil                         -- 12-27 大招落点标记（LO.bossMarks）：旧世界的只丢引用
     LO.clsNames, LO.clsNamesN = {}, 0      -- 12-09 技能类短名缓存（按地址）：旧世界的类可能被回收、地址给别的类用
 end

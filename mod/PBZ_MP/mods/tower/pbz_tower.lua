@@ -1128,7 +1128,7 @@ end
 -- ---------------------------------------------------------------- 面板
 function TW.rulesPages()
     return {
-        { T("共三种玩法，均支持单人或双人，由房主在房间面板切换", "THREE MODES, SOLO OR DUO; THE HOST PICKS IN THE ROOM PANEL"),
+        { T("共三种玩法，由房主在房间面板切换；单双人随房间人数", "THREE MODES, PICKED BY THE HOST; SOLO OR DUO BY ROOM SIZE"),
           T("挑战：51 层，第 5 层 Boss、第 10 层湮灭 Boss，顶层左殇", "CHALLENGE: 51 FLOORS, BOSS EVERY 5TH, ZUO SHANG ON TOP"),
           string.format(T("Boss Rush：%d 层皆为 Boss，16 层起双 Boss，21 层起三 Boss", "BOSS RUSH: %d FLOORS, PAIRS FROM 16, TRIOS FROM 21"), R.RUSH_TOP),
           T("房间上限 4 人：1 至 2 人上场，其余观战", "4 IN A ROOM: 1 OR 2 PLAY, THE REST WATCH"),
@@ -1260,8 +1260,8 @@ function TW.panel(items, T_, brief)      -- 房主的玩法设置；brief = 房�
     if TW.cfg.variant == "custom" then
         items[#items + 1] = { label = T_("关卡：", "LEVEL: ") .. (TW.cfg.map and TW.cfg.map.name or T_("未选择", "NONE")) .. (idle and TW.openMaps and "…" or ""), act = idle and TW.openMaps or nil }
     end
-    items[#items + 1] = { label = string.format(T_("人数：< %s >", "PLAYERS: < %s >"), TW.cfg.team == 2 and T_("双人合作", "DUO") or T_("单人", "SOLO")),
-        act = idle and function() TW.setTeam(TW.cfg.team == 2 and 1 or 2) end or nil }
+    items[#items + 1] = { keep = true, label = string.format(T_("人数：< %s >", "PLAYERS: < %s >"), TW.cfg.team == 2 and T_("双人合作", "DUO") or T_("单人", "SOLO"))
+        .. (idle and T_("（随房间人数）", " (BY ROOM SIZE)") or "") }      -- 12-29 不能手动选了，见 TW.autoTeam
     if TW.cfg.variant ~= "custom" then
         items[#items + 1] = { label = string.format(T_("难度：< %s >", "DIFFICULTY: < %s >"), easeText(TW.easeNow(), T_)), act = idle and function() TW.setEase(TW.cfg.ease % #EASE + 1) end or nil }
     end
@@ -1290,9 +1290,22 @@ function TW.ridePlan(pl)
     out("登楼：测试，这层小怪换成骑兵，%d 级", lv)
     return { floor = pl.floor, kind = pl.kind, level = lv, list = list }
 end
+-- 12-29 用户「根据房间人数自动切换单人还是双人」：没开打时按要上场的人数定（MP.autoTeam 调，不管从哪个入口开的房）。
+-- 版本太旧、双人开不了的人不算（canStart 会拦），他照旧观战
+function TW.autoTeam(pids)
+    if TW.active() then return nil end
+    local n = 0
+    for _, pid in ipairs(pids) do
+        if pid == myPid() or not mp.peerCap or (TW.cfg.variant == "custom" or mp.peerCap(pid, "tower_duo2")) and (TW.easeNow() == 1 or mp.peerCap(pid, "tower_ease")) then n = n + 1 end
+    end
+    local want = n >= 2 and 2 or 1
+    if want == TW.cfg.team then return nil end
+    TW.setTeam(want)
+    return want
+end
 function TW.setTeam(n)
     TW.cfg.team = n == 2 and 2 or 1
-    out("登楼：房主选 %s", TW.cfg.team == 2 and "双人" or "单人")
+    out("登楼：%s", TW.cfg.team == 2 and "双人" or "单人")
     if mp.tagRefresh then pcall(mp.tagRefresh) end
 end
 function TW.setVariant(v, map)
@@ -1351,14 +1364,28 @@ TW.hooks = {
     forceRes = { acc = 0, accn = 6, accban = "-", dif = 0 },
     noRes = true,
     rulesShow = function() return { pvp = false } end,
-    tagX = function() return (TW.cfg.team == 2 and "d" or "s") .. (TW.cfg.variant == "rush" and ".r" or TW.cfg.variant == "custom" and ".c" or ".t") .. (TW.easeNow() > 1 and ".h" .. TW.easeNow() or "") end,
+    autoTeam = function(pids) return TW.autoTeam(pids) end,
+    -- 12-29 没开打的房都是双人的：再来一个就两个人打（快捷入口「双人」按 d 找房，旧版也认）
+    tagX = function() return ((TW.cfg.team == 2 or not TW.active()) and "d" or "s") .. (TW.cfg.variant == "rush" and ".r" or TW.cfg.variant == "custom" and ".c" or ".t") .. (TW.easeNow() > 1 and ".h" .. TW.easeNow() or "") end,
     ranks = function()      -- 12-25 计入排行（TW.submit 同一套条件）。没开局时队友不知道房主选了什么，按计入排行算
         local run = TW.run
         if run and TW.active() then return run.variant ~= "custom" and run.ease == 1 end
         return not isHost() or TW.cfg.variant ~= "custom" and TW.easeNow() == 1
     end,
+    waitSolo = function(T_)      -- 12-29 房间页「等人时玩」：单人挑战 / Boss Rush 各一个按钮，难度照旧用上次选的
+        T_ = T_ or T
+        local function row(v, label, short)
+            return { key = v, label = label, short = short, stop = T_("取消登楼", "Cancel"), enter = function()
+                local n, old = TW.cfg.team, TW.cfg.variant
+                TW.setTeam(1); TW.setVariant(v)
+                return function() TW.setTeam(n); TW.setVariant(old) end
+            end }
+        end
+        return { row("chal", T_("等人时玩登楼挑战", "Play The Tower"), T_("登楼挑战", "Tower")),
+                 row("rush", T_("等人时玩 Boss Rush", "Play Boss Rush"), "Boss Rush") }
+    end,
     headButton = function(T_) return board(T_ or T) end,
-    hostSubs = function(T_)      -- 和里武林一样先选大类，单人 / 双人进房后还能改；上面的快速按钮直接分单双人
+    hostSubs = function(T_)      -- 和里武林一样先选大类；单人 / 双人随房间人数（TW.autoTeam）
         T_ = T_ or T
         local SUB = { chal = { "51 层 · 每 5 层一个 Boss · 排行榜", "51 FLOORS · BOSS EVERY 5TH · LEADERBOARD" },
                       rush = { string.format("%d 层全是 Boss · 排行榜", R.RUSH_TOP), string.format("%d BOSSES IN A ROW · LEADERBOARD", R.RUSH_TOP) },

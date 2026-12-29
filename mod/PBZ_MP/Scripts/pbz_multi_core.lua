@@ -49,6 +49,7 @@ BOX__.DUEL = nil
 --         onF1(tn)      对局中按 F1 先问它，返回 true = 它用掉了（登楼：休息层准备）；noQuit() = 这时小界面不画"弃权"按钮；
 --         selfLock()    返回 false = 这时不给自己挂锁血（12-23）
 --         tagRange(pid) 别人头顶名字 / 血条在多少米内才显示（nil = 不限；12-01 庞镇：非榜首 10 米）
+--         bigPanel()    返回 true = 对局中打开面板也是大界面（12-29 自走棋：棋盘和商店在面板里）
 --         hidePeer(pid) 返回 true = 他的替身一直藏着、不碰撞、不放动作（12-25 躲猫猫）；位置用 mpBase.peerAim(pid)
 --         teamMode()    开局（房主 F1）时问分队方式："all" 全员一队（RULE.teams = 1、每人 teamOf = 1、RULE.teamAll = true，
 --                       同队阵营 = 互相打不到）/ "none" 各自为战 / nil 按房间的分队设置（noTeams 时一律各自为战）
@@ -86,6 +87,10 @@ end
 --   roomCfg      房主在面板里选的设置 { { 名字, get = function() 现在的值 end, set = function(字符串) end }, … }（值只能是字母数字；set 要自己校验，
 --                不合法就不动）：房主对局外随状态包发 mpmc=，换房主时接任的人照原房主的来，离开房间还原自己的（MP.adoptModeCfg）
 --   noReady()    我这台现在不能准备（如存档不支持）：返回提示的标题、小字；能准备 = nil。只问这间房的玩法
+--   solo() / soloLeave(原因)  12-28 等人时的单人玩法（横版过关）正开着、人在它的临时存档里 / 收掉它切回自己的存档（切着 = 返回 true，下一秒再问）
+--   waitPlay(T)  12-28 等人时能玩的单人玩法：房间页给一个按钮 { label, short = 图形界面按钮上的短名, on = 正在玩, act }（MP.waitPlay）
+--   waitSolo(T)  12-29 要占着房间打的单人局（登楼 / 里武林挑战）也能等人时玩：返回一组 { key, label, short, stop, enter }，一个子类一个按钮，点了直接开打（pbz_multi_next.lua）
+--   away()       12-28 我还在玩法的临时存档里 / 正在切存档（MODEX.away；MP.NEXT 等它完了才换玩法）
 --   busy()       对局结束后还在收尾（里武林等庞镇存档落盘、读回真实存档）：返回提示文字 = 这时不能准备 / 开局（MODEX.busy）
 -- any = true：不管这一局开没开（开局快照、还原时这局可能还没 / 已经不算"在打"）
 function MP.modeFixed(key)      -- 这个玩法是不是自己定死一套规则（开房前就要知道：通用对局规则对它没用，面板不列）
@@ -133,6 +138,54 @@ function MODEX.busy()
     return nil
 end
 MP.modeBusy = MODEX.busy
+-- 12-28 用户："单人横版算是等待其他模式时的填充玩法，别的模式开始了，就退出横版，并优先其他模式"。
+-- 开着房间照样打；这期间不自动传送、不套房间的锁血 / 回血、不进观战；对局一开始（对决 = 叫到号）由那个玩法自己收掉
+function MODEX.solo()
+    for _, x in ipairs(MODEX.list) do
+        local f = type(x.hooks) == "table" and x.hooks.solo or nil
+        if type(f) == "function" then
+            local oks, v = pcall(f)
+            if oks and v then return x end
+        end
+    end
+    return nil
+end
+function MODEX.away()
+    for _, x in ipairs(MODEX.list) do
+        local f = type(x.hooks) == "table" and x.hooks.away or nil
+        if type(f) == "function" then local oka, v = pcall(f); if oka and v then return true end end
+    end
+    return false
+end
+function MODEX.soloLeave(why)      -- 返回 true = 正在收
+    local x = MODEX.solo()
+    if not (x and type(x.hooks.soloLeave) == "function") then return false end
+    local okl, v = pcall(x.hooks.soloLeave, why)
+    if not okl then out("!! 玩法扩展 %s.soloLeave 出错：%s", tostring(x.name), tostring(v)); return false end
+    return v == true
+end
+function MP.waitPlay(T_)      -- 房间页「等人时玩」的按钮（登楼、里武林一个子类一个）：没在对局、没在切存档时才给
+    local rows = {}
+    if not (MP.inMp and MP.inMp()) or (RULE and RULE.st ~= "idle") or MP.soloDue() or MODEX.busy() then return rows end
+    for _, x in ipairs(MODEX.list) do
+        local f = type(x.hooks) == "table" and x.hooks.waitPlay or nil
+        if type(f) == "function" then
+            local okw, r = pcall(f, T_)
+            if okw and type(r) == "table" and r.label and r.act then rows[#rows + 1] = r end
+        end
+        for _, ws in ipairs(MP.NEXT and MP.NEXT.waitRows(x, T_) or {}) do rows[#rows + 1] = ws end
+    end
+    return rows
+end
+function MP.soloDue()      -- 房间里的对局开始了，单人玩法该让位
+    if not (MP.inMp and MP.inMp()) then return false end
+    if BOX__.DUEL and BOX__.DUEL.isDuel and BOX__.DUEL.isDuel() then return BOX__.DUEL.inMatch() == true end
+    return RULE ~= nil and (RULE.st == "cd" or RULE.st == "fight")
+end
+function MP.soloPlain()      -- 这间房的玩法没有自己的场地（对决 / 淘汰 / 积分）：要人先到房主那张图才开得了
+    local m = MP.roomMode and MP.roomMode()
+    return m ~= nil and m ~= "" and MODEX.defs[m] == nil
+end
 function MODEX.noReady()
     local x = MODEX.defs[MP.roomMode and MP.roomMode() or ""]
     local f = x and type(x.hooks) == "table" and x.hooks.noReady or nil

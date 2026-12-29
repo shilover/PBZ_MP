@@ -7,11 +7,12 @@ local M = {
     FILL_BEFORE = 1800,      -- 秒：离约定时间这么近，开的房才自动填进战帖
     f = "all", pg = 1, list = nil, mine = {}, q = {}, rid = os.time() % 1000000, dot = false, skew = 0,
 }
--- 能发的玩法，和后端 MODES 同一套编号。room = 房间里的玩法名，sub = 开房二级菜单的键
+-- 能发的玩法，和后端 MODES 同一套编号。room = 房间里的玩法名，sub = 开房二级菜单的键，opt = 有的包不带，没装 / 没启用就不列
 M.MODES = {
     { "duel", "1v1 对决", "1v1 Duel", "pvp", 2, 12, 2, room = "duel" }, { "ranked", "武林盟主", "Ranked", "pvp", 2, 2, 2, room = "duel" },
     { "elim", "单局淘汰", "Elimination", "pvp", 2, 12, 4, room = "elim" }, { "score", "积分赛", "Score Attack", "pvp", 2, 12, 4, room = "score" },
     { "hunt", "躲猫猫", "Hide and Seek", "pvp", 2, 12, 4, room = "prophunt" }, { "lion", "舞狮对决", "Lion Duel", "pvp", 2, 4, 2, room = "lion" },
+    { "chess", "自走棋", "Auto Chess", "pvp", 2, 4, 4, room = "chess", opt = true }, { "trio", "三阵对决", "Triple Clash", "pvp", 2, 2, 2, room = "trio", opt = true },
     { "royale66", "六十六天", "Wulin 66 Days", "pve", 2, 12, 4, room = "royale", sub = "d66" }, { "royalechal", "里武林挑战", "Wulin Challenge", "pve", 2, 2, 2, room = "royale", sub = "chal" },
     { "royale", "里武林收集", "Wulin Collect", "pve", 2, 12, 4, room = "royale", sub = "col" }, { "tower", "登楼", "Tower", "pve", 2, 2, 2, room = "tower", sub = "chal" },
     { "bossrush", "Boss Rush", "Boss Rush", "pve", 2, 2, 2, room = "tower", sub = "rush" }, { "side", "横版过关", "Side-Scroller", "pve", 2, 2, 2, room = "side" },
@@ -374,7 +375,10 @@ function M.openForm()
     local _, mode = myRoom(o.lobby())
     local id = M.lastMode or "duel"
     for _, m in ipairs(M.MODES) do if mode and m.room == mode then id = m[1]; break end end
-    M.form = { mode = id, need = BYID[id][7], note = "" }
+    local has, modes = {}, {}
+    for _, x in ipairs(mp and mp.hostModes and mp.hostModes(T) or {}) do has[x.key] = true end
+    for _, m in ipairs(M.MODES) do if not m.opt or has[m.room] then modes[#modes + 1] = m end end
+    M.form = { mode = id, need = BYID[id][7], note = "", modes = modes }
     if mode and mp and mp.cfg and tonumber(mp.cfg.size) then M.form.need = math.min(math.max(tonumber(mp.cfg.size), BYID[id][5]), BYID[id][6]) end
 end
 local function blocked(U, why, key)      -- 用不了：一句话 + 能做的事
@@ -407,7 +411,7 @@ function M.draw(U)
     U.box(1044, 160, 496, 610)
     if M.form then      -- 选玩法占左边
         U.text(T("选择玩法", "Pick a mode"), 86, 194, 300, 22, C.PAPER)
-        for i, m in ipairs(M.MODES) do
+        for i, m in ipairs(M.form.modes) do
             local bx, by = 86 + ((i - 1) % 3) * 306, 226 + ((i - 1) // 3) * 86
             local on = M.form.mode == m[1]
             K.rect(bx, by, 5, 70, TINT[m[4]])

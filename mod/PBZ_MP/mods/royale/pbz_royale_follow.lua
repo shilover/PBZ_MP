@@ -171,6 +171,54 @@ local function seat(a)      -- 骑手挂在马鞍插槽上，相对位置本来�
         if abs(r.X) + abs(r.Y) + abs(r.Z) > 2 then a:K2_SetActorRelativeLocation({ X = 0.0, Y = 0.0, Z = 0.0 }, false, {}, true) end
     end)
 end
+-- 往侧面 / 后面走：主人那边身体随控制器转、不随移动方向转，动画靠这个选横移 / 后退。替身这边游戏会改回「随移动方向转」，
+-- 于是后退也播前进的走路动作（12-29 用户，自走棋 / 登楼 / 里武林的客机，所有怪都这样）。按走的方向和脸的夹角定，每帧看着
+local sideN = 0
+local function faceWay(a, f, vx, vy)
+    if not valid(f.cm) then return end
+    local off = abs(yawDiff(math.deg(math.atan(vy, vx)), f.yaw))
+    local was = f.side
+    if off > 35 then f.side = true elseif off < 15 then f.side = false end
+    pcall(function()
+        local on = f.side == true
+        if not on and not was then return end      -- 一直朝前走的不碰
+        if f.cm.bOrientRotationToMovement == on then f.cm.bOrientRotationToMovement = not on end
+        if f.cm.bUseControllerDesiredRotation ~= on then f.cm.bUseControllerDesiredRotation = on end
+        local c = on and a.Controller
+        if c and valid(c) then c:SetControlRotation({ Pitch = 0.0, Yaw = f.yaw, Roll = 0.0 }) end
+    end)
+    if f.side and not was and sideN < 5 and env.log then
+        sideN = sideN + 1
+        local okN, name = pcall(function() return a:GetFName():ToString() end)
+        local okO, o1, o2 = pcall(function() return tostring(f.cm.bOrientRotationToMovement), tostring(f.cm.bUseControllerDesiredRotation) end)
+        pcall(env.log, "怪物替身：%s 横着走 / 后退（夹角 %.0f 度），随移动方向转 %s、随控制器转 %s", okN and name or "?", off, okO and o1 or "?", okO and o2 or "?")
+    end
+end
+-- h.tight（自走棋，12-29）：调用方已经按时间插好这一帧该在哪（两个包之间匀速走，不往前猜），这里每帧照放；位移全听它，动作只管姿势。
+-- 登楼 / 里武林不开：那边替身的招要真的打中人，不能晚
+local function glide(a, h, f, l, mode)
+    f.mk, f.far = nil, nil
+    rootMotion(a, f, false)
+    takeTurn(a, f, true)
+    local ex, ey, ez = f.x - l.X, f.y - l.Y, f.z - l.Z
+    local d, sp = sqrt(ex * ex + ey * ey), sqrt(f.vx * f.vx + f.vy * f.vy)
+    local st, tele = E.f2, f.snap or d > F.JUMP or abs(ez) > F.JUMP
+    st.n, st.sum = st.n + 1, st.sum + d
+    f.snap = nil
+    if f.fly and not f.air and abs(ez) <= 15 and valid(f.cm) then f.fly = nil; pcall(function() f.cm:SetMovementMode(1, 0) end) end
+    local mz = (tele or f.air or f.fly or abs(ez) > 30) and ez or 0      -- 在地上高低归它自己贴地
+    if tele or d > 0.2 or abs(mz) > 0.2 then a:K2_SetActorLocation({ X = f.x, Y = f.y, Z = l.Z + mz }, false, {}, tele == true) end
+    if valid(f.cm) then
+        if mode == "walk" and sp >= 20 then      -- 走路动作要有速度和输入才播
+            speed(f, sp)
+            a:AddMovementInput({ X = f.vx / sp, Y = f.vy / sp, Z = 0.0 }, 1.0, false)
+        else pcall(function() f.cm.Velocity = { X = 0.0, Y = 0.0, Z = 0.0 } end) end
+    end
+    f.yaw = f.tyaw
+    if mode == "walk" and sp >= 20 then faceWay(a, f, f.vx, f.vy) end
+    local okR, r = pcall(function() return a:K2_GetActorRotation().Yaw end)
+    if not (okR and r) or abs(yawDiff(r, f.yaw)) > 0.3 then a:K2_SetActorRotation({ Pitch = 0, Yaw = f.yaw, Roll = 0 }, false) end
+end
 local function step2(a, h, f)
     local t = os.clock()
     local dt = max(0.0, min(t - (f.t or t), 0.1))
@@ -208,6 +256,7 @@ local function step2(a, h, f)
     end
     local mode = (body ~= a or f.air or h.perch) and "pos" or acting and "act" or "walk"
     f.mode = mode
+    if h.tight and body == a and not h.perch then return glide(a, h, f, l, mode) end
     local own = false
     if mode == "act" then own = ownHurt(a, h, f, mont) else f.mk = nil end
     local ahead = min(t - f.at, F.EXT)
@@ -280,6 +329,7 @@ local function step2(a, h, f)
         end
         local w = sqrt(wx * wx + wy * wy)
         if w >= 20 then
+            if body == a then faceWay(a, f, wx, wy) end
             speed(f, w)
             a:AddMovementInput({ X = wx / w, Y = wy / w, Z = 0.0 }, 1.0, false)
         end
@@ -295,8 +345,9 @@ local function step2(a, h, f)
         body:K2_SetActorLocation({ X = o.X + mx, Y = o.Y + my, Z = o.Z + mz }, false, {}, tele)
     end
     if not tele then f.yaw = f.yaw + yawDiff(f.tyaw, f.yaw) * ease(12, dt) end
-    if f.sent == nil or abs(yawDiff(f.sent, f.yaw)) > 0.5 or t - (f.sentAt or 0) >= 0.5 then
-        f.sent, f.sentAt = f.yaw, t
+    -- 12-29：出招时游戏自己也会把它转向目标。以前只比上次写的值，中间几帧让游戏转走、再一下拉回来 → 朝向来回抖（自走棋量过，14 秒 57–69 次，主人那边 0–2 次）
+    local okR, r = pcall(function() return body:K2_GetActorRotation().Yaw end)
+    if not (okR and r) or abs(yawDiff(r, f.yaw)) > 0.5 then
         body:K2_SetActorRotation({ Pitch = 0, Yaw = f.yaw, Roll = 0 }, false)
     end
 end
@@ -321,6 +372,7 @@ function E.followEnd(a, h)
     if not valid(a) then h.combatTag = nil; return end
     if h.combatTag then combatTag(a, h, false) end
     if f.rm and G.rootMotionScale and f.rmSet == false then G.rootMotionScale(a, f.rm) end
+    if f.side and valid(f.cm) then pcall(function() f.cm.bOrientRotationToMovement, f.cm.bUseControllerDesiredRotation = true, false end) end
     takeTurn(a, f, false)
     if valid(f.horse) and G.rootMotionScale then G.rootMotionScale(f.horse, 1.0) end
     if valid(f.cm) then

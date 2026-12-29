@@ -302,6 +302,41 @@ end
 -- 挂到退出为止（运行中撤钩子会崩，§ UE4SS 坑），回调里自己判开关。tag = 调用方自己的名字：同一个函数不同模块各挂各的（不互相挡）。
 -- opt.needObj = true：先 StaticFindObject 确认这个函数已经加载（类还没加载时挂不上，下次再试）。post = nil 只传一个回调（同原来）。
 -- 返回 挂着没有, 这次真去挂了没有（调用方据此写日志）, 原因
+-- 一只怪的动画总是更新、不跳帧（12-29 自走棋：镜头又高又远，怪隔帧才更新动画，走路、出招一顿一顿）；要配合 LO.animBudget(false)。只给用完就销毁的怪用（不还原）。返回一句日志：改了几个组件、原来的值
+-- 【适配】VisibilityBasedAnimTickOption（0 = 总是更新）、bEnableUpdateRateOptimizations、SetComponentTickInterval
+-- 动画预算（怪多、离镜头远时隔帧更新动画）整个开关，按世界算。单只退出（SetAutoRegister…）对已经刷出来的没用。返回 成功, 错误
+-- 【适配】/Script/AnimationBudgetAllocator.AnimationBudgetBlueprintLibrary:EnableAnimationBudget(世界, 开)
+function LO.animBudget(on)
+    return pcall(function()
+        local lib = StaticFindObject("/Script/AnimationBudgetAllocator.Default__AnimationBudgetBlueprintLibrary")
+        assert(lib and valid(lib), "没有动画预算库")
+        lib:EnableAnimationBudget(P__.getP1(), on == true)
+    end)
+end
+local meshCls
+function LO.animFull(a)
+    if not valid(a) then return nil end
+    if not (meshCls and valid(meshCls)) then pcall(function() meshCls = StaticFindObject("/Script/Engine.SkeletalMeshComponent") end) end
+    local list = {}
+    pcall(function() list[1] = a.CharacterMovement end)
+    pcall(function() P__.eachArr(a:K2_GetComponentsByClass(meshCls), function(_, c) pcall(function() c = c:get() or c end); list[#list + 1] = c end) end)
+    if not (list[2] and valid(list[2])) then list[2] = rawProp(a, "Mesh") end
+    if #list < 2 then list[#list + 1] = rawProp(a, "Mesh") end
+    local n, was = 0, nil
+    for i, c in ipairs(list) do
+        if c and valid(c) then
+            n = n + 1
+            local ti, vis, uro
+            pcall(function() ti = c:GetComponentTickInterval(); if ti ~= 0 then c:SetComponentTickInterval(0.0) end end)
+            if i > 1 then
+                pcall(function() vis = c.VisibilityBasedAnimTickOption; c.VisibilityBasedAnimTickOption = 0 end)
+                pcall(function() uro = c.bEnableUpdateRateOptimizations; c.bEnableUpdateRateOptimizations = false end)
+                was = was or string.format("间隔 %s、更新方式 %s、跳帧 %s", tostring(ti), tostring(vis), tostring(uro))
+            end
+        end
+    end
+    return string.format("%d 个组件；原来 %s", n, was or "?")
+end
 local hooked = {}
 LO.HOOKED = hooked
 -- 【适配】RegisterHook / StaticFindObject

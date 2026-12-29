@@ -200,7 +200,11 @@ function MP.panelSmall()
         if st == "ready" then return (D.readySet or {})[myPid()] == true and "ready" end
         return st == "cd" or st == "fight" or st == "rend"
     end
-    if RULE.st ~= "idle" then return RULE.st ~= "end" end
+    if RULE.st ~= "idle" then
+        local x = MODEX.cur()      -- 12-29 对局中也要用大面板操作的玩法（自走棋的棋盘）
+        if x and type(x.bigPanel) == "function" and x.bigPanel() == true then return false end
+        return RULE.st ~= "end"
+    end
     local R = MP.RDY
     return (R and R.active() and R.isMine()) and "ready" or false
 end
@@ -371,7 +375,7 @@ function MP.applyFixedSize()
     -- 12-23 对局中只改成固定人数、不换回：房主在对局中退出，接任的人自己存的是 4 / 6 人，房间会变成 1/4，外人能挤进来
     if isHost() and (fixedN or not inMatch()) then
         if fixedN and MP.cfg.size ~= fixedN then
-            MP.sizeBeforeFixed = MP.sizeBeforeFixed or MP.cfg.size
+            if not MP.sizeBeforeFixed then MP.sizeBeforeFixed, MP.sizeBeforeHeld = MP.cfg.size, MP.sizeHold ~= nil end      -- Held：记下的是只这间房用的人数
             MP.cfg.size = fixedN
             if ctx.cmd then ctx.cmd("mpsize", "n=" .. tostring(fixedN) .. "\n") end
             out("多人房：玩法固定房间人数 %d", fixedN)
@@ -429,6 +433,14 @@ local function notifyMpTag()
             local okx, v = pcall(tx)
             if okx and v ~= nil and tostring(v):match("^[%w%._%-]+$") then xs = tostring(v) end
         end
+        local nm, nx
+        if MP.NEXT then nm, nx = MP.NEXT.tag() end      -- 12-28 单人局里挂着下一个玩法：列表按下一个写、算没在打，附加说明里带「房主登楼中」
+        if nm then
+            m, st, xs = nm, "idle", nil
+            local ntx = MODEX.defs[nm] and type(MODEX.defs[nm].hooks) == "table" and MODEX.defs[nm].hooks.tagX or nil
+            if type(ntx) == "function" then local okx, v = pcall(ntx); if okx and v ~= nil and tostring(v):match("^[%w%._%-]+$") then xs = tostring(v) end end
+            xs = (xs and xs .. "-" or "") .. nx
+        end
         ctx.cmd("mptag", string.format("m=%s\ntm=%d\nst=%s\n%s", m, tm, st, xs and ("x=" .. xs .. "\n") or ""))
     end
 end
@@ -475,6 +487,17 @@ end
 -- 房间人数只有 MP.cfg.size（3–12）一份；新版 1v1 = 2 人上场 + （人数 − 2）观战排队（pbz_duel 开对决时发 cap = 人数 − 2）。
 -- 切玩法后把人数再发一遍（mpsize），联机程序按新玩法换上限 / 观众上限
 function MP.roomSize() return MP.cfg.size end
+-- 12-28 指定了人数的开房（约战的战帖）：这间房按 n 人算，平时存的人数不动，离开房间还原（sizeHold，和接任房主一样）。
+-- 点下去时还没进房，现在就改会马上被还原 → 先记着，当上房主那一下才改（MP.takeSize）
+function MP.sizeFor(n) MP.sizeWant = { n = n, mode = MP.cfg.mode } end
+function MP.takeSize()
+    local w = MP.sizeWant
+    MP.sizeWant = nil
+    if not w or w.mode ~= MP.cfg.mode or w.n == MP.cfg.size or MP.sizeHold ~= nil then return end
+    if MP.applyFixedSize() then return end      -- 玩法自己定人数的归它管
+    MP.sizeHold, MP.cfg.size = MP.cfg.size, w.n
+    out("多人房：这间按 %d 人（平时 %d）", w.n, MP.sizeHold)
+end
 function MP.stepSize()
     MP.cfgStep("size", MP.SIZES)
     if ctx.cmd then ctx.cmd("mpsize", "n=" .. tostring(MP.cfg.size) .. "\n") end
@@ -483,7 +506,7 @@ end
 function MP.sizeWire() return string.format("msz=%d\n", tonumber(MP.cfg.size) or 0) end
 -- 12-02 用户"点创建房间先弹出模式，排序 1v1 / 里武林 / 淘汰 / 积分，选哪个开的房就默认是哪个"：
 -- 开房前的玩法选择页（main.lua NETUI.page = "hostmode"）用这两个。没装 / 停用的扩展玩法不列；别的扩展玩法排在最后
-MP.HOST_ORDER = { "duel", "tower", "royale", "side", "prophunt", "lion", "elim", "score" }      -- 12-23 用户：登楼放 1v1 后面、里武林前面；12-28 基础包把后面几个收成「江湖百戏」「群雄混战」（NETUI.GROUPS）
+MP.HOST_ORDER = { "duel", "tower", "royale", "side", "chess", "trio", "prophunt", "lion", "elim", "score" }      -- 12-23 用户：登楼放 1v1 后面、里武林前面；12-28 基础包把后面几个收成「江湖百戏」「群雄混战」（NETUI.GROUPS）
 function MP.hostModes(T_)
     T_ = T_ or T
     local list, seen = {}, {}
@@ -584,12 +607,14 @@ function MP.headButton(T_, only)      -- only = 只要这个玩法的（12-23 �
 end
 function MP.tagRefresh() notifyMpTag() end
 -- 12-21 开房二级菜单选了一项：先切玩法、再跑这项的预设；返回这间房的人数（档位外的只这间房用，不存）
+function MP.subPreset(mode, e)
+    if type(e) ~= "table" or type(e.preset) ~= "function" then return end
+    local okp, err = pcall(e.preset)
+    if not okp then out("!! 开房菜单 %s/%s：预设出错 %s", tostring(mode), tostring(e.key), tostring(err)) end
+end
 function MP.hostSub(mode, e)
     if not MP.setMode(mode) then return nil end
-    if type(e) == "table" and type(e.preset) == "function" then
-        local okp, err = pcall(e.preset)
-        if not okp then out("!! 开房菜单 %s/%s：预设出错 %s", tostring(mode), tostring(e.key), tostring(err)) end
-    end
+    MP.subPreset(mode, e)
     local size = type(e) == "table" and tonumber(e.size) or nil
     if size and size >= 2 and size <= 12 then return size end
     return MP.cfg.size
@@ -610,7 +635,14 @@ function MP.setMode(m)
     if MP.cfg.mode ~= m then MP.cfgStep("mode", { m }) end     -- 只有一项的列表 = 直接设成它（同一套存盘 / 对决开关 / AI 清零）
     return true
 end
-function MP.stepMode()
+function MP.stepMode()      -- 旧文字面板 / 玩法设置页的「玩法」行：换下一个（图形界面在房间页标题处点开菜单选）
+    if MP.NEXT and MP.NEXT.on() then
+        local mm = MP.modeMenu()
+        local l, i = {}, 1      -- 这里只换玩法，子类在它自己的「类型」行换
+        for _, e in ipairs(mm.list) do if l[#l] ~= e.key then l[#l + 1] = e.key end end
+        for k, m in ipairs(l) do if m == mm.key then i = k end end
+        return MP.modePick(l[i % #l + 1])
+    end
     MP.cfgStep("mode", MP.MODES_GAME)     -- 里面 DUEL.syncModeCmd 发 duel on / off
     if ctx.cmd then ctx.cmd("mpsize", "n=" .. tostring(MP.cfg.size) .. "\n") end
     return true
@@ -636,6 +668,7 @@ plainName = function(pid)
     end
     end
     if MP.isAiPid(pid) then return "[AI] " .. T(pid .. "号", "#" .. pid) end
+    if MP.pname and MP.pname[pid] then return MP.pname[pid] .. T("（" .. pid .. "号）", " (#" .. pid .. ")") end
     return T(pid .. "号", "#" .. pid)
 end
 
@@ -692,6 +725,7 @@ local function specTargets()
 end
 local function specStart(kind)
     if SPEC.on then return end
+    if MODEX.solo() then return end      -- 12-28 单人横版还没收掉：先别藏人、别抢镜头，切回来以后再进
     local p1, pc = getP1(), getP1PC()
     if not (valid(p1) and valid(pc)) then return end
     SPEC.on, SPEC.idx, SPEC.mi, SPEC.fc = true, 1, 1, nil
@@ -737,11 +771,18 @@ local function specStart(kind)
         if CM and CM.view then CM.view(pc, SPEC.cam, 0.5) else pcall(function() pc:SetViewTargetWithBlend(SPEC.cam, 0.5, 0, 0.0, false) end) end
     end
     out("多人：进观战视角（镜头 %s）", valid(SPEC.cam) and "已建" or "建不了，镜头不动")
+    local xc = MODEX.defs[RULE.mode or ""]
+    local okC, cap = pcall(function() return xc and xc.capacity and xc.capacity() end)
+    local full = okC and tonumber(cap) == 1
     if ctx.notice then
         if BOX__.DUEL and BOX__.DUEL.isDuel() then
             ctx.notice(T("观战 1v1 对决", "SPECTATING 1V1 DUEL"),
                        MP.specCam and T("PgUp / PgDn 或小键盘 * 切换视角", "PGUP / PGDN (OR NUM*): CHANGE VIEW")
                        or T("小键盘 * 切换视角", "NUMPAD * SWITCH TARGET"), 3.0)
+        elseif MP.seatFull() then
+            ctx.notice(MP.seatFullText(), MP.seatFullSub(), 5.0)
+        elseif kind == "late" and full then      -- 12-28 名额就这么多（单人登楼）：下一局也轮不到，不写「自动参战」
+            ctx.notice(T("对局进行中 · 本局观战", "MATCH IN PROGRESS: SPECTATING"), T("小键盘 * 切换目标", "NUMPAD * SWITCH TARGET"), 4.0)
         elseif kind == "late" then      -- §322 对局中进房
             ctx.notice(T("对局进行中 · 本局观战", "MATCH IN PROGRESS: SPECTATING"), T("下一局自动参战 · 小键盘 * 切换目标", "YOU JOIN THE NEXT MATCH · NUMPAD * SWITCH TARGET"), 4.0)
         elseif kind == "watch" then     -- §318

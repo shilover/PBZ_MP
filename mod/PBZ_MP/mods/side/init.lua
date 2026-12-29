@@ -16,7 +16,7 @@ local SAVE = M.require("pbz_side_save")({ NAMES = M.require("pbz_side_names"), G
 SAVE.load()
 SD = M.require("pbz_side")({
     SAVE = SAVE, LOOT = M.require("pbz_side_loot"), ROY = ROY, G = G, ST = P.ST, TT = TW.TT, TIER = TW.TIER, CAM = CAM, LEVELS = LEVELS, LANES = LANES, T = UIS.T, out = P.out, notice = ctx.notice, clock = os.clock, loop = LOOP.start,
-    inRoom = function() local mp = P.multi and P.multi(); return mp and mp.inMp and mp.inMp() == true end,
+    matchOn = function() local mp = P.multi and P.multi(); return mp and mp.soloDue and mp.soloDue() == true end,      -- 房间里的对局已经开始
 })
 -- 双人合作（多人房的玩法 side）
 local MPS, CO = M.use("multi"), nil
@@ -31,12 +31,14 @@ end
 -- 选关页 = 路线图（图形界面自己画）；旧的按行列的页还在，放收集一览和其余设置
 local MAP = M.require("pbz_side_map")({ SD = SD, P = SAVE, LEVELS = LEVELS, CO = CO, ui = UIS, T = UIS.T })
 MAP.back = "modinfo:" .. tostring(M.name)
-local mapPage = UIS.addPage({ id = "map", title = "横版过关", titleEn = "SIDE-SCROLLER", tab = "play", draw = function(U) MAP.draw(U) end, build = function(items, T) SD.items(items, T) end }, M.name)
-MAP.listPage = UIS.addPage({ id = "side", title = "横版过关 · 设置与收集", titleEn = "SIDE-SCROLLER: OPTIONS", back = mapPage, build = function(items, T) SD.items(items, T, true) end }, M.name)
-if CO and UIS.go then CO.openMap = function() MAP.sel = CO.cfg.lv; UIS.go(mapPage) end
-    CO.openSolo = function() MAP.backTo = "main"; UIS.go(mapPage) end      -- 开房页「快速 · 单人」
+local mapPage = UIS.addPage({ id = "map", title = "横版过关", titleEn = "SIDE-SCROLLER", tab = "play", back = function() MAP.goBack() end, draw = function(U) MAP.draw(U) end, build = function(items, T) SD.items(items, T) end }, M.name)
+MAP.mapPage = mapPage
+MAP.listPage = UIS.addPage({ id = "side", title = "横版过关 · 设置", titleEn = "SIDE-SCROLLER: OPTIONS", back = function() MAP.listBack() end, build = function(items, T) SD.items(items, T, true) end }, M.name)
+if CO and UIS.go then CO.openMap = function() MAP.sel, MAP.solo, MAP.book = CO.cfg.lv, nil, nil; UIS.go(mapPage) end
+    CO.openSolo = function() MAP.backTo, MAP.solo, MAP.book = "main", true, nil; UIS.go(mapPage) end      -- 开房页「快速 · 单人」、房间页「等人时玩」。solo = 自己玩，不是给横版房选关
 end
 SD.MAP, SD.CO, SD.P = MAP, CO, SAVE
+SD.hideUi = UIS.hide
 if type(RegisterLoadMapPreHook) == "function" then
     pcall(RegisterLoadMapPreHook, function() local ok, e = pcall(SD.onMapPre); if not ok then M.log("!! 横版：换图前收尾出错 %s", tostring(e)) end end)
 end

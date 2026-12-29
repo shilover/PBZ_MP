@@ -638,6 +638,8 @@ local barsStep = wrap("·多人血条", function(tn)
             for _, s in ipairs(shown) do if s ~= sa and s ~= sb then overhead[#overhead + 1] = s end end
         end
     end
+    local solo = MP.inSolo()
+    if solo then boss, bosses, overhead = nil, {}, {} end
     local isBoss = {}
     for _, b in ipairs(bosses) do isBoss[b] = true end
     if NETP.boss ~= boss then
@@ -657,7 +659,7 @@ local barsStep = wrap("·多人血条", function(tn)
             G.bossBarHide(s.pup)
             s.barReg, s.bar, s.barMiss, s.barWant = false, nil, 0, false
         end
-        if s.idle or not valid(s.pup) or s.barMode == 0 then      -- §295 不显示对手血条：头顶条也收
+        if solo or s.idle or not valid(s.pup) or s.barMode == 0 then      -- §295 不显示对手血条：头顶条也收
             tagDrop(s)
         end
     end
@@ -904,7 +906,10 @@ function MP.hideStep(s, tn)
     pcall(function() s.pup:K2_SetActorLocation({ X = a.X, Y = a.Y, Z = a.Z + 20.0 }, false, {}, true) end)
 end
 -- 12-25 扩展玩法指定这个人的替身一直藏着（hidePeer(编号) 钩子；躲猫猫：变成物件的人）。不看距离、不看"远处玩家简化显示"
+-- 12-29 用户"单人游戏的时候应该屏蔽其他玩家"：我在打单人局（自走棋 / 横版，MODEX.solo），房间里别人的替身、名字、血条都不画
+function MP.inSolo() return MODEX.solo() ~= nil end
 function MP.hideWant(s)
+    if s.soloHide then return true end
     local x = MODEX.cur()
     if not (x and type(x.hidePeer) == "function") then return false end
     local ok, v = pcall(x.hidePeer, s.idx)
@@ -926,7 +931,9 @@ function MP.lodStep(tn)
     local lock = (not off and not spec) and lockTargetNow() or nil
     local simple = MP.farSimpleOn()
     local rows = {}
+    local solo = MP.inSolo()
     for _, s in ipairs(NETP.list) do
+        s.soloHide = solo
         if s.peer and valid(s.pup) and not s.idle then
             local l = (not off and me) and loc(s.pup) or nil
             rows[#rows + 1] = { s = s, d = l and d2(l, me) or nil }
@@ -1046,6 +1053,8 @@ local function netFrameLogic(L, tn)
     -- 自己：一直挂锁血（不会真死、不回篝火）；对决模式观众不锁血；没在对局里时低于 40% 补满，对局里不补（倒没倒看 ②d 规则）
     local wantSelfLock = not (BOX__.DUEL and BOX__.DUEL.isDuel()) or BOX__.DUEL.shouldLockSelf()
     local xk = MODEX.cur()
+    local solo = MODEX.solo() ~= nil      -- 12-28 单人横版自己管锁血和命数：房间的不挂、不撤（按类撤会连它那份一起撤）、不补血
+    if solo then wantSelfLock, NETP.locked = false, nil end
     if xk and xk.selfLock and not xk.selfLock() then wantSelfLock = false end      -- 12-23 登楼的休息层：锁血挂着时开不了游戏菜单、没法换装
     if valid(p1) and not wantSelfLock and NETP.locked then
         G.unlockSelf(p1, "对决观众/闲置不锁血")
@@ -1157,7 +1166,11 @@ function MP.feed(t, tn)
     RULE.peerWatch = RULE.peerWatch or {}
     if t.mwo == "0" or t.mwo == "1" then RULE.peerWatch[pid] = t.mwo == "1" end
     -- 12-01 全员确认（readyCheck）：在别的图也要记（庞镇可以从任何地图开局），所以放在同图门槛前面
+    MP.RDY.room()      -- 先认房主再收，免得刚收下的又被作废
     if t.mrdy then MP.RDY.peer[pid] = (t.mrdy ~= "-" and t.mrdy ~= "") and t.mrdy or nil end
+    MP.NEXT.feed(pid, t, tn, hostPid())
+    -- 12-28 换图后没有他的替身、名单里又没有房主：名字会变成「1号」。每包都带着，记下来垫底
+    if t.nm and t.nm ~= "" then MP.pname = MP.pname or {}; MP.pname[pid] = WORDS and WORDS.mask(t.nm) or t.nm end
     if t.mrs and pid == hostPid() and not isHost() then MP.RDY.host = { seq = tonumber(t.mrs) or 0, cnt = t.mrc, cap = tonumber(t.mrn), at = tn } end
     -- 扩展玩法：对方装了哪些（mxm=，开局 / 中途加入时房主只让装了这个玩法的人上场）
     if t.mxm ~= nil then
@@ -1208,7 +1221,8 @@ function MP.feed(t, tn)
                         RULE.fullNotified[pid] = true
                         local msg = string.format(T("本局名额已满（上限 %d 人），新加入者本局观战", "ROUND FULL (%d UNIQUE PLAYERS; DEPARTURES DO NOT FREE SLOTS), NEW ARRIVALS SPECTATE"), limit)
                         out("%s：%d 号未入场；%s", MP.modeTitle(RULE.mode), pid, msg)
-                        if ctx.notice then ctx.notice(MP.modeTitle(RULE.mode), msg, 5.0) end
+                        local a, b = MP.NEXT.joinNote(pid)      -- 自己等人时先玩着：写有人来了
+                        if ctx.notice then ctx.notice(a or MP.modeTitle(RULE.mode), b or msg, 5.0) end
                     end
                 end
                 break
@@ -1234,6 +1248,15 @@ function MP.feed(t, tn)
     if t.mpo and not isHost() then MP.hostTeams = tonumber(t.mpo) end      -- §317 房主对局外的分队设置
     if t.mpv and not isHost() and pid == hostPid() then MP.onHostTeams(pid, t.mpv) end      -- 12-22 房主分好的队
     if t.mpmo and not isHost() and t.mpmo:match("^[%a_]+$") then MP.hostIdleMode = t.mpmo end      -- 12-02 房主对局外选的玩法
+    if pid == hostPid() and not isHost() then      -- 12-28 房主在单人横版里等人
+        MP.hostSeen = true
+        if t.mpsl == "1" or MP.hostSolo then if NETP.pland then NETP.pland[pid] = nil end end      -- 横版里站过的地方不能当落点
+        if t.mpsl == "1" then MP.hostSolo, MP.hostSoloEnd = true, nil elseif MP.hostSolo then
+            MP.hostSolo, MP.hostSoloEnd = nil, tn
+            -- 房主回来就换玩法：跟着他观战去了别处的人，再自动传一次（同进房那次）
+            if MP.NEXT.host and tn - MP.NEXT.host.at < MP.NEXT.FRESH then MP.travelDone = nil end
+        end
+    end
     if t.mpmc and not isHost() and pid == hostPid() and #t.mpmc <= 300 then MP.hostModeCfg = t.mpmc end      -- 12-25 房主这个玩法的设置（接任时沿用）
     if t.msz and not isHost() and pid == hostPid() then MP.hostSize = tonumber(t.msz) end      -- 12-25 房间几个位置（客机面板画空位）
     if t.rfp ~= nil then

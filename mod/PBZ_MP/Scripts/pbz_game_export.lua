@@ -406,16 +406,16 @@ local NAMETAG = { logged = {}, BAR_W = 120, BAR_H = 8,
 function NAMETAG.log(k, fmt, ...) if not NAMETAG.logged[k] then NAMETAG.logged[k] = true; out(fmt, ...) end end
 
 -- SetAlignmentInViewport(0.5, 1) = 文字底边中点对着头顶。失败返回 nil
--- withBar = true：文字下面多一条 ProgressBar（M3 多人混战头顶血条，不用抢有限的 Boss 血条）
+-- withBar = true：文字下面多一条 ProgressBar（M3 多人混战头顶血条，不用抢有限的 Boss 血条）；"plain" = 只用模组自己画的那条（能分红绿，自走棋）；"energy" = 再加一条细的金色气条
 -- 【适配】WidgetBlueprintLibrary:Create(pc, UserWidget 类) + WidgetTree.RootWidget = TextBlock / VerticalBox + AddToViewport + SetAlignmentInViewport
 function NAMETAG.new(pc, withBar)
     local tag
-    local fillImg, enemyBar = nil, nil
+    local fillImg, enemyBar, enBox = nil, nil, nil
     local ok, err = pcall(function()
         local w = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary"):Create(pc, StaticFindObject("/Script/UMG.UserWidget"), pc)
         local tb = StaticConstructObject(StaticFindObject("/Script/UMG.TextBlock"), w.WidgetTree)
         local pb = nil
-        local ecls = (withBar and not NAMETAG.ENEMY_OFF) and StaticFindObject(NAMETAG.ENEMY_CLS) or nil
+        local ecls = (withBar and withBar ~= "plain" and withBar ~= "energy" and not NAMETAG.ENEMY_OFF) and StaticFindObject(NAMETAG.ENEMY_CLS) or nil
         if withBar and valid(ecls) then
             -- 游戏自带小怪血条（WB_EnemyHPBar）：名字下面挂一份，血量 / 杀气调它自己的 ForSeq_UpdateHealth / ForSeq_UpdateShachi
             local box = StaticConstructObject(StaticFindObject("/Script/UMG.VerticalBox"), w.WidgetTree)
@@ -426,7 +426,7 @@ function NAMETAG.new(pc, withBar)
             pcall(function() vs:SetHorizontalAlignment(2) end)              -- 2 = Center
             enemyBar = eb
         elseif withBar then
-            if not NAMETAG.ENEMY_OFF then NAMETAG.log("ecls", "!! 头顶血条：找不到游戏小怪血条 %s，用模组自己画的", NAMETAG.ENEMY_CLS) end
+            if withBar == true and not NAMETAG.ENEMY_OFF then NAMETAG.log("ecls", "!! 头顶血条：找不到游戏小怪血条 %s，用模组自己画的", NAMETAG.ENEMY_CLS) end
             local box = StaticConstructObject(StaticFindObject("/Script/UMG.VerticalBox"), w.WidgetTree)
             w.WidgetTree.RootWidget = box
             box:AddChildToVerticalBox(tb)
@@ -453,6 +453,22 @@ function NAMETAG.new(pc, withBar)
             pcall(function() vs:SetHorizontalAlignment(2) end)              -- 2 = Center：名字长短不影响血条
             pb = fbox
             fillImg = fill
+            if withBar == "energy" then
+                local eo = StaticConstructObject(W, w.WidgetTree)
+                eo:SetWidthOverride(NAMETAG.BAR_W); eo:SetHeightOverride(NAMETAG.BAR_H * 0.6)
+                local ev = StaticConstructObject(StaticFindObject("/Script/UMG.Overlay"), w.WidgetTree)
+                eo:AddChild(ev)
+                local eg = StaticConstructObject(StaticFindObject("/Script/UMG.Image"), w.WidgetTree)
+                eg:SetColorAndOpacity({ R = 0.0, G = 0.0, B = 0.0, A = 0.65 })
+                local gs = ev:AddChildToOverlay(eg); gs:SetHorizontalAlignment(0); gs:SetVerticalAlignment(0)
+                enBox = StaticConstructObject(W, w.WidgetTree)
+                enBox:SetWidthOverride(0.0)
+                local ei = StaticConstructObject(StaticFindObject("/Script/UMG.Image"), w.WidgetTree)
+                ei:SetColorAndOpacity({ R = 1.0, G = 0.72, B = 0.2, A = 0.95 })
+                enBox:AddChild(ei)
+                local es = ev:AddChildToOverlay(enBox); es:SetHorizontalAlignment(1); es:SetVerticalAlignment(0)
+                local bs2 = box:AddChildToVerticalBox(eo); pcall(function() bs2:SetHorizontalAlignment(2) end)
+            end
         else
             w.WidgetTree.RootWidget = tb
         end
@@ -466,7 +482,7 @@ function NAMETAG.new(pc, withBar)
         w:AddToViewport(440)
         w:SetVisibility(1)          -- 先藏（Collapsed），投影成功才显示
         w:SetAlignmentInViewport({ X = 0.5, Y = 1.0 })
-        tag = { w = w, tb = tb, pb = pb, fill = fillImg, eb = enemyBar, ally = false, text = nil, pct = -1, spct = -1, shown = false }
+        tag = { w = w, tb = tb, pb = pb, fill = fillImg, eb = enemyBar, en = enBox, ally = false, text = nil, pct = -1, spct = -1, shown = false }
     end)
     if not ok then NAMETAG.log("new", "!! 观战头顶名字：界面建不起来：%s", tostring(err)); return nil end
     return tag
@@ -520,6 +536,16 @@ function NAMETAG.bar(tag, pct, force)
     end
     local ok, err = pcall(function() tag.pb:SetWidthOverride(NAMETAG.BAR_W * p / 100) end)     -- §310 红条宽度 = 血量比例
     if not ok then NAMETAG.log("bar", "!! 头顶血条：改宽度失败：%s", tostring(err)) end
+end
+
+-- 气条（只有 "energy" 有）：0–1，变了才写
+-- 【适配】SizeBox:SetWidthOverride
+function NAMETAG.energy(tag, pct)
+    if not tag or not tag.en then return end
+    local p = math.floor(math.max(0.0, math.min(1.0, pct or 0.0)) * 50 + 0.5)
+    if tag.enp == p then return end
+    tag.enp = p
+    pcall(function() tag.en:SetWidthOverride(NAMETAG.BAR_W * p / 50) end)
 end
 
 -- 杀气条（只有小怪血条有）：pct = nil 不动
@@ -576,13 +602,24 @@ function NAMETAG.place(tag, pc, pos)
     return true
 end
 
+-- 怪自己头顶那条血条（模组另画了一条时收起来，不然叠两条）。怪是模组刷的、用完就销毁，不用还原
+-- 挨打时游戏会把那个组件重新显示（12-29 实测），所以连里面的界面一起调成全透明；界面是第一次显示才建的，掉血时再调一次
+-- 大盾挨打扣盾不扣血，游戏照样把它显示出来（12-29 用户截图）→ 位置改成不跟人、挪到头顶 500 米，再怎么显示也看不到
+-- 【适配】BP_RenewalNPC.HPBar（WidgetComponent）:SetHiddenInGame(true, true)、:SetAbsolute(true, false, false) + :K2_SetWorldLocation、:GetWidget():SetRenderOpacity(0)
+function NAMETAG.npcBarOff(actor)
+    if not valid(actor) then return false end
+    local ok, err = pcall(function() local c = actor.HPBar; assert(valid(c), "no HPBar"); c:SetHiddenInGame(true, true); local l = actor:K2_GetActorLocation(); c:SetAbsolute(true, false, false); c:K2_SetWorldLocation({ X = l.X, Y = l.Y, Z = l.Z + 50000.0 }, false, {}, true); local w = c:GetWidget(); if valid(w) then w:SetRenderOpacity(0.0) end end)
+    if not ok then NAMETAG.log("npcbar", "!! 怪自带的血条没收起来：%s", tostring(err)) end
+    return ok
+end
+
 -- 【适配】UserWidget:RemoveFromParent
 function NAMETAG.remove(tag)
     if tag and valid(tag.w) then pcall(function() tag.w:RemoveFromParent() end) end
 end
 
 local api = {
-    nameTagNew = NAMETAG.new, nameTagSet = NAMETAG.set, nameTagBar = NAMETAG.bar, nameTagShachi = NAMETAG.shachi, nameTagBind = NAMETAG.bind, nameTagBarColor = NAMETAG.barColor, nameTagStyle = NAMETAG.style, nameTagPlace = NAMETAG.place, nameTagRemove = NAMETAG.remove,
+    nameTagNew = NAMETAG.new, nameTagSet = NAMETAG.set, nameTagBar = NAMETAG.bar, nameTagShachi = NAMETAG.shachi, nameTagEnergy = NAMETAG.energy, nameTagBind = NAMETAG.bind, nameTagBarColor = NAMETAG.barColor, nameTagStyle = NAMETAG.style, nameTagPlace = NAMETAG.place, nameTagRemove = NAMETAG.remove, npcBarOff = NAMETAG.npcBarOff,
     hudShow = E.hudShow,      -- §314 界面三态
     noteWorldLoad = E.noteWorldLoad,   -- 12-02 换世界后先不挂武器升级效果（LO.applyGE）
     menuOpen = E.menuOpen,    -- 11-26 游戏菜单真开着（UUU 暂停不算）
@@ -600,7 +637,7 @@ local api = {
     trainingPosition = E.trainingPosition,
     trainingRedEpoch = E.trainingRedEpoch,
     setAttr = setAttr, setAttrBase = E.setAttrBase, setAttrCur = E.setAttrCur, ascOf = ascOf, factionComp = factionComp, factionActors = factionActors, factionValue = factionValue, factionName = factionName, anyToStr = anyToStr,
-    montageOf = montageOf, montageByName = montageByName, playOn = playOn, tagNames = tagNames, tagsOf = tagsOf, activeAbilities = activeAbilities, abilitySpecClass = SPEC.classOf, cancelMoves = cancelMoves, cancelAbilities = cancelAbilities,
+    montageOf = montageOf, montageByName = montageByName, playOn = playOn, tagNames = tagNames, tagsOf = tagsOf, activeAbilities = activeAbilities, abilitySpecClass = SPEC.classOf, cancelMoves = cancelMoves, dropAbility = E.dropAbility, cancelAbilities = cancelAbilities,
     yawTo = yawTo, setYaw = setYaw, facePlayer = E.facePlayer, placeInFront = placeInFront, setBraking = E.setBraking, equipWeapon = E.equipWeapon,
     mapName = mapName, retract = E.retract, cutMontage = cutMontage, lockingTarget = E.lockingTarget, lockTargetActor = E.lockTargetActor, setLockTarget = setLockTarget, yawOf = yawOf, stateComp = E.stateComp, abilitiesOf = abilitiesOf, tagReport = tagReport, geLockHealthClass = geLockHealthClass,
     noStealthByGE = E.noStealthByGE, animOf = animOf, standUp = standUp, healClass = healClass, refill = refill, backpack = E.backpack,

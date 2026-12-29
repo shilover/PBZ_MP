@@ -1500,7 +1500,7 @@ function ROY.hostSubs(T_)
     if not (TIER and TIER.CATS) then return nil end
     local list, cur = {}, TIER.cat(ROY.cfg.tier or TIER.DEFAULT)
     for _, c in ipairs(TIER.CATS) do
-        local sub = c == "chal" and T_("排行榜 · 3 条命 · 合作（人数与难度可在房间内更改）", "LEADERBOARD · 3 LIVES · CO-OP")
+        local sub = c == "chal" and T_("排行榜 · 3 条命 · 合作（单双人随房间人数）", "LEADERBOARD · 3 LIVES · CO-OP (SOLO WHEN ALONE)")
                     or c == "d66" and T_("不限复活 · 对抗 · 1→50 级", "ENDLESS RESPAWN · VERSUS · LV 1→50")
                     or T_("可在六十六天模式使用", "GEAR CARRIES INTO 66 DAYS")      -- 12-21 用户"收集那行改为 收集装备（可在六十六天模式使用）"
         local title = c == "col" and T_("收集装备", "GEAR COLLECTING") or T_(TIER.catName(c), TIER.catName(c, true))
@@ -1545,9 +1545,8 @@ function ROY.panel(items, T_)
                                   act = can and function() ROY.stepTierCat() end or nil }
             if c == "chal" then
                 local duo = n == TIER.CHALLENGE2
-                items[#items + 1] = { label = string.format(T_("    挑战人数：< %s >", "    CHALLENGE: < %s >"),
-                                          duo and T_("双人", "DUO") or T_("单人", "SOLO")) .. (can and clickTag or hostTag),
-                                      act = can and function() ROY.setTier(duo and TIER.CHALLENGE or TIER.CHALLENGE2) end or nil }
+                items[#items + 1] = { keep = true, label = string.format(T_("    挑战人数：< %s >", "    CHALLENGE: < %s >"),
+                                          duo and T_("双人", "DUO") or T_("单人", "SOLO")) .. (can and T_("（随房间人数）", " (BY ROOM SIZE)") or hostTag) }      -- 12-29 不能手动选了，见 ROY.autoTeam
                 items[#items + 1] = { label = string.format(T_("    难度：< %s >", "    DIFFICULTY: < %s >"), TIER.easeText(ROY.ease(), T_)) .. (can and clickTag or hostTag),
                                       act = can and function() ROY.setEase(TIER.easeOk(ROY.cfg.ease) % #TIER.EASE + 1) end or nil }
             elseif c == "col" then
@@ -1750,13 +1749,25 @@ ROY.hooks = {
     gearLevel = function() return KIT and KIT.level() or nil end,
     -- 12-03 用户："庞镇结束时没能立刻读档回去，还提示按 F1 开始对局……应该提示等待结束对局"
     busy = function() return ROY.leavingHint() end,
+    away = function() return SAVE ~= nil and (SAVE.inRoyale() or SAVE.busy or SAVE.post or SAVE.lwait) and true or false end,      -- 登楼 / 躲猫猫 / 横版也走这份存档模块
     tagX = function() return ROY.tagX() end,
+    autoTeam = function(pids) return ROY.autoTeam(pids) end,
     ranks = function()      -- 12-25 计入排行：六十六天、正常难度的挑战（ROY.chalSubmit 同一套条件）
         if not TIER then return false end
         local t = ROY.tierShown()      -- 客机 = 房主发来的，还没收到 = nil
         return t ~= nil and (t == TIER.SIXTYSIX or ROY.isChallenge(t) and ROY.ease() == 1)
     end,
     quickEntries = function(T_) return ROY.quickEntries(T_) end,
+    waitSolo = function(T_)      -- 12-29 房间页「等人时玩」：里武林挑战单人
+        if not TIER then return nil end
+        T_ = T_ or T
+        return { { key = "chal", label = T_("等人时玩里武林挑战", "Play Hidden Wulin"), short = T_("里武林挑战", "Wulin"), stop = T_("取消里武林", "Cancel"),
+                 enter = function()
+                     local n, last = ROY.cfg.tier, ROY.lastChalTier
+                     ROY.setTier(TIER.CHALLENGE)
+                     return function() ROY.setTier(n or TIER.DEFAULT); ROY.lastChalTier = last end
+                 end } }
+    end,
     hostSubs = function(T_) return ROY.hostSubs(T_) end,
     headButton = function(T_)      -- 12-11 用户截图：房间列表右上角「排行榜」= 里武林挑战排行榜（排位 mod 没装 / 没启用就没有）
         local rk = ROY.rankedSvc and ROY.rankedSvc()
@@ -1772,6 +1783,19 @@ ROY.hooks = {
         if KIT then KIT.finish(why) end
     end,
 }
+-- 12-29 用户「根据房间人数自动切换单人还是双人」：挑战没开打时按要上场的人数定第 5 / 6 档（MP.autoTeam 调，不管从哪个入口开的房）
+function ROY.autoTeam(pids)
+    if not (TIER and TIER.chalTeam) or ROY.active() then return nil end
+    local cur, n = TIER.chalTeam(ROY.cfg.tier), 0
+    if not cur then return nil end
+    for _, pid in ipairs(pids) do      -- 选了别的难度、他又是旧版：打不了，不算他（canStart 会拦）
+        if pid == myPid() or TIER.easeOk(ROY.cfg.ease) == 1 or not mp.peerCap or mp.peerCap(pid, "royale_ease") then n = n + 1 end
+    end
+    local want = n >= 2 and 2 or 1
+    if want == cur then return nil end
+    ROY.setTier(want == 2 and TIER.CHALLENGE2 or TIER.CHALLENGE)
+    return want
+end
 -- 12-06 快捷入口：房间标签的附加说明 x = "<c 合作 / v 对抗>.<分钟，0 = 无限>.<难度档>"，如 c.0.1 = 合作 · 无限 · 入阵者。
 -- 对局中按这局锁定的，对局外按房主现在选的。别人房间列表的快捷入口按它认"里武林 合作 无限时"这类房间
 function ROY.tagX()
@@ -1781,6 +1805,7 @@ function ROY.tagX()
     if not ROY.active() and ROY.fixedCoop(tier) ~= nil then coop = ROY.fixedCoop(tier) end      -- 12-21 挑战 / 六十六天模式固定
     -- 12-15 全随机掉落的房多带一段 .r（旧版认不出这种标签 = 旧版快捷入口不会进它，正好）；固定掉落照旧三段
     -- 12-24 挑战的非正常难度多带 .h2–.h4，同样旧版认不出、不会误进
+    if not ROY.active() and ROY.isChallenge(tier) then tier = TIER.CHALLENGE2 end      -- 12-29 没开打的挑战房都是双人的：再来一个就两个人打（快捷入口「双人」按第 6 档找房，旧版也认）
     local e = ROY.isChallenge(tier) and ROY.ease() or 1
     return string.format("%s.%d.%d%s", coop and "c" or "v", tonumber(ROY.runMin()) or 0, tonumber(tier) or 1, e > 1 and ".h" .. e or ROY.lootRandom() and ".r" or "")
 end
@@ -1801,7 +1826,7 @@ function ROY.quickEntries(T_)
     local list = {}
     -- 12-11 用户："挑战模式排在第一位"，分成两个：排行榜挑战（单人模式）/ 排行榜挑战 合作（双人模式，分数和击杀两人共享）。
     --   单人 = 第 5 档、双人 = 第 6 档（难度通道锁定 / 下发）；房间开 4 人（多出来的观战），上场名额 ROY.capacity() 卡成 1 / 2。
-    --   单人入口只开自己的房（不进别人的单人房）；双人入口有能进的双人挑战房就进
+    --   单人入口只开自己的房；双人入口有还缺一人的挑战房就进。12-29 起进房后单双人都随人数（ROY.autoTeam）
     local chalEntries = {}
     for _, team in ipairs({ 1, 2 }) do
         local cn = team == 1 and ((TIER and TIER.CHALLENGE) or 5) or ((TIER and TIER.CHALLENGE2) or 6)
@@ -1846,7 +1871,9 @@ function ROY.quickEntries(T_)
                 ROY.cfg.tier = n66
                 ROY.cfg.lootRandom = false
                 ROY.preChalCoop = nil
-                out("庞镇生存：快捷入口开房预设 六十六天 · 对抗 · 无限时 · %d 人", ROY.QUICK_SIZE)
+                -- 12-29 用户「改成各自为战」：不沿用以前存的分队（存着三队时两个人开不了）；开房后照样能在房间页改
+                if mp.cfg and mp.stepCfg and (tonumber((mp.cfg() or {}).teams) or 0) ~= 0 then mp.stepCfg("teams", { 0 }) end
+                out("庞镇生存：快捷入口开房预设 六十六天 · 各自为战 · 无限时 · %d 人", ROY.QUICK_SIZE)
             end,
         }
     end

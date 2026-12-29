@@ -540,6 +540,16 @@ namespace ForNet
             var kk = (k ?? "").Trim();
             // 12-23 登楼：k=4 单人 tw / 5 双人 tw2（挑战）/ 6 br / 7 br2（Boss Rush）。旧服务器不认，会当成里武林挑战单人榜记下来 → 先问一次榜，服务器回的榜号对得上才交
             bool rush = kk == "6" || kk == "7";
+            bool chess = kk == "9" || kk == "10";      // 12-29 自走棋单人 / 联机：同登楼，服务器认这个榜才交
+            if (chess && chessOkFor != (serverText ?? "") || chess && chessOkFor.Length == 0)
+            {
+                towerPend = () => SubmitChallenge(sc, b, e, m, sec, lv, k, mate, mateNick, rid, bind);
+                towerBind = false;
+                towerAsk = int.Parse(kk);
+                RequestChalTop(1, towerAsk);
+                towerTry = 1; towerAt = DateTime.UtcNow;
+                return;
+            }
             // 12-24 带束缚的（bind = 编号）：服务器回过 b1 才交，不认束缚的服务器会把它当没带的记下来
             int bd; if (!int.TryParse((bind ?? "").Trim(), out bd) || bd < 0 || bd > 511 || !(kk == "4" || kk == "5" || rush)) bd = 0;
             if ((kk == "4" || kk == "5" || rush) && (!TowerOk(rush) || bd > 0 && !BindOk()))
@@ -551,7 +561,7 @@ namespace ForNet
                 towerTry = 1; towerAt = DateTime.UtcNow;
                 return;
             }
-            var board = kk == "4" ? "tw" : kk == "5" ? "tw2" : kk == "6" ? "br" : kk == "7" ? "br2" : kk == "2" ? "c2" : kk == "3" ? "c66" : "c";     // 12-11 双人榜 = c2；12-21 六十六天榜 = c66（旧服务器不看这一项，照旧进单人榜）     // 12-11 双人榜 = c2（旧服务器不看这一项，照旧进单人榜）
+            var board = kk == "9" ? "cz" : kk == "10" ? "cz2" : kk == "4" ? "tw" : kk == "5" ? "tw2" : kk == "6" ? "br" : kk == "7" ? "br2" : kk == "2" ? "c2" : kk == "3" ? "c66" : "c";     // 12-11 双人榜 = c2；12-21 六十六天榜 = c66（旧服务器不看这一项，照旧进单人榜）     // 12-11 双人榜 = c2（旧服务器不看这一项，照旧进单人榜）
             if (bd > 0) board += ":" + bd;
             // 12-11 用户"双人榜一队一行"：双人榜多带一项队友 = <排位身份>~<昵称>（服务器按两人记一行；新服务器按字段数认，旧客户端照旧 12 项）
             var mp = System.Text.RegularExpressions.Regex.IsMatch(mate ?? "", "^[0-9a-fA-F]{1,16}$") ? mate : "";
@@ -564,11 +574,11 @@ namespace ForNet
                 Queue("chal", run, "c", "RCHAL", Pid, "", run, board, num(sc), num(b), num(e), num(m), num(sec), num(lv), mp + "~" + mn);
             else
                 Queue("chal", run, "c", "RCHAL", Pid, "", run, board, num(sc), num(b), num(e), num(m), num(sec), num(lv));
-            Log((board.StartsWith("tw") || rush ? L.T("登楼战绩已提交：", "Tower result submitted: ") : L.T("里武林挑战战绩已提交：", "Challenge result submitted: ")) + num(sc) + " / " + num(b) + " / " + num(e) + " / " + num(m));
+            Log((chess ? L.T("自走棋战绩已提交：", "Auto Chess result submitted: ") : board.StartsWith("tw") || rush ? L.T("登楼战绩已提交：", "Tower result submitted: ") : L.T("里武林挑战战绩已提交：", "Challenge result submitted: ")) + num(sc) + " / " + num(b) + " / " + num(e) + " / " + num(m));
         }
 
         // 12-23 登楼的榜：服务器认不认（回话第 8 项 = 榜号），没确认前战绩先压着；5 秒没回再问，最多 24 次
-        string towerOkFor = "", rushOkFor = "";      // 换了服务器要重新问；Boss Rush 的榜（6 / 7）比挑战的晚加，分开认
+        string towerOkFor = "", rushOkFor = "", chessOkFor = "";      // 换了服务器要重新问；Boss Rush 的榜（6 / 7）比挑战的晚加，分开认
         bool TowerOk(bool rush) { var x = rush ? rushOkFor : towerOkFor; return x.Length > 0 && x == (serverText ?? ""); }
         string bindOkFor = "", chalMine = "";
         bool BindOk() { return bindOkFor.Length > 0 && bindOkFor == (serverText ?? ""); }
@@ -580,8 +590,20 @@ namespace ForNet
         {
             if (board == "4" || board == "5") towerOkFor = serverText ?? "";
             if (board == "6" || board == "7") towerOkFor = rushOkFor = serverText ?? "";
+            if (board == "9" || board == "10") chessOkFor = serverText ?? "";
             var p = towerPend;
             if (p == null) return;
+            if (towerAsk >= 9)
+            {
+                if (chessOkFor.Length > 0 && chessOkFor == (serverText ?? "")) { towerPend = null; p(); }
+                else if (board == "" || board == "1")
+                {
+                    if ((DateTime.UtcNow - towerAt).TotalSeconds > 5) return;
+                    towerPend = null;
+                    Log(L.T("这台服务器版本旧，没有自走棋的榜，战绩没交", "This server is too old for the Auto Chess board; result not submitted"));
+                }
+                return;
+            }
             if (TowerOk(towerAsk >= 6) && (!towerBind || BindOk())) { towerPend = null; p(); }
             else if (TowerOk(towerAsk >= 6))
             {
@@ -607,7 +629,7 @@ namespace ForNet
         public void RequestChalTop(int page, int board = 1)
         {
             if (page < 1) page = 1;
-            Raw("PBZS|RCTOP|" + page + "|" + Pid + "|" + (board >= 2 && board <= 7 ? board.ToString() : "1"));
+            Raw("PBZS|RCTOP|" + page + "|" + Pid + "|" + (board >= 2 && board <= 10 && board != 8 ? board.ToString() : "1"));
         }
 
         // 挑战排行榜走普通回话键（不带 _，基底原样写进 lobby.txt 的 x.ranked.<键>），不经基底的排位 API

@@ -169,12 +169,13 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
     // 存的是层数和编号，分现算：改了加成重启一次，旧成绩自动重排
     const towerPts = (key, r) => (r.sc + (r.sc >= TOWER_TOP(key) ? (key.startsWith('towerrush') ? 6 : 10) : 0)) * bindPct(r.bd || 0);      // × 100 的整数
     const towerCmpOf = (key) => (a, b) => (towerPts(key, b) - towerPts(key, a)) || (a.sec - b.sec) || (a.t - b.t);
-    const cmpOf = (key) => (String(key).startsWith('tower') ? towerCmpOf(String(key)) : chalCmp);
+    const chessCmp = (a, b) => b.sc - a.sc || a.e - b.e || a.sec - b.sec || a.t - b.t;      // 自走棋：积分 → 名次 → 交战用时短的在前
+    const cmpOf = (key) => (String(key).startsWith('tower') ? towerCmpOf(String(key)) : String(key).startsWith('chess') ? chessCmp : chalCmp);
     const chalCmp = (a, b) => (b.sc - a.sc) || (b.b - a.b) || (b.e - a.e) || (b.m - a.m) || (a.sec - b.sec) || (a.t - b.t);
     // 12-11 后来用户"排行榜也分为单人和双人两个"：单人 = data.chal，双人 = data.chal2（双人的分数 / 击杀是两人合计，两人各记一行）
     // 12-23 第 4 / 5 个榜 = 登楼单人 / 双人：sc = 层数、e = 倒下次数、m = 击杀；先比层数、再比用时
     // 再加第 6 / 7 个 = 登楼 Boss Rush 单人 / 双人（30 层），排法一样
-    const CHAL_KEYS = { 2: 'chal2', 3: 'chal66', 4: 'tower', 5: 'tower2', 6: 'towerrush', 7: 'towerrush2' };
+    const CHAL_KEYS = { 2: 'chal2', 3: 'chal66', 4: 'tower', 5: 'tower2', 6: 'towerrush', 7: 'towerrush2', 9: 'chess', 10: 'chess2' };      // 12-29 自走棋：9 单人 / 10 联机（8 是客户端拿去放武林盟主的）
     const TOWER_NAME = { tower: '挑战单人', tower2: '挑战双人', towerrush: 'Boss Rush 单人', towerrush2: 'Boss Rush 双人' };
     const chalKey = (board) => CHAL_KEYS[String(board)] || 'chal';      // 12-21 第 3 个榜 = 六十六天（一人一行，分数 = 这局最高分）
     // 12-11 再后来用户"双人榜一队一行"：双人榜的键 = 两人身份排序后用 + 连（队友没排位身份时用 n:<昵称>），值里 pids / names 记两人；
@@ -526,9 +527,10 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
                 r.t = now;
                 const [bcode, bdRaw] = String(f[5]).split(':');      // 12-24 登楼带束缚：榜代码后面跟 :<编号>（插件确认过这台认束缚才会这么发）
                 const bd = bdRaw === undefined ? 0 : /^\d{1,3}$/.test(bdRaw) ? Number(bdRaw) : -1;
-                const ck = { c2: 'chal2', c66: 'chal66', tw: 'tower', tw2: 'tower2', br: 'towerrush', br2: 'towerrush2' }[bcode] || 'chal';      // 12-11 第 5 项：c = 单人榜，c2 = 双人榜；12-21 c66 = 六十六天；12-23 tw / tw2 = 登楼
+                const ck = { c2: 'chal2', c66: 'chal66', tw: 'tower', tw2: 'tower2', br: 'towerrush', br2: 'towerrush2', cz: 'chess', cz2: 'chess2' }[bcode] || 'chal';      // 12-11 第 5 项：c = 单人榜，c2 = 双人榜；12-21 c66 = 六十六天；12-23 tw / tw2 = 登楼
                 const tower = ck.startsWith('tower');
                 if (tower && (r.sc < 1 || r.sc > TOWER_TOP(ck) || r.sec < 20)) return true;      // 登楼挑战最多 51 层，Boss Rush 30 层
+                if (ck.startsWith('chess') && !(r.sc <= 200 && r.b <= 10 && r.e >= 1 && r.e <= 4 && r.m <= 50 && r.lv >= 1 && r.lv <= 10 && r.sc === r.b * 10 + r.m + [50, 25, 10, 0][r.e - 1])) return true;      // 积分算式和 pbz_chess_rules.lua 的 R.score 一样
                 if (bd < 0 || bd > BIND_MAX || (!tower && bd)) return true;
                 if (tower) r.bd = bd;
                 data[ck] ||= {};
@@ -565,7 +567,7 @@ export function createRanked({ wordsDir = '', file, log = () => {}, send, now: c
                     data[ck][key] = { ...r, runs, lastSig: sig, lastT: now, ...(team || {}) };
                     if (tower) towerBest(ck, data[ck][key]);
                     if (tower) log(`[ranked] 登楼新纪录（${TOWER_NAME[ck]}）${chalNames(key, data[ck][key])}：${towerPts(ck, r) / 100} 分 = ${r.sc} 层、束缚 ${r.bd} / ${r.sec} 秒 / Boss ${r.b} / 倒下 ${r.e} / 击杀 ${r.m}`);
-                    else log(`[ranked] 挑战新纪录（${ck === 'chal2' ? '双人' : ck === 'chal66' ? '六十六天' : '单人'}）${chalNames(key, data[ck][key])}：${r.sc} 分 / Boss ${r.b} / 精英 ${r.e} / 小怪 ${r.m}（${r.sec} 秒）`);
+                    else log(`[ranked] 挑战新纪录（${ck === 'chess' ? '自走棋单人' : ck === 'chess2' ? '自走棋联机' : ck === 'chal2' ? '双人' : ck === 'chal66' ? '六十六天' : '单人'}）${chalNames(key, data[ck][key])}：${r.sc} 分 / Boss ${r.b} / 精英 ${r.e} / 小怪 ${r.m}（${r.sec} 秒）`);
                 } else {
                     old.runs = runs;
                     if (!dup) { old.lastSig = sig; old.lastT = now; }

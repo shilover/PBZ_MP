@@ -112,6 +112,12 @@ local peerDead, movesCount, hostName = PART("pbz_multi_match", {
     getHpRatio = getHpRatio, getLivesLeft = getLivesLeft, getScoreDiff = getScoreDiff, eliminationBefore = eliminationBefore,
     downLock = downLock, armorSet = armorSet, RDY = RDY,
 })
+-- ↓ 单人局里挂「接下来玩什么」（MP.NEXT）搬到 pbz_multi_next.lua（拆分大文件，docs/SPLIT_FILES.md）
+PART("pbz_multi_next", {
+    ctx = ctx, BOX__ = BOX__, out = out, now = now, T = T, RULE = RULE, MP = MP, MODEX = MODEX, RDY = RDY,
+    inMatch = inMatch, myPid = myPid, nameOf = nameOf, isHost = isHost, part = part, enter = enter,
+    watchingMe = watchingMe, notifyMpTag = notifyMpTag, ST = ST, NETP = NETP, G = G, getP1 = getP1,
+})
 -- ↓ 传送 / 房间状态行 / 玩法名 / 规则指纹 / 召唤物同步接口 搬到 pbz_multi_room.lua（拆分大文件，docs/SPLIT_FILES.md）
 hostState, peerDead, movesCount = PART("pbz_multi_room", {
     ctx = ctx, BOX__ = BOX__, out = out, G = G,

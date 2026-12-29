@@ -622,6 +622,8 @@ function MP.netStop(why)
     for _ in pairs(MODEX.retired) do nRet = nRet + 1 end
     MODEX.retired, RULE.modeEpoch, RULE.epochBase = {}, nil, nil
     RULE.seatKey, RULE.seatWait = {}, {}      -- 12-23 编号只在一间房里有意义
+    if MP.NEXT then MP.NEXT.reset() end
+    MP.hostSolo, MP.hostSoloEnd, MP.hostSeen, MP.pname = nil, nil, nil, nil
     MP.hostIdleMode = nil      -- 12-02 上一间房房主选的玩法
     if nRet > 0 then out("多人：离开房间，清掉作废的局号 %d 个（重进同一局能接上）", nRet) end
     if MP.rule and MP.rule.st ~= "idle" then MP.rule.st, MP.rule.parts, MP.rule.my, MP.rule.deaths = "idle", {}, 0, 0 end

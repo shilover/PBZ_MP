@@ -2,7 +2,7 @@
 -- 借登楼的场地测试（临时存档、刷怪、锁血、清场），自己管：侧面镜头、把人和怪留在路上、出招朝向、一波波推进、场景之间怎么走。
 -- 关卡在 pbz_side_levels.lua：arena = 手感测试那块场地；xigu = 悲泣溪谷，五个场景、两次岔路、有命数。
 --
--- SD = require("pbz_side")(o)，o：G、ST、TT（登楼场地测试）、TIER（怪物名单）、CAM（pbz_side_cam）、LEVELS、LANES（路的点）、T、out、notice、clock、loop（LOOP.start）、inRoom
+-- SD = require("pbz_side")(o)，o：G、ST、TT（登楼场地测试）、TIER（怪物名单）、CAM（pbz_side_cam）、LEVELS、LANES（路的点）、T、out、notice、clock、loop（LOOP.start）、matchOn（房间里的对局开始了没有）
 return function(o)
 local G, ST, TT, C = o.G, o.ST, o.TT, o.CAM
 local T, out, clock = o.T, o.out, o.clock or os.clock
@@ -43,7 +43,7 @@ local SD = {
     LID = -105.0,      -- 宝箱盖掀开多少度
     ATTR_SEC = 5.0, BELL_SEC = 8.0,      -- 三维效果多久核对一次 / 铃铛多久补锁一次
     CHEST = "/Game/PBZContent/Environments/IP/Chest_Gold/Mesh/SM_Chest_Gold_",
-    FADE = 0.35, LOAD_MIN = 1.0, LOAD_FAR = 2.0, FAR = 15000.0, LOAD_MAX = 15.0,      -- 换场景：黑屏几秒 / 至少等多久 / 最多等多久（地面没加载出来时）；LOAD_FAR = 去 FAR 以外至少等多久
+    FADE = 0.35, LOAD_MIN = 1.0, LOAD_FAR = 2.0, FAR = 15000.0, LOAD_MAX = 15.0, LOAD_DEEP = 30.0, DEEP = 130.0,      -- 换场景：黑屏几秒 / 至少等多久 / 最多等多久（地面没加载出来时）/ 探到的地面比路低 DEEP（关卡表 deep 单独写）以上 = 桥面没出来，最多等 LOAD_DEEP；LOAD_FAR = 去 FAR 以外至少等多久
     IN_AT = 250.0, EXIT = 170.0, PICK = 40.0,          -- 进场站在哪 / 离尽头多远算走出去 / 岔路要偏里（外）多少才算选了
     SWEEP_SEC = 2.0, SWEEP_R = 12000.0, SUMMON_AGE = 20.0, SUMMON_R = 1500.0,      -- 清地图自带的怪
     HOME_R = 750.0, FLY = 250.0, FLY_HALF = 420.0,      -- 会飞的 Boss 绕多大的圈 / 离地多高算在飞 / 飞着时里外给多宽
@@ -134,7 +134,7 @@ local function mobRec(id) for n = 1, 3 do local r = byId(o.TIER.mobs(n) or {}, "
 local function laneOf(sc, lv)
     if not sc.lane then return { x = A.x, y = A.y, z = A.z, yaw = SD.laneYaw } end
     if not PATHS[sc.lane] then PATHS[sc.lane] = C.path(o.LANES[sc.lane]) end
-    PATHS[sc.lane].pitch = lv.pitch
+    PATHS[sc.lane].pitch = sc.pitch or lv.pitch
     return PATHS[sc.lane]
 end
 local function hpMax(p1) local mx = tonumber((G.attrOf(p1, "Health_Max"))); return mx and mx > 0 and mx or nil end
@@ -145,7 +145,7 @@ function SD.can()
     if not TT.ready() then return false, T("请先进入测试场地", "ENTER THE ARENA FIRST") end
     if ST.travel then return false, T("场景载入中，请稍候", "STILL LOADING") end
     if ST.couchPC then return false, T("请先移除 2P", "REMOVE PLAYER 2 FIRST") end
-    if not SD.net and o.inRoom and o.inRoom() then return false, T("请先离开房间", "LEAVE THE ROOM FIRST") end
+    if not SD.net and o.matchOn and o.matchOn() then return false, T("房间对局进行中", "A MATCH IS RUNNING IN YOUR ROOM") end      -- 只是开着房等人不拦（12-28 用户）
     if not (valid(G.getP1()) and valid(G.getP1PC())) then return false, T("角色尚未就绪", "CHARACTER NOT READY") end
     return true
 end
@@ -486,7 +486,14 @@ local function transStep(p1, pc, tn)
     if not a then return end
     local z = C.zAt(S.L, (C.toLane(S.L, a)))
     local hit = G.traceHit(p1, { X = a.X, Y = a.Y, Z = z + 250.0 }, { X = a.X, Y = a.Y, Z = z - 500.0 }, { p1 })
-    if (not hit or G.gameLoading() == true) and tn - tr.at < SD.LOAD_MAX then return end
+    -- 12-28 用户：码头栈桥一进来就掉到桥下。桥面还没加载时会探到下面的河床，以前当成地面就放行了
+    local deep = hit ~= nil and hit.Z - z < -(tr.sc.deep or SD.DEEP)
+    if deep then tr.deepAt = tn end
+    if (not hit or G.gameLoading() == true) and tn - tr.at < SD.LOAD_MAX or deep and tn - tr.at < SD.LOAD_DEEP or not deep and tr.deepAt and tn - tr.deepAt < 0.5 then
+        if tn - (tr.told or tr.at) > 3.0 then tr.told = tn; saySoft(T("场景载入中", "LOADING THE AREA"), "", 2.0) end
+        return
+    end
+    if deep then out("!! 横版：等了 %.0f 秒，脚下还是低 %.0f 厘米，照样放开", tn - tr.at, z - hit.Z) end
     if hit then p1:K2_SetActorLocation({ X = a.X, Y = a.Y, Z = hit.Z + (G.capsuleSize(p1) or 90.0) + 5.0 }, false, {}, true)
     else out("!! 横版：等了 %.0f 秒还没探到地面，照样放开", tn - tr.at) end
     G.unfreezePawn(p1, tr.inv, "横版换场景")
@@ -610,6 +617,7 @@ function SD.play(id, resume)
     local run = resume and P and P.D.run or nil
     if run and (run.lv ~= id or not lv.scenes[run.sc]) then run = nil end
     if run then SD.hard = tonumber(run.hard) or SD.hard end
+    if not SD.net and o.matchOn and o.matchOn() then say(T("房间对局进行中", "A MATCH IS RUNNING IN YOUR ROOM")); return false end
     if TT.ready() then
         if P and not SD.char then say(T("请先返回自己的存档", "RETURN TO YOUR SAVE FIRST")); return false end
         if lv.level and SD.level ~= lv.level then return SD.travel(id, run) end
@@ -619,7 +627,27 @@ function SD.play(id, resume)
     local x, y = C.toWorld(L, SD.IN_AT, 0.0)
     if not TT.enter({ name = T(lv.name, lv.en), pos = { level = lv.level, X = x, Y = y, Z = C.zAt(L, SD.IN_AT) + 20.0, yaw = C.yawAt(L, SD.IN_AT) }, mutate = P and P.mutate, onLoaded = function() out("横版：地图读完了") end }) then return false end
     SD.char, SD.level = true, lv.level
+    SD.solo, SD.quit = SD.net == nil, nil
     SD.pending = { id = id, run = run }
+    return true
+end
+-- 12-28 用户：单人横版是等人时的填充玩法，房间里别的玩法一开始就让位（没存的进度丢了没关系）
+SD.UI_WAIT, SD.QUIT_RETRY = 20, 10      -- 过场 / 菜单 / 铃铛界面开着时读档会崩：最多等几秒 / 没切成隔几秒再试
+function SD.soloOn() return SD.solo == true and TT.trial() == true end      -- 人在单人横版的临时存档里（联机那局的不算）
+function SD.leaveSolo(why)      -- 收掉单人横版、切回自己的存档。true = 正在切（还在加载时先记着，之后每秒再试）
+    if not SD.soloOn() then return false end
+    if not SD.quit then
+        SD.quit = { at = clock(), why = why }
+        out("横版：让位给房间里的对局（%s）", tostring(why))
+        if S then SD.stop("让位：" .. tostring(why)) end
+    end
+    local q, p = SD.quit, SD.pending
+    if ST.travel or not TT.ready() or not valid(G.getP1()) then return true end
+    if p and p.addr and G.getP1():GetAddress() == p.addr and clock() - p.t0 <= 90 then return true end      -- 正在去下一张图
+    if ROY.uiBusy and ROY.uiBusy() and clock() - q.at < SD.UI_WAIT then return true end
+    if q.tried and clock() - q.tried < SD.QUIT_RETRY then return true end
+    q.tried, SD.pending = clock(), nil
+    TT.leave()
     return true
 end
 -- 传送：基础包的 G.travelTo 只认地图表里的关卡（防联机对手乱报关卡名）；竹林古屋原版靠剧情进、不在表里，关卡表写 raw = true 的直接调游戏那个函数
@@ -650,9 +678,10 @@ end
 function TT.onStep()
     local p = SD.pending
     if not p then
-        if SD.char and not TT.trial() then SD.char, SD.level = nil, nil end
+        if not TT.trial() then SD.solo, SD.quit = nil, nil; if SD.char then SD.char, SD.level = nil, nil end end
         return
     end
+    if SD.quit and TT.trial() then return end      -- 要让位了：到了新地图也不开始，等 SD.leaveSolo 切回去
     if not TT.trial() then SD.pending = nil; return end      -- 没切成，还在自己的存档里
     if not (TT.ready() and valid(G.getP1()) and valid(G.getP1PC())) or ST.travel then p.at = nil; return end
     if p.addr then      -- 传送：等换成新角色才算到；90 秒没到就算了
@@ -1341,7 +1370,7 @@ function SD.wipeClick()
     if SD.onWipe then pcall(SD.onWipe) end
     say(ok and T("横版存档已重置", "SAVE RESET") or T("重置失败", "RESET FAILED"), ok and T("下次进关从头开始", "Your next run starts fresh") or "", 3.0)
 end
-function SD.viewItems(row, T_)
+function SD.viewItems(row, T_, more)      -- more = 单独一页，返回由那一页自己给
     local h, a, f = P.triple()
     local k = {}
     for c in pairs(P.D.got) do local p = c:sub(1, 1); k[p] = (k[p] or 0) + 1 end
@@ -1355,7 +1384,7 @@ function SD.viewItems(row, T_)
             local n, all = SD.left(lv, sid)
             if all > 0 then row(string.format(T_("%s · %s：%d / %d", "%s, %s: %d / %d"), T_(lv.name, lv.en), T_(lv.scenes[sid].name, lv.scenes[sid].en), all - n, all)) end
         end
-        row(T_("返回", "BACK"), function() SD.viewing = true end)
+        if not more then row(T_("返回", "BACK"), function() SD.viewing = true end) end
         return
     end
     for _, id in ipairs(o.LEVELS.ORDER) do
@@ -1366,7 +1395,7 @@ function SD.viewItems(row, T_)
         else row(string.format(T_("%s：未开放", "%s: LOCKED"), T_(v.name, v.en))) end
     end
     row(SD.wipeLabel(T_), SD.wipeClick)
-    row(T_("返回", "BACK"), function() SD.viewing = false end)
+    if not more then row(T_("返回", "BACK"), function() SD.viewing = false end) end
 end
 local function nextOf(list, cur, get)
     for i, v in ipairs(list) do if get(v) == cur then return list[i % #list + 1] end end
@@ -1376,32 +1405,50 @@ function SD.turnLane()
     SD.laneYaw = C.wrap(SD.laneYaw + 45.0)
     if S and S.lv.arena then SD.restart() end
 end
-function SD.leave() return TT.leave() end
+-- 返回我的存档：正在打一局时 5 秒内点两次才走（12-28 用户按手柄 B 想关面板，误点到它，一局没了）
+function SD.leaveLabel(T_)
+    if SD.quitAsk and os.time() - SD.quitAsk < 5 then return (T_ or T)("再点一次：返回我的存档", "CLICK AGAIN TO LEAVE") end
+    return (T_ or T)("返回我的存档", "BACK TO MY SAVE")
+end
+function SD.leaveClick()
+    if S and not (SD.quitAsk and os.time() - SD.quitAsk < 5) then SD.quitAsk = os.time(); return end
+    SD.quitAsk = nil
+    return TT.leave()
+end
 function SD.bossName(id) local r = bossRec(id); return r and (T(r.name, r.en or ROY.dispName and ROY.dispName(r.name) or r.name):gsub("（隐藏 · 一阶段）", ""):gsub("（隐藏 · 二阶段）", "")) or id end
+-- 12-28 用户：点了进入 / 继续 / 重打就收掉联机面板，不然路线图一直盖着。没进成（房间在打、关卡没开）留着，好看原因
+function SD.entered(fn, ...)
+    local a, n = { ... }, select("#", ...)
+    return function()
+        local ok = fn(table.unpack(a, 1, n))
+        if ok and SD.hideUi then SD.hideUi("进横版") end
+        return ok
+    end
+end
 function SD.items(items, T_, more)      -- more = 从路线图过来的：不再列关卡
     T_ = T_ or T
     local function row(label, act) items[#items + 1] = { label = label, act = act } end
     if SD.pending then row(T_("正在载入场景…", "LOADING...")); return end
     local lv = S and not S.lv.arena
-    if SD.viewing and P then SD.viewItems(row, T_); return end
+    if SD.viewing and P then SD.viewItems(row, T_, more); return end
     if SD.net then
-        if SD.net.host() and lv and not S.done then row(T_("重打本场景", "RETRY THIS AREA"), SD.again) end
+        if SD.net.host() and lv and not S.done then row(T_("重打本场景", "RETRY THIS AREA"), SD.entered(SD.again)) end
         return
     end
     if not S and P and not more then
         local r = P.D.run
         local l = r and o.LEVELS[r.lv]
-        if l and l.scenes[r.sc] then row(string.format(T_("继续：%s · %s（%d / %d）", "CONTINUE: %s, %s (%d / %d)"), T_(l.name, l.en), T_(l.scenes[r.sc].name, l.scenes[r.sc].en), #r.route, l.steps), function() SD.play(r.lv, true) end) end
+        if l and l.scenes[r.sc] then row(string.format(T_("继续：%s · %s（%d / %d）", "CONTINUE: %s, %s (%d / %d)"), T_(l.name, l.en), T_(l.scenes[r.sc].name, l.scenes[r.sc].en), #r.route, l.steps), SD.entered(SD.play, r.lv, true)) end
         for _, id in ipairs(o.LEVELS.ORDER) do
             local v = o.LEVELS[id]
             if v.first and (id == o.LEVELS.ORDER[1] or P.D.open[id]) then
                 local n, all = SD.stageLeft(id)
                 local c = P.D.clear[id]
-                row(string.format(T_("%s（掉落点 %d / %d%s）", "%s (LOOT %d / %d%s)"), T_(v.name, v.en), all - n, all, c and T_(" · 最佳 ", ", BEST ") .. c.rank or ""), function() SD.play(id) end)
+                row(string.format(T_("%s（掉落点 %d / %d%s）", "%s (LOOT %d / %d%s)"), T_(v.name, v.en), all - n, all, c and T_(" · 最佳 ", ", BEST ") .. c.rank or ""), SD.entered(SD.play, id))
             end
         end
     end
-    if P and not S then
+    if P and not S and not more then      -- 路线图上有自己的收集一览
         row(string.format(T_("收集一览（%d 样）…", "COLLECTION (%d)..."), P.count()), function() SD.viewing = true end)
     end
     if (lv or not S) and not more then      -- 设置页不列：路线图上有
@@ -1414,13 +1461,13 @@ function SD.items(items, T_, more)      -- more = 从路线图过来的：不再
         if TT.ready() then row(T_("返回我的存档", "BACK TO MY SAVE"), TT.leave) elseif TT.trial() then row(T_("正在切换存档…", "SWITCHING SAVES...")) end
     elseif not TT.ready() or TT.picking then TT.items(items, T_); return end
     if not SD.dev then
-        if lv then row(T_("从头开始", "RESTART"), SD.restart) end
-        if lv and not S.done then row(T_("重打本场景", "RETRY THIS AREA"), SD.again) end
+        if lv then row(T_("从头开始", "RESTART"), SD.entered(SD.restart)) end
+        if lv and not S.done then row(T_("重打本场景", "RETRY THIS AREA"), SD.entered(SD.again)) end
     elseif not S then row(T_("手感测试场地", "TEST ARENA"), function() SD.start("arena") end)
     else
         row(string.format(T_("结束横版（当前 %s 帧）", "STOP (%s FPS)"), SD.fps and string.format("%.0f", SD.fps) or "-"), function() SD.stop("面板") end)
-        row(T_("从头开始", "RESTART"), SD.restart)
-        if lv and not S.done then row(T_("重打本场景", "RETRY THIS AREA"), SD.again) end
+        row(T_("从头开始", "RESTART"), SD.entered(SD.restart))
+        if lv and not S.done then row(T_("重打本场景", "RETRY THIS AREA"), SD.entered(SD.again)) end
     end
     row(SD.fix and T_("出招朝向：< 自动修正 >", "ATTACK FACING: < ASSISTED >") or T_("出招朝向：< 原版 >", "ATTACK FACING: < ORIGINAL >"), function() SD.fix = not SD.fix end)
     local d = SD.DISTS[2]
@@ -1428,7 +1475,7 @@ function SD.items(items, T_, more)      -- more = 从路线图过来的：不再
     row(string.format(T_("镜头远近：< %s >", "CAMERA: < %s >"), T_(d[2], d[3])), function() C.DIST = nextOf(SD.DISTS, C.DIST, function(v) return v[1] end)[1] end)
     if SD.dev then row(string.format(T_("路面宽度：< %.0f 米 >", "LANE WIDTH: < %.0f M >"), SD.half / 50), function() SD.half = nextOf(SD.HALVES, SD.half, function(v) return v end) end) end
     if lv then
-        row(T_("返回我的存档", "BACK TO MY SAVE"), TT.leave)
+        row(SD.leaveLabel(T_), SD.leaveClick)
         return
     end
     if not SD.dev then return end

@@ -674,12 +674,15 @@ function NETUI.duelSub(set)      -- 上次选的子类（本机偏好）；没�
 end
 -- 12-28 用户"躲猫猫、舞狮对决、横版过关合并进一个入口，淘汰赛与积分赛也合并"：几个玩法共用一个开房入口，和里武林的挑战 / 六十六天一样在二级菜单里选。
 -- 只合并入口：玩法、房间标签、联机数据都不变。子类带 mode = 它真正的玩法；入口的 key 不是玩法名，要玩法名用 NETUI.subMode
-NETUI.GROUPS = { { key = "fun", zh = "江湖百戏", en = "MINI GAMES", modes = { "prophunt", "lion" } },      -- 横版过关用户后来又拿出来单独一张，排里武林后面
+-- tabs = 不进二级界面，几种打法直接排在卡片下面选（12-29 用户：自走棋和三阵对决是同一个玩法的两个模式，像里武林的挑战 / 六十六天那样分）
+NETUI.GROUPS = { { key = "chess", tabs = true, zh = "自走棋", en = "AUTO CHESS", modes = { "chess", "trio" },
+                   subs = { chess = { "经典", "CLASSIC", "10 回合 · 招募升星 · 1–4 人", "10 ROUNDS · RECRUIT AND UPGRADE · 1–4 PLAYERS" }, trio = { "三阵对决", "TRIPLE CLASH", "3 或 5 局 · 侦察后调整 · 双人", "BEST OF 3 OR 5 · SCOUT AND ADJUST · 2 PLAYERS" } } },
+                 { key = "fun", zh = "江湖百戏", en = "MINI GAMES", modes = { "prophunt", "lion" } },      -- 横版过关用户后来又拿出来单独一张，排里武林后面
                  { key = "brawl", zh = "群雄混战", en = "BRAWL", modes = { "elim", "score" } } }
 function NETUI.subMode(m, sub) return sub and sub.mode or m.key end
 function NETUI.holds(m, mode)      -- 这个入口是不是 / 含不含这个玩法
     if m.key == mode then return true end
-    for _, s in ipairs(m.group and m.subs or {}) do if s.mode == mode then return true end end
+    for _, s in ipairs((m.group or m.tabs) and m.subs or {}) do if s.mode == mode then return true end end
     return false
 end
 local function grouped(mp)
@@ -690,8 +693,9 @@ local function grouped(mp)
         if not g then list[#list + 1] = m
         else
             local e = made[g]
-            if not e then e = { key = g.key, title = T(g.zh, g.en), group = true, subs = {} }; made[g] = e; list[#list + 1] = e end
-            e.subs[#e.subs + 1] = { key = m.key, mode = m.key, title = m.title, last = mp.cfg ~= nil and mp.cfg.mode == m.key }
+            if not e then e = { key = g.key, title = T(g.zh, g.en), group = not g.tabs, tabs = g.tabs, subs = {} }; made[g] = e; list[#list + 1] = e end
+            local n = g.subs and g.subs[m.key]
+            e.subs[#e.subs + 1] = { key = m.key, mode = m.key, title = n and T(n[1], n[2]) or m.title, sub = n and T(n[3], n[4]) or nil, size = m.key == "trio" and 2 or nil, last = mp.cfg ~= nil and mp.cfg.mode == m.key }
         end
     end
     return list
@@ -709,6 +713,29 @@ function NETUI.hostModes(mp, withRank)
         end
     end
     return list
+end
+-- 12-29 用户：房间页标题处的玩法菜单按「1v1 · 对决」「1v1 · 武林盟主」「登楼 · 挑战」这样列。每行补 zone / name 两段，name = nil 只写玩法名。
+-- 盟主房是服务器开房时就定的，没法在房间里改：换进 / 换出都要关掉这间重开（reopen，base_gui 做）
+function NETUI.modeMenu(mp, lb)
+    local mm = mp and mp.modeMenu and mp.modeMenu(T, true)
+    if not mm then return nil end
+    local of, l = {}, {}
+    for _, g in ipairs(NETUI.GROUPS) do if g.tabs then for _, k in ipairs(g.modes) do of[k] = g end end end
+    for _, e in ipairs(mm.list) do
+        local g = of[e.key]
+        local n = g and g.subs and g.subs[e.key]
+        e.zone = e.title
+        if n then e.zone, e.name = T(g.zh, g.en), T(n[1], n[2])
+        elseif e.key == "duel" then e.zone, e.name = "1v1", T("对决", "DUEL") end
+        e.reopen = mm.ranked
+        l[#l + 1] = e
+        if e.key == "duel" and (mm.ranked or lb.mode == "server" and NETUI.canRank(lb)) then
+            l[#l + 1] = { key = "ranked", zone = "1v1", name = T("武林盟主", "RANKED"), on = mm.ranked, reopen = true }
+        end
+    end
+    mm.list = l
+    for _, e in ipairs(l) do if e.on then mm.cur = e end end
+    return mm
 end
 function NETUI.canRank(lb) return NETUI.rankNew ~= nil and NETUI.rankNew(lb) and NETUI.hasRanked(lb) end
 function NETUI.quickItems(lb, mode, allRooms, items, force)     -- force：图形界面自己有位置放，不看"显示 / 隐藏"开关
@@ -1230,6 +1257,8 @@ local function netuiDefaultItems(lb, tn, items, page, mode, settingsBtns)
             if #grp > 0 then items[#items + 1] = { label = SEP, col = COL_GREEN, sep = true } end
             for _, it in ipairs(cp) do items[#items + 1] = it end
         end
+        local wp = BASEHOOK.mp and BASEHOOK.mp.waitPlay and BASEHOOK.mp.waitPlay(T)      -- 12-28 等人时玩的单人玩法（横版过关 / 自走棋 / 登楼 / 里武林），开局自动退出来
+        for i, w in ipairs(wp or {}) do items[#items + 1] = { id = "waitplay" .. (i > 1 and i or ""), label = w.label, short = w.short, on = w.on, act = w.act } end
         local up = SRV and SRV.upItem and SRV.upItem(lb)      -- 12-25 没设置服务器：成绩交不上
         if up then items[#items + 1] = up end
         items[#items + 1] = { id = "stop", label = T("断开", "DISCONNECT"), act = function() netuiCmd("stop") end }
@@ -1296,7 +1325,7 @@ function BASEUI.addPage(owner, d)
     UI.page(id, function(lb, tn, items, page)
         local ok, err = pcall(d.build, items, T, lb, page)
         if not ok then out("!! 玩法 mod %s 的页 %s 出错：%s", tostring(owner), id, tostring(err)) end
-        items[#items + 1] = { label = T("返回", "BACK"), act = page(d.back or ("modinfo:" .. tostring(owner))) }
+        items[#items + 1] = { label = T("返回", "BACK"), act = type(d.back) == "function" and d.back or page(d.back or ("modinfo:" .. tostring(owner))) }      -- d.back = 页名，或自己决定回哪的函数
     end, { "联机 · " .. tostring(d.title or owner), "ONLINE · " .. tostring(d.titleEn or d.title or owner) })
     local l = BASEUI.pages[owner] or {}
     BASEUI.pages[owner] = l
@@ -1353,6 +1382,7 @@ function BASEUI.host(mode, preset, size)
         end
         out("联机面板：从玩法页开房 %s（%s 人）", tostring(mode), tostring(size or mp.cfg.size))
         NETUI.page, NETUI.sel = "main", 1
+        if size and mp.sizeFor then mp.sizeFor(size) end      -- 房间页、报给别人的人数也按这个
         netuiCmd("mphost", "n=" .. tostring(size or mp.cfg.size) .. "\n")
     end)
     return true

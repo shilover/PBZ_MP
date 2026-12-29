@@ -43,7 +43,7 @@ local PIC = {
     duel = CH .. "T_UI_Weapon_All_Selected", royale = U .. "Hud/Art/ItemIconSource/T_Icon_Oddity", ranked = U .. "Hud/Art/ItemIconSource/T_Icon_Story",
     elim = CH .. "T_SecondTab_TuJian", score = CH .. "T_SecondTab_Quest_All", other = CH .. "T_SecondTab_Quest_Puzzle", classic = CH .. "T_UI_Weapon_Danshou_Selected",
     tower = CH .. "T_SecondTab_Quest_Collection", prophunt = CH .. "T_SecondTab_Quest_Puzzle", side = U .. "InGame/Map/Texture/T_Map_Portal", lion = U .. "Hud/Art/ico_Lionhead_small", fun = U .. "Hud/Art/ico_Lionhead_small", brawl = CH .. "T_SecondTab_TuJian",
-    dummy = CH .. "T_SecondTab_QiMen", ai = CH .. "T_SecondTab__Wuqi_All", gear = CH .. "T_UI_Settings_Selected",
+    dummy = CH .. "T_SecondTab_QiMen", chess = CH .. "T_SecondTab_QiMen", trio = CH .. "T_SecondTab__ShaQiWuqi_All", ai = CH .. "T_SecondTab__Wuqi_All", gear = CH .. "T_UI_Settings_Selected",
     balance = CH .. "T_SecondTab__Wuqi_Shuangchi", match = CH .. "T_UI_Weapon_All_Selected", combat = CH .. "T_SecondTab__ShaQiWuqi_Pohuai",
     res = CH .. "T_SecondTab_Medicine_All", spec = CH .. "T_SecondTab_Quest_Story", rules = U .. "Settings/Texture/T_SecondTab_Settings_YouXi",
     weapon = CH .. "T_SecondTab__Wuqi_All", phantom = CH .. "T_SecondTab__ShaQiWuqi_All", accessory = CH .. "T_SecondTab__Accessory_All", medicine = CH .. "T_SecondTab_Medicine_Huifuyao",
@@ -52,7 +52,7 @@ local PIC = {
     add = CH .. "T_Slot_add", back = U .. "Settings/Texture/T_SettingArrow_White", hook = U .. "Settings/Texture/T_Hook", cross = CH .. "T_Selected_X",
 }
 local CARD = {       -- 玩法卡：图 + 取图的哪一段（0–1）
-    duel = { "65", 0.45 }, royale = { "19", 0.4 }, ranked = { "25", 0.5 }, elim = { "42", 0.5 }, score = { "13", 0.45 }, tower = { "31", 0.45 }, prophunt = { "08", 0.5 }, side = { "54", 0.45 }, lion = { "40", 0.45 }, fun = { "40", 0.45 }, brawl = { "42", 0.5 }, classic = { "54", 0.5 },
+    duel = { "65", 0.45 }, royale = { "19", 0.4 }, ranked = { "25", 0.5 }, elim = { "42", 0.5 }, score = { "13", 0.45 }, tower = { "31", 0.45 }, prophunt = { "08", 0.5 }, side = { "54", 0.45 }, lion = { "40", 0.45 }, fun = { "40", 0.45 }, brawl = { "42", 0.5 }, chess = { "64", 0.5 }, board = { "64", 0.5 }, trio = { "13", 0.45 }, classic = { "54", 0.5 },
     dummy = { "02", 0.5 }, ai = { "53", 0.45 },
 }
 local MAPPIC = {     -- 关卡名（小写）→ 地点图
@@ -180,7 +180,13 @@ end
 SK.nice = nice
 local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 local function flat(s) return (s:gsub("\n", LANG.zh and "" or " ")) end      -- 旧面板自己插的换行（协议正文）拿掉，按新的宽度重折
-local function isBack(it) return it.nav == "back" or (it.label or ""):match("^%s*返回") ~= nil or (it.label or ""):match("^%s*BACK") ~= nil end
+-- 只认整行就是「返回」的：12-28 横版的「返回我的存档」也以返回开头，手柄 B 点到它，一局就没了
+local function isBack(it) return it.nav == "back" or (it.label or ""):match("^%s*返回%s*$") ~= nil or (it.label or ""):match("^%s*BACK%s*$") ~= nil end
+local function backOf(v)      -- 这一页的返回：最后那个（addPage 自动加的在最底下）。屏幕上的按钮和手柄 B 用同一个
+    local bk
+    for _, it in ipairs(v.items or {}) do if isBack(it) and it.act then bk = it end end
+    return bk
+end
 SK.NOISE = { "（房主设定，下一局生效）", " (HOST, NEXT MATCH)" }
 function SK.parse(it)
     local s = trim(flat(it.label or ""))
@@ -611,8 +617,7 @@ local function toast(lb)
     if b then text(b, x, 152, w, 18, PAPER, 1) end
 end
 local function backBtn(v, x, y)
-    local bk
-    for _, it in ipairs(v.items) do if isBack(it) then bk = it end end
+    local bk = backOf(v)
     if not bk then return end
     button(x, y, T(130, 130), 44, T("返回", "Back"), { it = bk, act = bk.act, size = 20 })
 end
@@ -633,6 +638,8 @@ local DESC = {
     lion = { "戴狮头立于木桩互喷火球，先落桩者败", "Lion heads, fireballs and poles: first one off loses" },
     tower = { "逐层登楼：挑战、Boss Rush 与玩家自制关卡", "Climb floor by floor: challenge, boss rush, player-made levels" },
     side = { "横版闯关，单人或双人合作，沿路线图选关", "Side-scrolling, solo or co-op; pick your route on the map" },
+    trio = { "双人布阵对决：前阵、中锋、后卫依次交战，侦察后调整", "Two players, three groups each: scout your rival, adjust, then fight" },
+    chess = { "购买棋子、排布阵形，1–4 人，空位由电脑补上", "Buy pieces and set your line-up. 1-4 players, computers fill the gaps" },
     ranked = { "1v1 排位积分，规则固定", "Rated 1v1 matches, fixed rules" }, elim = { "多人混战，命数耗尽即出局", "Free-for-all, out when lives run out" },
     score = { "限时较量击败数", "Most defeats before time runs out" },
 }
@@ -668,12 +675,35 @@ local function hostAs(m, sub)
     local n0 = (mp.cfg and mp.cfg.size) or 4
     NETUI.ready("mphost", "n=" .. n0 .. "\n", function()
         local n
-        if sub and mp.hostSub then n = mp.hostSub(m.key, sub) else mp.setMode(m.key); n = (mp.cfg and mp.cfg.size) or 4 end
+        if sub and mp.hostSub then n = mp.hostSub(NETUI.subMode(m, sub), sub) else mp.setMode(m.key); n = (mp.cfg and mp.cfg.size) or 4 end
         if not n then return end
         out("图形界面：开房 %s%s", m.key, sub and ("/" .. tostring(sub.key)) or "")
         NETUI.page = "main"
         netuiCmd("mphost", "n=" .. tostring(n) .. "\n")
     end)
+end
+-- 房间里换进 / 换出武林盟主：先走完条款和排位登记，再关掉这间，等联机程序说已经离开了才开新的
+local function reopen(e)
+    local function go(fn)
+        SK.reopen = { fn = fn, till = os.time() + 8 }
+        netuiCmd("stop")
+    end
+    if e.key == "ranked" then
+        NETUI.ready("mphost", NETUI.RANK_HOST, function()
+            if NETUI.duelSub then NETUI.duelSub("ranked") end
+            NETUI.page = "main"
+            go(NETUI.rankHost)
+        end)
+    else
+        if e.key == "duel" and NETUI.duelSub then NETUI.duelSub("duel") end
+        go(function() hostAs({ key = e.key }, e.sub) end)
+    end
+end
+local function reopenStep(lb)
+    local r = SK.reopen
+    if not r then return end
+    if os.time() > r.till then SK.reopen = nil; netuiFlash(T("房间切换失败，请重新创建", "COULD NOT SWITCH - HOST AGAIN"))
+    elseif (lb.role or "none") == "none" and not NETUI.busy then SK.reopen = nil; doit(r.fn, "重新开房") end
 end
 local USED = { rooms = true, host = true, join = true, rules = true, settings = true, recent = true, classic = true, rankmenu = true }
 local function drawCard(x, y, w, h, key, title, desc, on, corner)
@@ -726,7 +756,7 @@ local function play(v, lb)
     heading(grp and grp.title or T("选择玩法", "Choose a mode"), 60, 128)
     if grp then button(1410, 104, 130, 40, T("返回", "Back"), { act = function() SK.group = nil end, size = 20 }) end
     local gap = 16
-    local big = 430
+    local big = #cards > 6 and 330 or 430      -- 七张卡：选中的收窄，没选中的才放得下四个字
     local w = (1480 - gap * (#cards - 1) - big) / math.max(1, #cards - 1)
     if #cards > 1 and w >= big then      -- 只有两三张：平分，选中的那张宽一点
         local all = 1480 - gap * (#cards - 1)
@@ -739,19 +769,21 @@ local function play(v, lb)
         local cw = on and (#cards == 1 and 1480 or big) or w
         local d = DESC[m.base and "duelrk" or m.key]
         local n = cnt[m.key]
-        if m.group then      -- 几个玩法共用的入口（12-28）：小字列出里面有什么，房间数合计
+        if m.group or m.tabs then      -- 几个玩法共用的入口（12-28）：小字列出里面有什么，房间数合计
             local ts = {}
+            if m.tabs then n = nil end
             for i, s in ipairs(m.subs) do
                 ts[i] = s.title
                 local c = cnt[s.mode]
                 if c then n = { (n and n[1] or 0) + c[1], (n and n[2] or 0) + c[2] } end
             end
-            d = { table.concat(ts, " · "), table.concat(ts, " · ") }
+            if m.group then d = { table.concat(ts, " · "), table.concat(ts, " · ") } end
         end
         if m.base and cnt.ranked then local a, b = cnt.ranked, n or { 0, 0 }; n = { a[1] + b[1], a[2] + b[2] } end
         local rn = m.key == "ranked" and not rkNew(lb) and (mode == "ranked" and #rooms or #(away or {})) or 0
         local corner = m.key == "ranked" and (mode == "ranked" or rn > 0) and string.format(T("%d 间房", "Rooms %d"), rn)
                        or n and string.format(T("%d 间房 · %d 人", "Rooms %d · Players %d"), n[1], n[2]) or nil
+        if corner and n and K.tw(corner, 16) > cw - 24 then corner = string.format(T("%d 间房", "Rooms %d"), n[1]) end
         if drawCard(x, 154, cw, 440, m.key, m.title, d and T(d[1], d[2]) or "", on, corner) and (not on or m.group) then
             doit(function()
                 if grp then SK.gcard[grp.key] = m.key; return end
@@ -833,7 +865,7 @@ local function play(v, lb)
     else
         local quick, tmp = {}, {}
         NETUI.quickItems(lb, mode, rooms, tmp, true)
-        for _, q in ipairs(tmp) do if q.quick and q.qmode == sel.key then quick[#quick + 1] = q end end
+        for _, q in ipairs(tmp) do if q.quick and q.qmode == (sel.tabs and NETUI.subMode(sel, sub) or sel.key) then quick[#quick + 1] = q end end
         if sub then
             if sub.sub then text(K.cut(sub.sub, 18, 1520 - cx), cx + 10, y1 + 19, 1530 - cx, 18, MUTE) end
         elseif not sel.group then text(T("沿用上次设置，进入房间后仍可更改", "Hosts with your last settings; you can change them inside"), 60, y1 + 19, 900, 18, MUTE) end
@@ -897,7 +929,7 @@ end
 local function modeName(k, cards)
     for _, m in ipairs(cards) do
         if m.key == k then return m.base or m.title end
-        for _, s in ipairs(m.group and m.subs or {}) do if s.mode == k then return s.title end end
+        for _, s in ipairs((m.group or m.tabs) and m.subs or {}) do if s.mode == k then return s.title end end
     end
     local rt = UI.ROOM_TAG and UI.ROOM_TAG[k]
     return rt and T(rt[1], rt[2]) or k == "old" and T("旧版 1v1", "Classic 1v1") or T("其他玩法", "Other")
@@ -913,6 +945,10 @@ function SK.roomInfo(t)
     r.place = reg and T(reg[1], reg[2]) or map or ""
     t.info = r
     return r
+end
+local function waitOf(t)      -- 12-28 房主挂着下一个玩法、自己先单人玩着：「房主登楼中」
+    local N = t.tg and t.tg.w and BASEHOOK.mp and BASEHOOK.mp.NEXT
+    return N and N.waitText and N.waitText(t.tg.w, T) or nil
 end
 local function rooms(v, lb)
     local cards = cardsOf()
@@ -932,7 +968,7 @@ local function rooms(v, lb)
     for _, m in ipairs(cards) do
         if m.base then fl[#fl + 1] = { "ranked", m.subs[1].title } end      -- 找房间照旧分开筛：排位和不计分的不是一回事
         fl[#fl + 1] = { m.key, m.base or m.title }
-        if m.group and m.key == SK.filter then for _, s in ipairs(m.subs) do inGroup[s.mode] = true end end      -- 按入口筛，每间房照旧写具体玩法
+        if (m.group or m.tabs) and m.key == SK.filter then for _, s in ipairs(m.subs) do inGroup[s.mode] = true end end      -- 按入口筛，每间房照旧写具体玩法
     end
     local ow = K.tw(T("仅看可加入", "Joinable only"), 19) + 34
     local full, fs = 60, 19
@@ -999,7 +1035,9 @@ local function rooms(v, lb)
         elseif not UI.roomOpen(t) then st, sc = (live and t.kind ~= "full" and not (n and mx and n >= mx)) and T("对局中", "In match") or T("已满", "Full"), RED
         elseif live then st, sc = T("对局中，可加入", "In match, open"), GOLD
         else st, sc = T("可加入", "Open"), GREEN end
-        text(st, 800, y + 34, 200, 19, sc, 2)
+        local wt = waitOf(t)
+        text(st, 800, y + (wt and 22 or 34), 200, 19, sc, 2)
+        if wt then text(K.cut(wt, 16, 200), 800, y + 48, 200, 16, GOLD, 2) end
         if click then
             if on and SK.roomAt and os.clock() - SK.roomAt < 0.5 then local a = SK.joinAct(e); if a then doit(a, "双击进房") end end
             SK.room, SK.roomAt = t.target, os.clock()
@@ -1025,6 +1063,7 @@ local function rooms(v, lb)
         if n and mx then line(T("人数", "Players"), n .. " / " .. mx .. ((tonumber(t.tg.ai) or 0) > 0 and ("  + AI " .. t.tg.ai) or "")) end
         if t.tg and t.tg.m ~= "duel" and (t.tg.tm == "1" or t.tg.tm == "3") then line(T("分队", "Teams"), t.tg.tm == "3" and T("三队", "Three") or T("两队", "Two")) end
         line(T("房间号", "Code"), r.rest)
+        line(T("当前", "Now"), waitOf(t))
         local open = UI.roomOpen(t)
         local rkd = cur.k == "ranked" and not rkNew(lb)
         local canWatch = not rkd and (t.kind == "watch" or t.kind == "watchf" or open)
@@ -1042,7 +1081,7 @@ local function rooms(v, lb)
 end
 
 -- ---------------------------------------------------------------- 本房间
-local RUSED = { copy = true, copy4 = true, copy6 = true, stop = true, rules = true, settings = true, members = true, ready = true, mode = true, watch = true, chat = true, tp = true, forfeit = true, srvup = true,
+local RUSED = { copy = true, copy4 = true, copy6 = true, stop = true, rules = true, settings = true, members = true, ready = true, mode = true, watch = true, chat = true, tp = true, forfeit = true, srvup = true, modepick = true, waitplay = true, waitplay2 = true, waitplay3 = true, waitplay4 = true, waitplay5 = true,
                 roomhead = true }      -- 12-28 用户「这句话没用」：我是几号、几个人、打到哪了、房主是谁，席位卡上都有；旧文字面板照旧写
 local RULECHIPS = { { "bal", "balance" }, { "dm", "combat" }, { "accn", "accessory" }, { "med", "medicine" }, { "wpnban", "weapon" }, { "edgeban", "phantom" }, { "accban", "accessory" } }
 function SK.myWeapon() local w = WBAN and WBAN.mine and WBAN.mine(); return w and w[1] or nil end      -- 我手上的主武器（和状态包 wpn= 同一份，自带缓存）
@@ -1097,7 +1136,23 @@ local function room(v, lb)
     local sub = lb.role == "host" and T("你是房主", "You are the host") or (lb.peername or "") ~= "" and lb.peername or ""
     local tk = ms and mp.teamCount and mp.viewTeams and mp.roomMode and mp.roomMode() ~= "duel" and mp.teamCount(mp.viewTeams()) or 0
     if tk > 0 then sub = (sub ~= "" and sub .. "  ·  " or "") .. (tk == 3 and T("三队", "Three teams") or T("两队", "Two teams")) end
-    heading(title, 60, 128, sub)
+    -- 12-29 用户「大玩法的切换放到标题这里，点一下出个菜单选」：房主没在打的时候标题就是玩法菜单
+    local wn = ms and mp.NEXT and mp.NEXT.guiNote and mp.NEXT.guiNote(T, nice)
+    if wn then sub = (sub ~= "" and sub .. "  ·  " or "") .. wn.playing end
+    local mm = ms and NETUI.modeMenu(mp, lb)
+    if mm then
+        local s = mm.cur and SK.modeName(mm.cur) or nice(mm.title)
+        local w = K.tw(s, 26) + 62
+        local hov, click = K.hit(52, 104, w, 46)
+        local open = SK.pop == "mode"
+        K.rect(52, 104, w, 46, hov and HOVER or C("0f0e0e", 0.85))
+        K.frame(52, 104, w, 46, (hov or open) and LINE or HAIR)
+        text(s, 66, 128, w, 26, hov and GOLD or PAPER)
+        local ax, c = 52 + w - 24, hov and GOLD or MUTE
+        for i = 0, 6 do K.rect(ax - 7 + i, 124 + i, 14 - i * 2, 1.4, c) end      -- 向下的小三角
+        if sub ~= "" then text(sub, 52 + w + 16, 131, 900, 18, MUTE) end
+        if click then SK.pop = "mode" end
+    else heading(title, 60, 128, sub) end
     -- 席位
     if ms then
         local max = math.max(#ms, tonumber(lb.role == "host" and mp.cfg and mp.cfg.size or lb.role ~= "host" and mp.hostSize) or 0)
@@ -1193,6 +1248,24 @@ local function room(v, lb)
         button(1132, yy, 386, 46, T("邀请附近玩家", "Invite people nearby"), { icon = "person", size = 19, act = function() ONLINE.openPage(); NETUI.page, NETUI.sel = ONLINE.PAGE_INV, 1 end })
         yy = yy + 56
     end
+    local wps = {}      -- 等人时玩：一行最多三个
+    for i = 1, 6 do wps[i] = byId(items, "waitplay" .. (i > 1 and i or "")) end
+    if #wps > 0 then
+        local wt = T("等人时玩", "Play while waiting")
+        text(wt, 1132, yy + 10, 386, 18, MUTE)
+        local tip = lb.role == "host" and T("房间保留，其他玩家仍可加入", "Room stays open to others") or T("不会退出当前房间", "You stay in this room")
+        text(tip, 1132, yy + 11, 386, T(16, 15), PAPER, 2)      -- 12-29 用户：说明去玩这些房间还在
+        yy = yy + 28
+        local cols = #wps == 4 and 2 or math.min(#wps, 3)
+        local bw = (386 - (cols - 1) * 8) / cols
+        for i, p in ipairs(wps) do
+            local x = 1132 + ((i - 1) % cols) * (bw + 8)
+            if i > 1 and (i - 1) % cols == 0 then yy = yy + 52 end
+            button(x, yy, bw, 46, nice(p.short or p.label), { act = p.act, it = p, size = T(18, 16) })
+            if p.on then K.frame(x, yy, bw, 46, GOLD, 2) end
+        end
+        yy = yy + 56
+    end
     local rest = {}
     for _, it in ipairs(items) do
         local id = it.id or ""
@@ -1203,10 +1276,14 @@ local function room(v, lb)
     local rd, st, ff = byId(items, "ready"), byId(items, "stop"), byId(items, "forfeit")
     if rd and rd.act then
         local r = trim(flat(rd.label)):gsub("（.*$", ""):gsub("%(.*$", "")
+        local mine = mp and mp.RDY and mp.RDY.isMine and mp.RDY.isMine()
+        if wn and not mine then r = wn.start end
         button(60, 758, 330, 72, r, { kind = "main", key = "F1", act = rd.act, it = rd, size = 28 })
         local k, a, b
-        if mp and mp.RDY and mp.RDY.progress then k, a, b = mp.RDY.progress() end
-        text(k == "s" and string.format(T("已准备 %d / %d，全员准备后开局", "%d / %d ready; starts when everyone is"), a, b) or "", 412, 794, 640, 19, MUTE)
+        if wn then text(wn.note, 412, 794, 640, 19, MUTE)
+        elseif mp and mp.RDY and mp.RDY.progress then k, a, b = mp.RDY.progress() end
+        local short = k == "s" and mp.teamShortText and mp.teamShortText(T)      -- 分三队、人不够
+        text(short or k == "s" and string.format(T("已准备 %d / %d，全员准备后开局", "%d / %d ready; starts when everyone is"), a, b) or "", 412, 794, 640, 19, MUTE)
     elseif ff and ff.act then button(60, 758, 330, 72, T("弃权", "Give up"), { kind = "bad", key = "F1 x2", act = ff.act, it = ff, size = 26 })
     elseif duo and duo[2] and lb.role ~= "spec" and P__.f1 then
         local rdy = MATCH.ready == true
@@ -1409,7 +1486,12 @@ local function generic(v)
     if tabs then
         local x, all = 250, 0
         for _, k in ipairs(tabs.tabs) do all = all + K.tw(k.label, 19) + 44 end
-        local size = all > 1110 and 17 or nil      -- 12-24 标签多了（排行榜 8 个）放不下一排就用小一号的字
+        local size = all > 1110 and 17 or nil      -- 12-24 标签多了（排行榜）放不下一排就用小一号的字
+        if size then      -- 12-29 十个榜：小一号还比框宽，整排居中往两边伸
+            all = 0
+            for _, k in ipairs(tabs.tabs) do all = all + K.tw(k.label, size) + 44 end
+            if all > 1100 then x = math.max(50, (K.W - all) / 2 - 5) end
+        end
         for _, k in ipairs(tabs.tabs) do x = x + 10 + chip(x, y, k.label, k.cur, { size = size, act = not k.cur and k.act or nil }) end
         y = y + 52
     end
@@ -1505,6 +1587,41 @@ local function popup(lb)
     if K.press and not K.over(x, y, w, h) then SK.pop = nil end
     K.layer = 0
 end
+-- 房间页标题处的玩法菜单：一列，点哪个换哪个；点外面 / 手柄 B 收起
+function SK.modeName(e) return nice(e.zone) .. (e.name and " · " .. nice(e.name) or "") end
+local function modeList(page, inRoom)
+    if SK.pop ~= "mode" then SK.modeArm = nil; return end
+    local mp = BASEHOOK.mp
+    local mm = page == "main" and inRoom and NETUI.modeMenu(mp, NETUI.lobby or {})
+    if not mm then SK.pop = nil; return end
+    local guests = false      -- 房里还有别人：要关掉重开的那几行点两次
+    for _, m in ipairs(mp.guiMembers and mp.guiMembers() or {}) do if not m.me and not m.ai then guests = true end end
+    if SK.modeArm and os.clock() - SK.modeArm.at > 3 then SK.modeArm = nil end
+    K.layer = 1
+    K.rect(-400, 0, 2400, 900, C("050505", 0.45))
+    local x, y, w, rh = 52, 156, 340, math.min(50, math.floor(680 / math.max(1, #mm.list)))
+    for _, m in ipairs(mm.list) do w = math.max(w, K.tw(SK.modeName(m), 22) + 130) end
+    local h = #mm.list * rh + 16
+    K.rect(x, y, w, h, C("0d0c0b", 0.98)); K.frame(x, y, w, h, LINE)
+    for i, m in ipairs(mm.list) do
+        local yy = y + 8 + (i - 1) * rh
+        local hov, click = K.hit(x + 8, yy, w - 16, rh - 2)
+        if m.on then K.rect(x + 8, yy, w - 16, rh - 2, SEL) elseif hov then K.rect(x + 8, yy, w - 16, rh - 2, HOVER) end
+        local c = (m.on or hov) and GOLD or PAPER
+        local id = m.key .. (m.sub and "/" .. tostring(m.sub.key) or "")
+        local armed = SK.modeArm and SK.modeArm.id == id
+        img(PIC[m.key] and m.key or "other", x + 20, yy + (rh - 32) / 2, 30, 30, c)
+        text(armed and T("房间将重开，再次点击", "Reopens the room: click again") or K.cut(SK.modeName(m), 22, w - 120), x + 64, yy + rh / 2 - 1, w - 70, armed and 20 or 22, armed and GOLD or c)
+        if m.on then img("hook", x + w - 46, yy + (rh - 24) / 2, 22, 22, GOLD) end
+        if click and m.reopen and not m.on and guests and not armed then SK.modeArm = { id = id, at = os.clock() }
+        elseif click then
+            SK.pop = nil
+            if not m.on then doit(m.reopen and function() reopen(m) end or m.act, "玩法 " .. SK.modeName(m)) end
+        end
+    end
+    if K.press and not K.over(x, y, w, h) then SK.pop = nil end
+    K.layer = 0
+end
 local EBH = 54
 local function editBox(show)
     local eb = GUI.eb
@@ -1555,7 +1672,11 @@ local function strip(v, lb, ready)
     local x, w = 1090, 470
     K.rect(x - 20, 90, w + 30, 740, C("0a0909", 0.86))
     K.frame(x - 20, 90, w + 30, 740, HAIR)
-    text(K.cut(NETUI.page == "main" and (ready and T("已准备", "Ready") or T("对局中", "In match")) or pageTitle(v), 25, 360), x, 124, 380, 25, GOLD)
+    local mpw = BASEHOOK.mp
+    local wr = NETUI.page == "main" and mpw and mpw.waitingRoom and mpw.waitingRoom(T) or nil      -- 房里还没别人：写明在等哪种房间
+    local head = ready and T("已准备", "Ready") or T("对局中", "In match")
+    if wr then head = (ready and head .. " · " or "") .. string.format(T("%s房间等待中", "%s room: waiting"), nice(wr)) end
+    text(K.cut(NETUI.page == "main" and head or pageTitle(v), 25, 360), x, 124, 380, 25, GOLD)
     local h2, c2 = K.hit(x + w - 50, 100, 48, 48)
     K.img(PIC.cross, x + w - 44, 106, 36, 36, { tint = h2 and GOLD or MUTE })
     if c2 then doit(function() UI.netuiSetOpen(false, "点关闭") end, "关闭") end
@@ -1685,8 +1806,8 @@ local function padKey(k, v, lb, page, inRoom, fight)
         -- 首页 / 短语窗口 = 关面板；有返回行的按返回；协议页没有返回行时不替玩家选，也是关；别的页回首页
         local pg = UI.pages and UI.pages[page]
         local say = page == "phrases" or ONLINE and page == ONLINE.PAGE_SAY or pg and pg.card and not pg.bad
-        local back = page ~= "main" and not say and row(isBack)
-        if back then return doit(back, "返回") end
+        local back = page ~= "main" and not say and backOf(v)
+        if back then return doit(back.act, "返回") end
         if page == "main" and SK.group and not inRoom and lb.mode ~= "ai" then SK.group = nil; return end      -- 二级界面：回上一层
         if page == "main" or say or SK.modal[page] then return doit(function() UI.netuiSetOpen(false, "手柄 B") end, "关闭") end
         return doit(goPage("main"), "回首页")
@@ -1830,12 +1951,14 @@ function SK.tick(v)
             else generic(v) end
             footer(v)
             popup(lb)
+            modeList(page, inRoom)
         end
         toast(lb)
     end
     v.items = SK.items
     afterStep(lb)
     joinStep(lb)
+    reopenStep(lb)
     SK.kbMove = false
     if pk then padKey(pk, v, lb, page, inRoom, fight) end
     navRing()

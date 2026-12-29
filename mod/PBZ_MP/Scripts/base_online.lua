@@ -778,6 +778,8 @@ function ONLINE.tick(p1, tn)
     readIn(tn)
     local pc = G.getP1PC and G.getP1PC() or nil
     local hide = UIM and UIM.hideMod and UIM.hideMod() or false
+    local mp = next(ONLINE.ghosts) ~= nil and BASEHOOK and BASEHOOK.mp
+    local solo = mp and mp.inSolo and mp.inSolo() or false      -- 12-29 我在打单人局：附近的人只留在名单里，不生成替身
     for id, g in pairs(ONLINE.ghosts) do
         noteGhost(g, p1)
         if tn - (g.seen or -100) > ONLINE.GONE_SEC then
@@ -785,8 +787,8 @@ function ONLINE.tick(p1, tn)
             ghostHide(g, "走远 / 关了")
             ONLINE.ghosts[id] = nil
             ONLINE.sel[id] = nil
-        elseif not show or g.inRoom then
-            if g.pup then ghostHide(g, show and "对方进房间了" or "我在房间里") end
+        elseif not show or g.inRoom or solo then
+            if g.pup then ghostHide(g, not show and "我在房间里" or g.inRoom and "对方进房间了" or "我在打单人局") end
         else
             if not valid(g.pup) and tn >= (g.retryAt or 0) then
                 g.retryAt = tn + 2.0

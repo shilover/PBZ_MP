@@ -24,6 +24,14 @@ function MP.travelOnHostPkt(tn)
             out("多人：新一局开始（局号 %s），重新判一次要不要自动传到房主那里", tostring(RULE.mid))
         end
     end
+    -- 12-28 单人横版里进了对决 / 淘汰 / 积分房：不自动传送，隔一阵提醒一次怎么过去
+    if MODEX.solo() then
+        if MP.soloPlain() and not MP.soloDue() and tn - (MP.soloNagAt or -1e9) >= 30.0 then
+            MP.soloNagAt = tn
+            if ctx.notice then ctx.notice(T("房主等待中", "THE HOST IS WAITING"), T("F1 返回原存档并前往", "F1: back to your save, then to the host"), 5.0) end
+        end
+        return
+    end
     local tt = MP.travelTarget()
     if not tt then return end
     -- 刚进房的第一包比"对局正在打"先处理到：还不知道在不在打（房主对局外才发 mpmo=）时先等 1 秒（12-23 17:23 双开：白传了一趟，多等一分钟）
@@ -115,6 +123,9 @@ function MP.roomMode()
     return MP.hostIdleMode or RULE.mode
 end
 
+-- 12-28 刚进房、还没收到房主的状态：不知道玩法，别写成默认的「单局淘汰 · 等待房主开局」
+function MP.roomUnknown() return not isHost() and not MP.hostSeen and not MP.hostIdleMode and not inMatch() and not (BOX__.DUEL and BOX__.DUEL.isDuel()) end
+function MP.unknownText(T_) return (T_ or T)("正在读取房间信息", "READING ROOM INFO") end
 -- 12-06 面板标题用：在多人房里时这间房的玩法名（对决 / 里武林 / 单局淘汰 / 积分赛），不在多人房 = nil
 function MP.roomModeTitle(T_)
     T_ = T_ or T
@@ -122,7 +133,7 @@ function MP.roomModeTitle(T_)
     if MP.isRanked() then return T_("武林盟主", "RANKED") end
     if BOX__.DUEL and BOX__.DUEL.isDuel() then return T_("1v1 对决", "1V1 DUEL") end
     local rm = MP.roomMode()
-    if not rm then return nil end
+    if not rm or MP.roomUnknown() then return nil end
     if MODEX.of(rm) then return MP.modeTitle(rm, T_) end
     if rm == "duel" then return T_("1v1 对决", "1V1 DUEL") end
     if rm == "score" then return T_("积分赛", "SCORE ATTACK") end
@@ -136,6 +147,7 @@ function MP.panel(items, pT)
     local isD = BOX__.DUEL and BOX__.DUEL.isDuel()
     local idle = (not inMatch()) and not (BOX__.DUEL and BOX__.DUEL.inMatch())
 
+    if not isD then MP.NEXT.panel(items, T_) end      -- 12-28 接下来玩什么，排最前
     local listed = MP.quickRules(items, T_)      -- 12-25 当前玩法能改的设置，排在各玩法自己的行（规则说明…）前面
     -- 12-02 用户："不是房主的玩家完全无法使用（玩法设置只有房主进得去），在联机面板上加一个入口收纳"：
     -- 扩展玩法的 tools(items, T, 房间玩法) 钩子，人人都调，各玩法自己判断要不要出一行（庞镇：规则说明 / 脱困 / 庞镇存档）
@@ -158,8 +170,8 @@ function MP.panel(items, pT)
     if not isHost() then
         -- §316 写明：多人对局不用每人准备 / 同意，房主按 F1 就开，当时在房里的人都参加（对决另有叫号准备，DUEL.panel 自己写）
         if not isD and idle then
-            items[#items + 1] = { label = (MP.RDY and MP.RDY.watching()) and T_("本局观战 · 等待开局", "SPECTATING; WAITING FOR THE START")
-                                          or (MP.RDY and MP.RDY.active()) and T_("F1 准备，全员准备后开局", "EVERYONE PRESSES F1 TO READY; STARTS WHEN ALL ARE")
+            items[#items + 1] = { label = MP.roomUnknown() and MP.unknownText(T_) or MP.NEXT.backText(T_) or (MP.RDY and MP.RDY.watching()) and T_("本局观战 · 等待开局", "SPECTATING; WAITING FOR THE START")
+                                          or (MP.RDY and MP.RDY.active()) and (MP.teamShortText(T_) or T_("F1 准备，全员准备后开局", "EVERYONE PRESSES F1 TO READY; STARTS WHEN ALL ARE"))
                                           or T_("房主按 F1 开局，房间全员参战", "HOST PRESSES F1; EVERYONE IN THE ROOM PLAYS") }
             items[#items + 1] = { id = "watch", label = string.format(T_("仅观战：< %s >", "WATCH ONLY: < %s >"), MP.myWatch and T_("开", "ON") or T_("关", "OFF")),
                                   act = function()      -- §318
@@ -172,6 +184,7 @@ function MP.panel(items, pT)
                                       act = function() MP.f1() end }
             end
         end
+        if not isD and MP.seatFull() then items[#items + 1] = { id = "watch", label = MP.seatFullText(T_) } end
         -- 12-02 用户"中途可以直接参战"：可中途加入的玩法（庞镇）对局中、我在观战（从观战进房 / 开着只观战）还没上场 → 给个关掉只观战的入口，
         -- 关掉后状态包 mwo=0，房主照中途加入接纳、本机退观战进场（以前这个开关只在对局外有，对局中进来的观众只能看完这一局）
         if not isD and not idle and inMatch() and RULE.st ~= "end" and MODEX.flag("midJoin") and watchingMe() and not part(myPid()) then
@@ -653,6 +666,8 @@ do
         toast = function(zh, en) if ctx.notice then ctx.notice(T(zh, en), "", 2.5) end end,
         uiSync = function(why) mpUiSync(why) end,      -- §260 对决 / 多人的状态事件调
         uiWant = function() return MP.uiWant() end,
+        soloDue = function() return MP.soloDue() end,      -- 12-28 别的玩法开始了，单人横版该让位
+        roomMode = function() return MP.roomMode() end,
         busy = function() return MP.modeBusy() end,      -- 12-24 扩展玩法还在收尾（切回存档）
     }
     MP.base = mpBase

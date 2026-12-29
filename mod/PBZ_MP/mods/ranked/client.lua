@@ -669,7 +669,7 @@ function RK.chalSubmit(t)
     t = t or {}
     local function n(v) v = math.floor(tonumber(v) or 0); return v > 0 and v or 0 end
     local k = tonumber(t.k)      -- 上哪个榜：1 单人 / 2 双人 / 3 六十六天；12-23 登楼 4 挑战单人 / 5 挑战双人 / 6 Boss Rush 单人 / 7 双人（分 = 层数，精英 = 倒下次数，小怪 = 击杀）
-    k = k and k >= 2 and k <= 7 and k % 1 == 0 and k or 1
+    k = k and k >= 2 and k <= 10 and k ~= 8 and k % 1 == 0 and k or 1      -- 12-29 自走棋 9 单人 / 10 联机（分 = 积分，Boss = 胜场，精英 = 名次，小怪 = 剩余生命，等级 = 回合）
     local body = string.format("plugin=ranked\nreq=chal\nsc=%d\nb=%d\ne=%d\nm=%d\nsec=%d\nlv=%d\nk=%d\n", n(t.sc), n(t.b), n(t.e), n(t.m), n(t.sec), n(t.lv), k)
     if k == 3 then      -- 12-21 六十六天一局交好几次：带这局的编号（服务器按它数局数）
         local rid = tostring(t.rid or ""):match("^%x+$") or ""
@@ -681,10 +681,11 @@ function RK.chalSubmit(t)
         local mn = raw:gsub("[|~\t\r\n=]", " "):sub(1, 48)
         body = body .. "mate=" .. mate:sub(1, 16) .. "\nmaten=" .. mn .. "\n"
     end
-    local bind = k >= 4 and n(t.bind) or 0      -- 12-24 登楼的束缚编号；服务器不认的话插件不交（回 cbno）
+    local bind = k >= 4 and k <= 7 and n(t.bind) or 0      -- 12-24 登楼的束缚编号；服务器不认的话插件不交（回 cbno）
     if bind > 0 then body = body .. "bind=" .. bind .. "\n" end
     if not RK.chalReady() then out("里武林挑战排行：排位插件没载入（武林盟主没启用？），战绩没交"); return false end
     netuiCmd("ext", body)
+    if k >= 9 then out("自走棋排行：交战绩（%s榜）%d 分 / 胜 %d / 第 %d 名 / 剩余生命 %d / %d 回合", k == 10 and "联机" or "单人", n(t.sc), n(t.b), n(t.e), n(t.m), n(t.lv)); return true end
     if k >= 4 then out("登楼排行：交战绩（%s%s榜）%d 层 / Boss %d / 倒下 %d / 击杀 %d / %d 秒 / 束缚 %d", k >= 6 and "Boss Rush " or "挑战", k % 2 == 1 and "双人" or "单人", n(t.sc), n(t.b), n(t.e), n(t.m), n(t.sec), bind); return true end
     out("里武林挑战排行：交战绩（%s榜）分 %d / Boss %d / 精英 %d / 小怪 %d / %d 秒 / 等级 %d", k == 3 and "六十六天" or k == 2 and "双人" or "单人", n(t.sc), n(t.b), n(t.e), n(t.m), n(t.sec), n(t.lv))
     return true
@@ -693,6 +694,7 @@ RK.towerSubmit = RK.chalSubmit      -- 登楼（mods\tower）用这个名字认�
 function RK.consentAsk(fn) if UI.consentAsk then UI.consentAsk("ranked", fn) end end
 function RK.askServer(fn) needSrv("自定义关卡", "CUSTOM LEVELS", fn) end
 RK.towerBind = true                 -- 12-24 认得登楼的束缚
+RK.chessBoard = true               -- 12-29 认得自走棋的榜（9 / 10）
 RK.towerRush = true                 -- 认得 Boss Rush 的榜（6 / 7）
 -- ---- 12-23 登楼的自定义关卡：插件 Levels.cs 和服务器打交道，这里只发命令、拆回话（字段用 ~ 分开）。返回 发出去没有
 local function level(req, body)
@@ -772,7 +774,9 @@ function RK.vowText(bd)
     return table.concat(t, " ")
 end
 local function pts(n) return (string.format("%.2f", (tonumber(n) or 0) / 100):gsub("%.?0+$", "")) end
+local function chessText(sc, wins, rank, hp) return string.format(T("%d 分  第 %d 名  胜 %d 场  剩余生命 %d", "%d PTS  PLACE %d  WINS %d  LIFE %d"), sc or 0, rank or 0, wins or 0, hp or 0) end
 function NETUI.chalLine(r, board)
+    if (board or 1) >= 9 then return string.format("%2d. ", r.rank) .. clipText(r.nick, 30) .. "  " .. chessText(r.sc, r.b, r.e, r.m) end
     if (board or 1) >= 4 then      -- 12-23 登楼：层数 → 用时
         if r.pts then      -- 12-24 折算分 → 层数 → 束缚 → 用时
             local v = RK.vowText(r.bd)
@@ -788,7 +792,7 @@ end
 function NETUI.openChal(pg, board)
     pg = math.max(1, pg or 1)
     board = tonumber(board) or (board == nil and NETUI.chalBoard) or 1
-    if board < 1 or board > NETUI.RANK_BOARD or board % 1 ~= 0 then board = 1 end
+    if board < 1 or board > 10 or board % 1 ~= 0 then board = 1 end
     NETUI.chalBoard = board
     if board <= 3 then NETUI.chalWulin = board end      -- 里武林上次看的那个榜（「里武林排行榜」按钮用）
     NETUI.page, NETUI.chalWant = "rankchal", { pg = pg, at = now(), board = board }
@@ -807,7 +811,8 @@ end      -- 别的 mod（里武林）从自己的页进来，返回回去
 function RK.openTowerFrom(back, team, variant) return RK.openChalFrom(back, (team == 2 and 5 or 4) + (variant == "rush" and 2 or 0)) end
 -- 第 3 项 = 榜号（1–7 和服务器的 board 一致；8 = 武林盟主，走 RTOP）
 NETUI.CHAL_TABS = { { "武林盟主", "RANKED", 8 }, { "里武林单人", "WULIN SOLO", 1 }, { "里武林双人", "WULIN DUO", 2 }, { "六十六天", "66 DAYS", 3 }, { "登楼单人", "TOWER SOLO", 4 },
-                    { "登楼双人", "TOWER DUO", 5 }, { "Boss Rush 单人", "RUSH SOLO", 6 }, { "Boss Rush 双人", "RUSH DUO", 7 } }
+                    { "登楼双人", "TOWER DUO", 5 }, { "Boss Rush 单人", "RUSH SOLO", 6 }, { "Boss Rush 双人", "RUSH DUO", 7 },
+                    { "自走棋单人", "CHESS SOLO", 9 }, { "自走棋联机", "CHESS ONLINE", 10 } }
 function NETUI.chalItems(lb, tn, items, toPage)
     local want = NETUI.chalWant or { pg = 1, at = -100 }
     if tn < want.at then want.at = tn end
@@ -840,11 +845,13 @@ function NETUI.chalItems(lb, tn, items, toPage)
         return
     end
     local top = NETUI.chalTop(lb)
-    local old = board >= 4 and top and (top.board < 4 or board >= 6 and top.board < 6) and top.board ~= board and tn - want.at > 1.5      -- 12-23 旧服务器不认登楼的榜，回的是挑战单人榜
+    local old = board >= 4 and top and (top.board < 4 or board >= 6 and top.board < 6 or board >= 9 and top.board < 9) and top.board ~= board and tn - want.at > 1.5      -- 12-23 旧服务器不认登楼的榜，回的是挑战单人榜
     if top and top.board ~= board then top = nil end      -- 别的榜的旧回话不当这个榜显示
-    if top and board >= 4 and not old and xr(lb, "ctbd") == "" and xr(lb, "cbno") ~= "" then items[#items + 1] = { label = T("（服务器版本过低，不支持束缚，相关成绩未上传）", "(THIS SERVER IS TOO OLD FOR VOWS: RUNS WITH VOWS ARE NOT SUBMITTED)"), col = COL_ORANGE } end
-    if old then items[#items + 1] = { label = T("（服务器版本过低，不支持登楼排行）", "(THIS SERVER IS TOO OLD FOR THE TOWER BOARD)"), col = COL_ORANGE } end
-    if top and top.myRank > 0 and board >= 4 and top.pts then
+    if top and board >= 4 and board <= 7 and not old and xr(lb, "ctbd") == "" and xr(lb, "cbno") ~= "" then items[#items + 1] = { label = T("（服务器版本过低，不支持束缚，相关成绩未上传）", "(THIS SERVER IS TOO OLD FOR VOWS: RUNS WITH VOWS ARE NOT SUBMITTED)"), col = COL_ORANGE } end
+    if old then items[#items + 1] = { label = board >= 9 and T("（服务器版本过低，不支持自走棋排行）", "(THIS SERVER IS TOO OLD FOR THE CHESS BOARD)") or T("（服务器版本过低，不支持登楼排行）", "(THIS SERVER IS TOO OLD FOR THE TOWER BOARD)"), col = COL_ORANGE } end
+    if top and top.myRank > 0 and board >= 9 then
+        items[#items + 1] = { label = string.format(T("我：第 %d 名  ", "ME: #%d  "), top.myRank) .. chessText(top.me.sc, top.me.b, top.me.e, top.me.m), col = COL_GREEN }
+    elseif top and top.myRank > 0 and board >= 4 and top.pts then
         local v = RK.vowText(top.bd)
         items[#items + 1] = { label = string.format(T("我：第 %d 名  %s 分  %d 层", "ME: #%d  %s PTS  FLOOR %d"), top.myRank, pts(top.pts), top.me.sc or 0) .. (v ~= "" and T("  束缚 ", "  VOWS ") .. v or ""), col = COL_GREEN }
     elseif top and top.myRank > 0 and board >= 4 then
@@ -853,7 +860,7 @@ function NETUI.chalItems(lb, tn, items, toPage)
         items[#items + 1] = { label = string.format(T("我：第 %d 名  %d 分  Boss %d  精英 %d  小怪 %d", "ME: #%d  %d PTS  BOSS %d  ELITE %d  MOB %d"),
                                                     top.myRank, top.me.sc or 0, top.me.b or 0, top.me.e or 0, top.me.m or 0), col = COL_GREEN }
     elseif top then
-        items[#items + 1] = { label = board >= 4 and T("我：暂无登楼战绩", "ME: NO TOWER RUN YET") or T("我：暂无挑战战绩", "ME: NO CHALLENGE RUN YET") }
+        items[#items + 1] = { label = board >= 9 and T("我：暂无自走棋战绩", "ME: NO CHESS RUN YET") or board >= 4 and T("我：暂无登楼战绩", "ME: NO TOWER RUN YET") or T("我：暂无挑战战绩", "ME: NO CHALLENGE RUN YET") }
     end
     local rows = top and NETUI.chalRows(lb) or {}
     if not ready or old then
@@ -876,15 +883,17 @@ function NETUI.chalItems(lb, tn, items, toPage)
     items[#items + 1] = { label = T("返回", "BACK"), nav = "back", act = toPage(NETUI.chalBack or "main") }
 end
 RK.HINT.chal = { "单人 / 双人 / 六十六天分榜，取个人最佳：分数 → Boss → 精英 → 小怪   Esc / Home 关闭", "SOLO / DUO / 66 DAYS BOARDS, BEST RUN PER PLAYER: SCORE, BOSSES, ELITES, MOBS   ESC / HOME CLOSES" }
+RK.HINT.chess = { "单人 / 联机分榜，取个人最佳：积分 = 胜场 × 10 + 剩余生命 + 名次分   Esc / Home 关闭", "SOLO / ONLINE BOARDS, BEST RUN PER PLAYER: WINS × 10 + LIFE LEFT + PLACE BONUS   ESC / HOME CLOSES" }
 RK.HINT.tower = { "挑战、Boss Rush 均分单人 / 双人，取个人最佳：先比折算分（层数 × 束缚倍率），再比用时   Esc / Home 关闭", "CHALLENGE AND BOSS RUSH, SOLO / DUO, BEST RUN PER PLAYER: SCORE (FLOORS × VOWS), THEN TIME   ESC / HOME CLOSES" }
 UI.page("rankchal", function(lb, tn, items, page, mode) NETUI.chalItems(lb, tn, items, page) end, nil,
         (function()
             local wulin = rankHead("chalShown", "里武林挑战排行榜", "HIDDEN WULIN CHALLENGE BOARD", "挑战排行  第 %d/%d 页   [Home] 关闭", "CHALLENGE BOARD  PAGE %d/%d   [HOME] CLOSE", "chal")
             local tower = rankHead("chalShown", "登楼排行榜", "TOWER BOARD", "登楼排行  第 %d/%d 页   [Home] 关闭", "TOWER BOARD  PAGE %d/%d   [HOME] CLOSE", "tower")
+            local chess = rankHead("chalShown", "自走棋排行榜", "AUTO CHESS BOARD", "自走棋排行  第 %d/%d 页   [Home] 关闭", "CHESS BOARD  PAGE %d/%d   [HOME] CLOSE", "chess")
             local rank = rankHead("boardShown", "武林盟主排行榜", "RANKED LEADERBOARD", "排行榜  第 %d/%d 页   [Home] 关闭", "LEADERBOARD  PAGE %d/%d   [HOME] CLOSE", "rank")
             return function(lb)
                 local b = (NETUI.chalWant or {}).board or 1
-                return (b == NETUI.RANK_BOARD and rank or b >= 4 and tower or wulin)(lb)
+                return (b == NETUI.RANK_BOARD and rank or b >= 9 and chess or b >= 4 and tower or wulin)(lb)
             end
         end)())
 

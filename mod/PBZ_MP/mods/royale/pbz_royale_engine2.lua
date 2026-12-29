@@ -667,6 +667,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
         if sharedKeep() then pcall(G.releaseKept,"royale") end
         if valid(keepLib) then pcall(function() keepLib.Objects:Empty() end) end
         keepSet,keepN={},0
+        for k in pairs(mobClass) do mobClass[k]=nil end      -- 12-29 放掉的蓝图会被回收，旧引用 IsValid 可能照样是真：第二场拿它刷怪一直失败
         return n
     end
     function E.keptClasses() return keepN end
@@ -703,6 +704,7 @@ local compTick, parkRegister, parkForget, targetSelectors = P__.compTick, P__.pa
             local actorAt=os.clock()
             local actor=world:SpawnActor(cls,{X=pos.x,Y=pos.y,Z=pos.z},{Pitch=0,Yaw=yaw or 0,Roll=0})
             timing.actorMs=(os.clock()-actorAt)*1000
+            if not valid(actor) then mobClass[path]=nil end      -- 12-29 也可能是缓存的蓝图坏了：下次重新读
             assert(valid(actor),"native SpawnActor failed")
             claimAddr(actor)
             TOUCH.spawn("小怪",actor)

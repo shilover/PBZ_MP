@@ -3,7 +3,7 @@
 -- 一波 = { lo, hi = 左右边界, go = 走到哪触发（没写 = 一进来就刷）, mobs = { { 沿路多远, 往里多远, 种类 }, … }, boss = { 沿路, 往里, 种类 } }，都是厘米
 -- 小岔路：doors = { { s = 沿路多远, side = 1 往里 / -1 往外, to = 场景 } }；那个场景写 side = true，打完从右边出来回原处。chest = { 沿路, 往里 }
 -- 小怪第 4 项 "E" = 精英（血更厚、掉固定的东西）。掉什么在 pbz_side_loot.lua：关卡.场景.elite / chest / boss
--- near = 镜头到路这段距离，前几成里的东西不画（默认 0.6；大了画面底边会露出地面的切口）
+-- near = 镜头到路这段距离，前几成里的东西不画（默认 0.6；大了画面底边会露出地面的切口）。pitch = 镜头俯角（不写用整关的）。deep = 进场时地面低于路多少算桥面还没加载（默认 130，这两处平时只差二十来厘米）
 -- lvl = 这一大关普通难度的怪物等级；next（大关卡之间）= 过关后开放哪几关（断魂山 → 云顶擂台要凑够英雄帖，gate = 要几张）
 -- 暗路：doors 里那条写 secret = 大关，场景里也写 secret = 大关（不写 side）：进去就不回来，打完直接去那一关；boss 第 4 项 = 血乘几倍，more = 一起上的其他 Boss
 -- letter = { 沿路, 1 往里 / -1 往外 }：藏英雄帖的地方（文件末尾排的）
@@ -60,7 +60,7 @@ local LEVELS = {
         wagon = { lane = "wagon", side = true, name = "废弃车队", en = "LOST CARAVAN", chest = { 2150.0, 60.0 }, waves = {
             W(1300.0, { { 150.0, 60.0, HOE }, { 400.0, -60.0, FIRE }, { 650.0, 40.0, HOES } }),
         } },
-        ledge = { lane = "ledge", name = "崖道", en = "CLIFF PATH", next = { "graves", "bend" }, doors = { { s = 2500.0, side = 1, to = "tree" } }, waves = {
+        ledge = { lane = "ledge", deep = 45.0, name = "崖道", en = "CLIFF PATH", next = { "graves", "bend" }, doors = { { s = 2500.0, side = 1, to = "tree" } }, waves = {
             W(1300.0, { { 300.0, 60.0, MASK }, { 500.0, -60.0, MASK }, { 850.0, 40.0, BOW } }),
             W(2500.0, { { 300.0, 0.0, MASK, "E" }, { -900.0, 60.0, MASK }, { 600.0, 90.0, LANCE }, { 850.0, -60.0, BOW } }),
             W(3750.0, {}, { 600.0, 0.0, "MobMan_Elite_Sword" }),
@@ -157,9 +157,9 @@ local LEVELS = {
             W(1300.0, { { 250.0, 60.0, DROWN }, { 500.0, -60.0, DROWN } }),
             W(2600.0, { { 250.0, 60.0, GOLD }, { 550.0, -60.0, STAFF } }),
         } },
-        pier = { lane = "pier", near = 0.78, name = "码头栈桥", en = "THE PIER", tag = "栈桥 · 水行帮主", tagEn = "PIER: RIVER GANG", next = { "store" }, waves = {
+        pier = { lane = "pier", near = 0.65, pitch = 24.0, deep = 45.0, name = "码头栈桥", en = "THE PIER", tag = "栈桥 · 水行帮主", tagEn = "PIER: RIVER GANG", next = { "store" }, waves = {
             W(1200.0, { { 250.0, 60.0, WATER }, { 500.0, -60.0, NET, "E" }, { 700.0, 0.0, ROD } }),
-            W(2700.0, {}, { 500.0, 0.0, "YouLong_Harpoon" }),
+            { lo = 3150.0, hi = 6200.0, go = 3700.0, mobs = {}, boss = { 4850.0, 0.0, "YouLong_Harpoon" } },      -- 右拐以后的整条平地，一直到木楼墙根
         } },
         steps = { lane = "steps", near = 0.78, name = "石阶巷", en = "STONE STEPS", tag = "石阶巷 · 火刀祝原", tagEn = "STEPS: FIRE BLADE", next = { "store" }, waves = {
             W(1300.0, { { 250.0, 60.0, DROWN }, { 500.0, -60.0, DROWN }, { 700.0, 0.0, THIEF } }),

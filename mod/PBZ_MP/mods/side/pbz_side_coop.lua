@@ -255,6 +255,7 @@ end
 function CO.useHard(i) local h = SD.HARDS[i]; if h then SD.hard = h[1] end end
 function CO.ensure()
     if run and run.mid == rule().mid and run.ep == rule().epochBase then return end
+    if SD.soloOn() then SD.leaveSolo("双人开局") end      -- 先收掉单人那局，再挂联机口
     run = { mid = rule().mid, ep = rule().epochBase, serial = 0, sentAt = -1e9, mates = {}, out = {}, host = isHost() }
     N.tour, N.seq, N.lvSeq, N.wave, N.lv, N.wish, N.waitAt = { path = {}, letters = {}, to = {} }, 0, 1, 0, isHost() and CO.cfg.lv or nil, nil, nil
     N.mySeq, SD.net = isHost() and 1 or 0, N
@@ -276,6 +277,7 @@ local function inSide() return SD.char == true and d.TT.ready() end
 function CO.tick()      -- 1 秒一次：进 / 出临时存档
     local S = ROY.SAVE
     if not (S and SD) then return end
+    if SD.soloOn() and (SD.quit or mp.soloDue and mp.soloDue()) then SD.leaveSolo("对局开始"); return end      -- 12-28 单人横版让位；切完那个玩法自己接着进场
     local st = rule().st
     if CO.active() and (st == "cd" or st == "fight") then
         CO.ensure()
@@ -438,7 +440,7 @@ function CO.setLevel(id)
     if mp.tagRefresh then pcall(mp.tagRefresh) end
     return true
 end
-function CO.canPick() return mp.inMp and mp.inMp() == true and isHost() and (rule().st or "idle") == "idle" end
+function CO.canPick() return (mp.roomMode == nil or mp.roomMode() == "side") and mp.inMp and mp.inMp() == true and isHost() and (rule().st or "idle") == "idle" end
 function CO.panel(items, T_)
     T_ = T_ or T
     local idle = (rule().st or "idle") == "idle"
@@ -451,7 +453,7 @@ function CO.tools(items, T_, mode)
     if mode ~= "side" then return end
     T_ = T_ or T
     local S = SD and SD.state()
-    if CO.active() and isHost() and S and not S.trans and not S.done then items[#items + 1] = { label = T_("重打本场景", "RETRY THIS AREA"), act = SD.again } end
+    if CO.active() and isHost() and S and not S.trans and not S.done then items[#items + 1] = { label = T_("重打本场景", "RETRY THIS AREA"), act = SD.entered(SD.again) } end
     if SD and P and not S and not CO.active() then items[#items + 1] = { label = SD.wipeLabel(T_), act = SD.wipeClick } end
 end
 function CO.bind(sd, save)
@@ -459,8 +461,16 @@ function CO.bind(sd, save)
     SD.onWipe = function() if not open(CO.cfg.lv) then CO.cfg.lv = LV.ORDER[1]; if mp.tagRefresh then pcall(mp.tagRefresh) end end end      -- 选着的关跟着重新锁上了
 end
 CO.hooks = {
+    solo = function() return SD ~= nil and SD.soloOn() end,
+    waitPlay = function(T_)
+        if not (SD and CO.openSolo) then return nil end
+        T_ = T_ or T
+        if SD.soloOn() then return { label = T_("横版路线图", "Side-scroller map"), short = T_("路线图", "Map"), on = true, act = CO.openSolo } end
+        return { label = T_("等人时玩横版过关", "Play the side-scroller"), short = T_("横版过关", "Scroller"), act = CO.openSolo }
+    end,
+    soloLeave = function(why) return SD ~= nil and SD.leaveSolo(why) end,
     noReady = function()
-        if not CO.active() and d.TT.trial() then return T("请先返回自己的存档", "RETURN TO YOUR SAVE FIRST"), "" end
+        if not CO.active() and d.TT.trial() and not SD.soloOn() then return T("请先返回自己的存档", "RETURN TO YOUR SAVE FIRST"), "" end
         if ROY.SAVE and ROY.SAVE.blocked then return ROY.SAVE.blocked() end
     end,
     roomCfg = {

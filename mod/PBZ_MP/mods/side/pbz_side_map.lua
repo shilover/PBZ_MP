@@ -13,7 +13,7 @@ local function TC(s) return (s:lower():gsub("(%a)([%w']*)", function(a, b) retur
 local function open(id) return id == LV.ORDER[1] or P.D.open[id] == true end
 local function shown(id) return not LV[id].gate or open(id) end
 local function at(id) local p = LV.POS[id]; return X0 + (p[1] - 1) * DX, Y0 + p[2] * DY end
-local function picking() return CO ~= nil and CO.canPick() end
+local function picking() return CO ~= nil and not M.solo and CO.canPick() end      -- 给横版房选关；M.solo = 等队友时自己玩
 function M.bosses(id)      -- 这一关有哪些 Boss（暗路的不写）
     local t, seen = {}, {}
     for _, sid in ipairs(LV[id].list or {}) do
@@ -82,8 +82,8 @@ local function side(U)      -- 右边：选中的这一关
         U.button(x, 562, w - 22, 58, SD.pending and T("载入中", "Loading") or T("游玩中", "In progress"), { size = 21, off = true })
     else
         local cont = run and run.lv == id
-        U.button(x, 562, w - 22, 58, T("进入", "Enter"), { kind = "main", size = 24, off = not open(id), act = function() SD.play(id) end })
-        if cont then U.button(x, 630, w - 22, 48, string.format(T("继续（%d / %d）", "Continue (%d / %d)"), #run.route, steps), { size = 19, act = function() SD.play(id, true) end }) end
+        U.button(x, 562, w - 22, 58, T("进入", "Enter"), { kind = "main", size = 24, off = not open(id), act = SD.entered(SD.play, id) })
+        if cont then U.button(x, 630, w - 22, 48, string.format(T("继续（%d / %d）", "Continue (%d / %d)"), #run.route, steps), { size = 19, act = SD.entered(SD.play, id, true) }) end
     end
     local h = 2
     for i, q in ipairs(SD.HARDS) do if pick and i == CO.cfg.hard or not pick and q[1] == SD.hard then h = i end end
@@ -92,10 +92,71 @@ local function side(U)      -- 右边：选中的这一关
             local k = h % #SD.HARDS + 1
             if pick then CO.cfg.hard = k else SD.hard = SD.HARDS[k][1] end
         end })
-    elseif trial then U.button(x, 694, w - 22, 46, T("返回我的存档", "Back to my save"), { size = 18, act = SD.leave }) end
+    elseif trial then U.button(x, 694, w - 22, 46, SD.leaveLabel(), { size = 18, act = SD.leaveClick }) end
+end
+function M.goBack()      -- 右下角的返回和手柄 B 共用
+    local to = picking() and "main" or M.backTo or M.back
+    M.backTo, M.solo = nil, nil
+    ui.go(to)
+end
+function M.listBack()      -- 收集一览里看着某一大关：回一览；不然回路线图。离开就清掉「正在看收集」，不然路线图上第一下 B 没反应
+    if SD.viewing and SD.viewing ~= true then SD.viewing = true; return end
+    SD.viewing = false
+    ui.go(M.mapPage)
+end
+-- 收集一览（12-28 用户：放在设置里不合适）：和路线图同一页，左边总数、中间各关、右边选中那关的每个场景
+local function bar(K, C, U, x, y, w, n, all)
+    K.rect(x, y, w, 4, U.C("6b655a", 0.35))
+    if n > 0 then K.rect(x, y, math.max(4, w * math.min(1, n / math.max(1, all))), 4, n >= all and C.GOLD or U.C("c09450", 0.85)) end
+end
+local function book(U)
+    local K, C = U.K, U.COL
+    U.heading(T("收集一览", "Collection"), 60, 128, string.format(T("共 %d 样", "%d found"), P.count()))
+    local h, a, fl = P.triple()
+    local k = {}
+    for c in pairs(P.D.got) do local p = c:sub(1, 1); k[p] = (k[p] or 0) + 1 end
+    U.box(60, 150, 400, 618)
+    for i, r in ipairs({ { T("主武器", "Weapons"), k.w, 25 }, { T("影之武装", "Phantom Edges"), k.s, 24 }, { T("饰品", "Accessories"), k.a, 66 }, { T("药", "Medicine"), k.m, 17 },
+        { T("黑石", "Black Stone"), h, 10 }, { T("杀气琥珀", "Amber"), a, 10 }, { T("大型记忆之花", "Memory Flower"), fl, 10 }, { T("收藏", "Collectibles"), k.c, P.COLLECT } }) do
+        local y, n = 190 + (i - 1) * 73, r[2] or 0
+        U.text(r[1], 84, y, 220, T(22, 19), C.PAPER)
+        U.text(string.format("%d / %d", n, r[3]), 300, y, 136, 20, n >= r[3] and C.GOLD or C.MUTE, 2)
+        bar(K, C, U, 84, y + 22, 352, n, r[3])
+    end
+    U.box(476, 150, 660, 618)
+    local i = 0
+    for _, id in ipairs(LV.ORDER) do
+        if shown(id) then
+            local x, y, on, sel = 492 + i % 2 * 318, 164 + math.floor(i / 2) * 75, open(id), M.bsel == id
+            local hov, click = K.hit(x, y, 310, 67)
+            if on and (sel or hov) then K.rect(x, y, 310, 67, U.C("c09450", sel and 0.2 or 0.1)) end
+            U.text(T(LV[id].name, TC(LV[id].en)), x + 12, y + 27, 200, T(21, 16), on and (sel and C.GOLD or C.PAPER) or C.DIM)
+            if on then
+                local n, all = SD.stageLeft(id)
+                U.text(string.format("%d / %d", all - n, all), x + 200, y + 27, 98, 18, n == 0 and C.GOLD or C.MUTE, 2)
+                bar(K, C, U, x + 12, y + 50, 286, all - n, all)
+                if click then U.act(function() M.bsel = id end, LV[id].name) end
+            else U.text(T("未开放", "Locked"), x + 200, y + 27, 98, 16, C.DIM, 2) end
+            i = i + 1
+        end
+    end
+    U.box(1152, 150, 388, 618)
+    local v = LV[M.bsel]
+    U.text(T(v.name, TC(v.en)), 1176, 186, 340, T(26, 21), C.GOLD)
+    local y = 238
+    for _, sid in ipairs(v.list or {}) do
+        local n, all = SD.left(v, sid)
+        if all > 0 and y < 745 then
+            U.text(K.cut(T(v.scenes[sid].name, TC(v.scenes[sid].en)), T(20, 17), 236), 1176, y, 240, T(20, 17), n == 0 and C.GOLD or C.PAPER)
+            U.text(string.format("%d / %d", all - n, all), 1420, y, 96, 18, n == 0 and C.GOLD or C.MUTE, 2)
+            y = y + 44
+        end
+    end
+    U.button(1380, 782, 160, 46, T("返回", "Back"), { size = 20, act = function() M.book = nil end })
 end
 function M.draw(U)
     local K, C = U.K, U.COL
+    if M.book then if not LV[M.bsel or ""] then M.bsel = LV.ORDER[1] end return book(U) end
     if not (M.sel and shown(M.sel)) then
         local t = P.D.tour
         M.sel = P.D.run and P.D.run.lv or t and t.path[#t.path] or LV.ORDER[1]
@@ -112,10 +173,11 @@ function M.draw(U)
     end
     for _, id in ipairs(LV.ORDER) do if shown(id) then node(U, id) end end
     side(U)
-    U.button(60, 782, 200, 46, string.format(T("收集一览（%d）", "Collection (%d)"), P.count()), { size = 18, act = function() SD.viewing = true; ui.go(M.listPage) end })
+    U.button(60, 782, 200, 46, string.format(T("收集一览（%d）", "Collection (%d)"), P.count()), { size = 18, act = function() M.book = true; M.bsel = open(M.sel) and M.sel or LV.ORDER[1] end })
     U.button(274, 782, 200, 46, T("更多设置", "More options"), { size = 18, act = function() SD.viewing = false; ui.go(M.listPage) end })
     U.button(488, 782, 250, 46, SD.wipeLabel(), { size = 18, act = SD.wipeClick })
-    U.button(1380, 782, 160, 46, T("返回", "Back"), { size = 20, act = function() local to = picking() and "main" or M.backTo or M.back; M.backTo = nil; ui.go(to) end })
+    U.text(T("可开房等人或加入房间 · 房间开局后自动退出横版", "Host or join a room while you play. A match starting there ends this run"), 756, 805, 610, T(18, 16), C.PAPER)      -- 12-28 用户
+    U.button(1380, 782, 160, 46, T("返回", "Back"), { size = 20, act = M.goBack })
 end
 return M
 end

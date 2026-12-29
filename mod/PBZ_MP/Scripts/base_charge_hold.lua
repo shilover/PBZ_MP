@@ -429,7 +429,7 @@ end
 function CHG.step(p1, pup, tn)
     BOWP.step(p1, pup, tn)                 -- §139.2 只读探针
     if next(BOWN.wait) then BOWN.step(p1, pup, tn) end   -- §139.3 R2 等对方松手再射
-    if next(INP.heldT()) or next(INP.after) then INP.tick(tn) end   -- §434 最短按住到点松开 / 松开后兜底收招
+    if next(INP.heldT()) or next(INP.after) or CHG.guardAft then INP.tick(tn) end   -- §434 最短按住到点松开 / 松开后兜底收招
     if next(CHG.fired) then CHG.pupStep(pup, tn) end
     if CART and CART.live and #CART.live > 0 then CART.step(tn) end   -- §442 力荡判定到点收掉
     if SHIELD and SHIELD.step then SHIELD.step(tn) end     -- 11-23 举盾保持 + 盾反 / 盾推 / 盾冲的判定（都空时直接返回）

@@ -48,8 +48,8 @@ if not exist "%DST%\rec" mkdir "%DST%\rec"
 rem Layout (docs/FORNET_LAYERS.md): Scripts\ = 4net, games\pbz\ = adapter, mods\<name>\ = gameplay mods.
 rem First install of a mod (no manifest yet) gets on.txt = enabled; later deploys never touch on.txt.
 if not exist "%DST%\games\pbz" mkdir "%DST%\games\pbz"
-for %%M in (base spec multi ranked royale tower prophunt lion side) do if not exist "%DST%\mods\%%M" mkdir "%DST%\mods\%%M"
-for %%M in (base spec multi royale tower prophunt lion side ranked) do if not exist "%DST%\mods\%%M\manifest.txt" type nul > "%DST%\mods\%%M\on.txt"
+for %%M in (base spec multi ranked royale tower prophunt lion side chess) do if not exist "%DST%\mods\%%M" mkdir "%DST%\mods\%%M"
+for %%M in (base spec multi royale tower prophunt lion side chess ranked) do if not exist "%DST%\mods\%%M\manifest.txt" type nul > "%DST%\mods\%%M\on.txt"
 rem Ranked used to be ext\ranked: keep its enabled state when migrating to mods\ranked.
 if exist "%DST%\ext\ranked\on.txt" if not exist "%DST%\mods\ranked\manifest.txt" type nul > "%DST%\mods\ranked\on.txt"
 
@@ -156,6 +156,10 @@ rem Lion duel (mods\lion): needs royale (temporary save); no consent item of its
 copy /y "mod\PBZ_MP\mods\lion\manifest.txt" "%DST%\mods\lion\manifest.txt" >nul || goto :copyfail
 for %%F in (mod\PBZ_MP\mods\lion\*.lua) do copy /y "%%F" "%DST%\mods\lion\%%~nxF" >nul || goto :copyfail
 
+
+rem Auto chess (mods\chess): needs royale (temporary save) and tower (mob sync); no consent item of its own
+copy /y "mod\PBZ_MP\mods\chess\manifest.txt" "%DST%\mods\chess\manifest.txt" >nul || goto :copyfail
+for %%F in (mod\PBZ_MP\mods\chess\*.lua) do copy /y "%%F" "%DST%\mods\chess\%%~nxF" >nul || goto :copyfail
 
 rem Side-scroller (mods\side): needs royale (temporary save) and tower (mob sync); no consent item of its own
 copy /y "mod\PBZ_MP\mods\side\manifest.txt" "%DST%\mods\side\manifest.txt" >nul || goto :copyfail

@@ -417,7 +417,7 @@ enter = function(st, tn, why)
                 else absent[#absent + 1] = m.name end
             end
         end
-        if #absent > 0 then out("多人对局：%s 不在这张图 / 没包，这局不参加", table.concat(absent, "、")) end
+        if #absent > 0 then out(MP.RDY.capFull() and "多人对局：%s 没排上名额，这局观战" or "多人对局：%s 不在这张图 / 没包，这局不参加", table.concat(absent, "、")) end
 
         if ctx.rulesBegin then ctx.rulesBegin("cd", "多人对局倒计时", true, tn) end
         -- 11-17 排查补齐（同对决 / 旧版 1v1 的 enter("cd")）：倒计时无敌 + 清火流星特效 / 拙壁盾、站起、补满
@@ -431,17 +431,21 @@ enter = function(st, tn, why)
         local subInfo
         if RULE.mode == "score" then
             subInfo = string.format(T("%d 人 · 积分赛 · 时限 %d 秒", "%d PLAYERS · SCORE ATTACK · TIME %d S"), #who, RULE.tl)
+        elseif RULE.tl >= 86400 then      -- 自己管输赢的玩法（自走棋、三阵对决）：没有命数和时限
+            subInfo = string.format(T("%d 人", "%d PLAYERS"), #who)
         else
             subInfo = string.format(T("%d 人 · 每人 %d 条命 · 时限 %d 秒", "%d PLAYERS · %d LIVES · TIME %d S"), #who, RULE.lives, RULE.tl)
         end
         if #absent > 0 then
-            subInfo = subInfo .. string.format(T(" · %s 位于其他地图，不参战", " · %s NOT ON THIS MAP, SKIPPED"), table.concat(absent, "、"))
+            subInfo = subInfo .. string.format(MP.RDY.capFull() and T(" · %s 观战", " · %s WATCHING") or T(" · %s 位于其他地图，不参战", " · %s NOT ON THIS MAP, SKIPPED"), table.concat(absent, "、"))
         end
         if #watching > 0 then
             subInfo = subInfo .. string.format(T(" · %s 仅观战", " · %s WATCHING"), table.concat(watching, "、"))
             out("多人对局：%s 只看不上场", table.concat(watching, "、"))
         end
-        if ctx.notice then ctx.notice(string.format(T("多人对局 · %d 秒后开战", "STARTING IN %d S"), RULE.CD), subInfo, RULE.CD) end
+        if MP.seatFull() then
+            if ctx.notice then ctx.notice(MP.seatFullText(), MP.seatFullSub(), 5.0) end
+        elseif ctx.notice then ctx.notice(string.format(T("多人对局 · %d 秒后开战", "STARTING IN %d S"), RULE.CD), subInfo, RULE.CD) end
     elseif st == "fight" then
         -- 中途进房可能直接收到交手状态，先锁定玩法规则再应用。
         if was ~= "cd" and ctx.rulesSnapshot then ctx.rulesSnapshot() end
@@ -470,7 +474,7 @@ enter = function(st, tn, why)
         if benchedMe and MODEX.flag("rejoin") and not watchingMe() and ls and ls.base == RULE.epochBase and ls.mid == RULE.mid then
             if ctx.notice then ctx.notice(T("正在重返本局", "RETURNING TO THIS MATCH"), T("房主确认后自动入场", "YOU ENTER AUTOMATICALLY ONCE THE HOST RECOGNIZES YOU"), 5.0) end
             out("%s：回到刚才退出的那一局，等房主还我名额", MP.modeTitle(RULE.mode))
-        elseif benchedMe and MODEX.flag("midJoin") and not watchingMe() and ctx.notice then
+        elseif benchedMe and MODEX.flag("midJoin") and not watchingMe() and not MP.seatFull() and ctx.notice then      -- 名额满了不会接纳，别写「自动入场」
             ctx.notice(T("对局进行中，正在加入", "MATCH IN PROGRESS, JOINING"), T("房主确认后自动入场", "YOU ENTER AUTOMATICALLY ONCE THE HOST ADMITS YOU"), 5.0)
             out("%s：中途进房，先观战，等房主接纳（我发 mwo=0）", MP.modeTitle(RULE.mode))
         end
@@ -614,6 +618,7 @@ function MP.dropModeCfg()      -- 离开房间：自己没再改过的还原
     for _, r in ipairs(rows) do if back[r] and cfgVal(r) ~= back[r] then pcall(r.set, back[r]) end end
 end
 checkHostChange = function(tn)
+    MP.RDY.room()
     local curHost = hostPid()
     if MP.modeSetWant and isHost() and MP.inMp() and not inMatch() and not MODEX.busy() then      -- 对局中接任的等打完再换：这一局照原来锁定的打
         MP.modeSetWant = nil
@@ -651,6 +656,7 @@ checkHostChange = function(tn)
     if MP.inMp() and isHost() and (tonumber(myPid()) or 0) > 0 then
         if not RULE.tagSent then
             RULE.tagSent = true
+            MP.takeSize()
             notifyMpTag()
             out("多人：当上房主，房间标签按玩法 %s 发一次", tostring(MP.cfg.mode))
         end
@@ -663,10 +669,18 @@ checkHostChange = function(tn)
     -- 现在：每进一个多人房、拿到编号后判一次（只有房主发）；离开房间清标记。换房主时下面那支把标记设成新房主，
     -- 新房主不补发（AI 随旧房主消失，§326 的设计）
     if not MP.inMp() then
+        if MP.sizeWant then      -- 30 秒还没开成就算了，别套到下一间
+            MP.sizeWant.at = MP.sizeWant.at or tn
+            if tn - MP.sizeWant.at > 30 then MP.sizeWant = nil end
+        end
         RULE.aiAutoSynced = nil
+        MP.NEXT.reset()
         BOX__.lastHostPid = nil         -- 离开房间：下一个房间重新记房主（以前留着，下个房间房主编号不同会被当成换房主）
         if MP.aiCfgHold ~= nil then MP.cfg.ai, MP.aiCfgHold = MP.aiCfgHold, nil end     -- 接任房主时临时归零的 AI 数量还原
-        if MP.sizeHold ~= nil then MP.cfg.size, MP.sizeHold = MP.sizeHold, nil end
+        if MP.sizeHold ~= nil then
+            MP.cfg.size, MP.sizeHold = MP.sizeHold, nil
+            if MP.sizeBeforeHeld then MP.sizeBeforeFixed, MP.sizeBeforeHeld = nil, nil end
+        end
         if MP.modeCfgHold ~= nil then MP.cfg.mode, MP.modeCfgHold = MP.modeCfgHold, nil end     -- §505 接任时沿用的玩法还原
         MP.dropRoomRules()
         MP.dropModeCfg()
@@ -802,13 +816,24 @@ function RDY.active()      -- 这间房要不要全员确认（房主看玩法�
     return RDY.host ~= nil and now() - RDY.host.at < 3.0
 end
 function RDY.live() return inMatch() and RULE.st ~= "end" end
+-- 12-29 用户"没按 F1 会自动开局"：准备只对这间房的这位房主算数。轮次是各台自己数的，以前房主走了由我接任时，
+-- 上一局按给旧房主的准备还留着，碰巧和我自己数的轮次一样就算"已准备 1/1"，当场开局；离开房间也不清。
+-- 房主换了 / 离开房间就全部作废；轮次从一个随机数起，别人（旧版客机不会清）带着上一位房主的轮次也对不上
+function RDY.room()
+    local key = MP.inMp() and hostPid() or 0
+    if key == RDY.key then return end
+    if RDY.mine then out("多人对局：房主换了 / 离开房间，之前的准备作废") end
+    RDY.key, RDY.mine, RDY.peer, RDY.host, RDY.summary = key, nil, {}, nil, nil
+    RDY.seq = (os.time() % 100000) * 1000 + math.random(0, 999)
+end
 function RDY.want()      -- 现在算数的确认
+    RDY.room()
     if RDY.live() then return "c" .. tostring(RULE.mid) end
     return "s" .. tostring(isHost() and RDY.seq or (RDY.host and RDY.host.seq or 0))
 end
 function RDY.isMine() return RDY.mine ~= nil and RDY.mine == RDY.want() end
--- 房主：要确认的人。开局 = 房间里不是 AI、不是只看不上场、装了这个玩法的人；取消 = 还在房间里的这局参赛者
-function RDY.need()
+-- 要上场的人（还没按名额截）。开局 = 房间里不是 AI、不是只看不上场、装了这个玩法的人；取消 = 还在房间里的这局参赛者
+function RDY.players()
     local list = {}
     for _, m in ipairs(MP.members()) do
         local pid = m.pid
@@ -824,6 +849,10 @@ function RDY.need()
             end
         end
     end
+    return list
+end
+function RDY.need()      -- 房主：要确认的人
+    local list = RDY.players()
     -- 12-11 玩法给了上场名额（里武林排行榜挑战：单人 1 / 双人 2）：房主自己先占，多出来的人这局只观战、不用准备
     if not RDY.live() then
         -- 12-24 客机按房主发来的名额（mrn=）算：自己这台的玩法设置和这间房无关，以前客机会把观战的人也写成"未准备"
@@ -852,6 +881,18 @@ function RDY.watching()
     for _, pid in ipairs(RDY.need()) do if pid == myPid() then return false end end
     return RDY.hostCap() ~= nil      -- 名额不限却不在名单里 = 没装这个玩法之类，照旧
 end
+-- 正在打、我没上场，是因为名额满了（不是开着仅观战，也不是在等房主接纳）
+function RDY.capFull()
+    local cap, n = RDY.active() and RDY.live() and RDY.hostCap() or nil, 0
+    for _ in pairs(RULE.parts or {}) do n = n + 1 end
+    return cap ~= nil and n >= cap
+end
+function MP.seatFull() return RDY.capFull() and not part(myPid()) and not watchingMe() end
+function MP.seatFullText(T_) return MP.NEXT.waitSeat(T_) or (T_ or T)("本局名额已满 · 观战中", "MATCH IS FULL: SPECTATING") end
+function MP.seatFullSub()      -- 房主等人时自己先玩着：写接下来玩什么、按 F1 准备
+    local r = MP.NEXT.waitSeat() and MP.NEXT.hudRow()
+    return r and r.c or T("小键盘 * 切换目标", "NUMPAD * SWITCH TARGET")
+end
 function RDY.hostCap()      -- 这个玩法最多几个人上场（nil = 不限）
     if not isHost() then return RDY.host and RDY.host.cap or nil end
     local x = MODEX.of(MP.cfg.mode)
@@ -862,6 +903,7 @@ function RDY.tokenOf(pid) if pid == myPid() then return RDY.mine end; return RDY
 -- 房主每次发包 / 按 F1 后：人齐了就开局（对局中不再投票取消：12-01 用户改回个人弃权）
 function RDY.step(tn)
     if not isHost() or not MP.inMp() or not RDY.active() then RDY.summary = nil; return end
+    MP.autoTeam()
     if RDY.live() or RULE.st == "end" then RDY.summary = nil; return end
     local want, need, ok, miss = RDY.want(), RDY.need(), 0, {}
     for _, pid in ipairs(need) do
@@ -874,6 +916,7 @@ function RDY.step(tn)
         local x = MODEX.of(MP.cfg.mode)
         local okm, n = pcall(function() return x and x.minPlayers and x.minPlayers() end)
         minN = okm and tonumber(n) or nil
+        if MP.team3(MP.cfg.mode) then minN = math.max(minN or 0, MP.MIN3) end      -- 12-29 三队人不够：等人，别每 5 秒开一次、弹一次
     end
     local short = minN ~= nil and #need < minN
     local sum = string.format("%s:%d/%d", live and "c" or "s", ok, short and minN or #need)
@@ -895,6 +938,11 @@ function RDY.step(tn)
     do
         if tn - (RDY.tryAt or -1e9) < 5.0 then return end      -- 开不了（canStart 拦下等）时别每包都试、都弹提示
         RDY.tryAt = tn
+        if MODEX.solo() then      -- 12-28 我还在单人横版里：先收掉、切回自己的存档，切完这里接着开
+            out("多人对局：全员已准备，先收掉单人玩法再开局")
+            MODEX.soloLeave("开局")
+            return
+        end
         local parts = {}
         for _, pid in ipairs(need) do parts[pid] = true end
         out("多人对局：全员已准备（%d 人），开局", #need)
@@ -928,7 +976,7 @@ function RDY.f1(tn)
         else
             RDY.mine = RDY.want()
             out("多人对局：我已准备")
-            if ctx.notice then ctx.notice(T("已准备", "READY"), T("全员准备后自动开局 · 再按 F1 取消", "STARTS WHEN EVERYONE IS READY; F1 AGAIN TO UNREADY"), 2.5) end
+            if ctx.notice then ctx.notice(T("已准备", "READY"), MP.teamShortText() or T("全员准备后自动开局 · 再按 F1 取消", "STARTS WHEN EVERYONE IS READY; F1 AGAIN TO UNREADY"), 2.5) end
         end
     end
     if isHost() then RDY.step(tn) end
@@ -946,7 +994,7 @@ function RDY.wire()
     local s = "mrdy=" .. (RDY.mine or "-") .. "\n"
     if isHost() and RDY.active() then
         s = s .. "mrs=" .. tostring(RDY.seq) .. "\n" .. (RDY.summary and ("mrc=" .. RDY.summary .. "\n") or "")
-        local cap = not RDY.live() and RDY.hostCap()
+        local cap = RDY.hostCap()      -- 对局中也发：没上场的人按它知道是名额满了（MP.seatFull）
         if cap then s = s .. string.format("mrn=%d\n", cap) end
     end
     return s
@@ -961,6 +1009,12 @@ function MP.f1(forceParts)
         if ctx.notice then ctx.notice(T("Phantom Pact 合作联机中", "PHANTOM PACT CO-OP IS ON"), T("请先断开后再开局", "DISCONNECT IT FIRST"), 3.0) end
         return
     end
+    if not forceParts and MODEX.solo() and MP.soloPlain() and #MP.members() >= 2 then      -- 12-28 单人横版里按 F1 = 去打这间房的：先切回自己的存档
+        MODEX.soloLeave("F1")
+        if ctx.notice then ctx.notice(T("正在返回原存档", "RETURNING TO YOUR SAVE"), T("载入后再按 F1", "Press F1 again once loaded"), 5.0) end
+        return
+    end
+    if not forceParts and MP.NEXT.toggle() then return end      -- 12-28 房主挂着下一个玩法、我在观战：F1 = 准备那个
     if BOX__.DUEL and BOX__.DUEL.isDuel() then return BOX__.DUEL.f1() end
     local xt = inMatch() and MODEX.of() or nil
     if not forceParts and xt and xt.onF1 and xt.onF1(tn) then return end      -- 12-23 玩法自己用 F1（登楼：准备层 / 休息层按 F1 = 准备）
@@ -1272,7 +1326,8 @@ function MP.wire(tn)
     end
     NETP.noMpAt = nil
     if BOX__.DUEL and BOX__.DUEL.isDuel() then
-        return (isHost() and "pidepoch=\n" .. MP.sizeWire() or "") .. BOX__.DUEL.wire(tn) .. (MP.training and MP.training.wire() or "")
+        do local okN, errN = pcall(MP.NEXT.duelStep, tn); if not okN then nfErr("接下来玩什么", errN) end end
+        return (isHost() and "pidepoch=\n" .. MP.sizeWire() .. MP.soloWire() or "") .. BOX__.DUEL.wire(tn) .. (MP.training and MP.training.wire() or "")
     end
     -- 换图后可能一直没有同图替身，netFrame 不运行；detached 扩展玩法在发包循环里推进规则。
     -- 12-03 慢帧统计：一个人在图上时里武林整拍（~100 ms/秒）跟发包（~110 ms/秒）挤在同一帧（发包帧），慢帧多半是它俩叠起来。
@@ -1297,7 +1352,9 @@ function MP.wire(tn)
     s = s .. string.format("mtn=%d\n", MP.myTeamN or 0)
     s = s .. (MP.myWatch and "mwo=1\n" or "mwo=0\n")    -- 明确的非观众标记供生存房主批准中途加入
     if isHost() then local okR, errR = pcall(RDY.step, tn); if not okR then nfErr("全员确认", errR) end end
+    do local okN, errN = pcall(MP.NEXT.step, tn); if not okN then nfErr("接下来玩什么", errN) end end
     s = s .. RDY.wire()                                    -- 12-01 准备 / 同意取消
+    s = s .. MP.NEXT.wire()                                -- 12-28 接下来玩什么
     s = s .. "mtk=" .. MODEX.seatKey() .. "\n"             -- 12-23 退出的人回来时认人用（MP.seatOf）
     if inMatch() and part(myPid()) then      -- 我在打的是哪一局：退出后再进同一局时提示用
         RULE.seatKey = RULE.seatKey or {}; RULE.seatKey[myPid()] = MODEX.seatKey()
@@ -1308,7 +1365,7 @@ function MP.wire(tn)
     s = s .. "mt3=1\n"                                                    -- §317 我认得三队（房主开三队前查）
     if isHost() and not inMatch() then s = s .. string.format("mpo=%d\n", tonumber(MODEX.effTeams(MP.cfg.mode, MP.cfg.teams)) or 0) end    -- §317 对局外的分队设置给客机面板
     if isHost() and not inMatch() then s = s .. MP.teamWire() end      -- 12-22 分好的队给客机面板
-    if isHost() then s = s .. MP.sizeWire() end
+    if isHost() then s = s .. MP.sizeWire() .. MP.soloWire() end
     if isHost() and not inMatch() then s = s .. "mpmo=" .. tostring(MP.cfg.mode or "elim") .. "\n" .. MP.modeCfgWire(MP.cfg.mode) end    -- 12-02 对局外房主选的玩法（客机面板的玩法入口 MP.roomMode）
     s = s .. string.format("mpk=%d:%d:%d\n", RULE.mid, RULE.deaths, RULE.killer or 0)
     local hitList = {}

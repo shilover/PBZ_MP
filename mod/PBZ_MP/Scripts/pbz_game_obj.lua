@@ -900,6 +900,22 @@ end
 -- §105.3 房间设置"红蓝光反击：关"：只取消名字让 want(name) 返回 true 的、正在跑的技能实例。返回取消掉的名字表。
 -- 写法同 cancelMoves：只调对象方法 K2_CancelAbility、不传结构体
 -- 【适配】ASC.ActivatableAbilities.Items 里 ActiveCount > 0 且类名符合的技能：各实例 K2_CancelAbility()
+-- 把一招从角色身上拿掉（先收正在放的，再清技能格）；返回拿掉几个
+-- 【适配】ASC.ActivatableAbilities.Items[].Handle.Handle + ASC:ClearAbility
+function E.dropAbility(actor, key)
+    local asc = ascOf(actor)
+    local items = asc and rawProp(rawProp(asc, "ActivatableAbilities"), "Items")
+    if not items then return 0 end
+    local hs = {}
+    eachArr(items, function(_, spec)
+        local ab = rawProp(spec, "Ability")
+        local okC, cls = pcall(function() return valid(ab) and ab:GetClass() end)
+        local h = rawProp(rawProp(spec, "Handle"), "Handle")
+        if okC and cls and h and tostring(LO.classShort(cls)):find(key, 1, true) then hs[#hs + 1] = h end
+    end)
+    for _, h in ipairs(hs) do LO.clearAbility(asc, h) end
+    return #hs
+end
 local function cancelAbilities(actor, want)
     local asc = ascOf(actor)
     local items = asc and rawProp(rawProp(asc, "ActivatableAbilities"), "Items")

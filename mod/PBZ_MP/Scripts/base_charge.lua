@@ -164,6 +164,7 @@ function CHG.watched(n) return CHG.isHold(n) or CHG.PROBE[n] ~= nil end
 function CHG.reset()
     if INP and INP.heldT then for id in pairs(INP.heldT()) do INP.release(id, "重置") end end
     CHG.out, CHG.rel, CHG.fired, CHG.peerRel = {}, {}, {}, false
+    CHG.guardAft = nil                     -- §593
     CHG.stgOut, CHG.stg = {}, {}           -- §420.1
     CHG.lastFire = nil
 end
@@ -641,8 +642,11 @@ end
 --   资产里这些架势的 CurrentInput 都是 IA_Deflect（偃月刀 YanYueDao_Stance 不是格挡、不算）→ 替身放之前按住 IA_Deflect，
 --   架势自己一直举着；对方 gd=0（不在格挡了）/ 替身架势没了 / 按住超过 GUARD_MAX 秒时松开（INP.guardStep）。
 --   只对会发 gd= 的对方（NET.rgd ~= nil）：旧版对方不发，等不到松手会一直举着
-INP.GUARD = { "/PBZInput/InputActions/IA_Deflect.IA_Deflect" }
+-- §593 12-29：格挡键不在 /PBZInput 里（12-26 本地双人从 IMC_Deflect 读出来、游戏里按过）。以前路径写错，§534 一次都没按上，
+--   而且按 / 松各白找一遍，每次卡 40–55 ms（对手一举格挡就顿一下）
+INP.GUARD = { "/PBZDeflectSystem/Input/IA_Deflect.IA_Deflect" }
 INP.GUARD_MAX, INP.GUARD_CHK, INP.GUARD_GONE = 60.0, 0.3, 0.6
+INP.GUARD_DROP = 0.15     -- §593 对方松开格挡、键也松了，这么久后替身架势还在 → 取消。12-29 双开：删键后替身一次都没自己放下（5 次全靠这里），原来 0.8 会晚一秒才放
 function INP.isGuardStance(name)
     return type(name) == "string" and name:match("^GA_Hun_[%w_]+_Stance_C$") ~= nil and name ~= "GA_Hun_YanYueDao_Stance_C"
 end
@@ -670,15 +674,32 @@ end
 -- §534 按着格挡的那些：对方松开格挡 / 替身架势没了 / 太久 → 松开。每帧（INP.tick）调，隔 GUARD_CHK 秒看一次
 function INP.guardStep(t)
     for id, h in pairs(INP.heldT()) do
-        if h.guard and t >= (h.chkAt or 0) then
+        if h.guard and (t >= (h.chkAt or 0) or (NET and NET.rgd == false)) then      -- §593 对方一松开当帧就松，别的 0.3 秒看一次
             h.chkAt = t + INP.GUARD_CHK
             local why
             if NET and NET.rgd == false then why = "对方松开格挡"
             elseif t - h.at >= INP.GUARD_MAX then why = "按住超过上限"
             elseif t - h.at >= INP.GUARD_GONE and LO and LO.activeInstance and not LO.activeInstance(h.pup, h.name) then why = "替身架势没了" end
+            if why == "对方松开格挡" then CHG.guardAft = { name = h.name, pup = h.pup, at = t + INP.GUARD_DROP } end   -- CHG 按对手各一份
             if why then INP.release(id, why) end
         end
     end
+end
+
+-- §593 松开后兜底：对方已经不在格挡、也没再举，替身架势却没放下 → 取消这个架势技能
+function INP.guardDrop(t)
+    local a = CHG.guardAft
+    if not a or t < a.at then return end
+    CHG.guardAft = nil
+    if not (NET and NET.rgd == false) then return end
+    for _, h in pairs(INP.heldT()) do if h.guard then return end end      -- 又举起来了
+    if not (valid(a.pup) and LO and LO.activeInstance and LO.activeInstance(a.pup, a.name)) then return end
+    local gone = {}
+    if G and G.cancelAbilities then
+        local okC, r = pcall(G.cancelAbilities, a.pup, function(n) return n == a.name end)
+        if okC and type(r) == "table" then gone = r end
+    end
+    INP.log("§593 %s 对方松开格挡 %.2f 秒后替身还举着 → 取消 %s", a.name, INP.GUARD_DROP, #gone > 0 and table.concat(gone, ",") or "（没取消掉）")
 end
 
 -- 对方松手到点 → 替身松开
@@ -733,6 +754,7 @@ function INP.tick(tn)
         if h.defer and h.minUntil and t >= h.minUntil then INP.release(id, h.defer .. "（按满最短时间）") end
     end
     INP.guardStep(t)      -- §534
+    INP.guardDrop(t)      -- §593
     if not next(INP.after) then return end
     for id, a in pairs(INP.after) do
         if t >= a.at then
