@@ -1,29 +1,64 @@
-# PBZ_MP — 影之刃零联机 mod（4net 示例）
+# PBZ_MP — 影之刃零联机 mod
 
 [English](README.md)
 
-非官方的《影之刃零》（Steam 版，UE4SS）联机对战 mod：1v1、观战、多人（淘汰 / 积分 / 对决）、里武林（随机 PvPvE）、登楼、躲猫猫、舞狮对决、横版过关、自走棋、武林盟主排位客户端、本地 AI 练习。
+非官方、玩家自制的《影之刃零》联机 mod。别人会带着自己的武器、影之武装、外观和招式出现在你的世界里。多数玩法一个人也能玩。
+
 它同时是 **[4net](https://github.com/shilover/fornet) 的示例**：一个已经有玩家在用的游戏 mod，是怎么搭在 4net 上的。
 
-> 本仓库 2026-11-16 起重新开始（旧历史已清掉）。这一版不带 Steam 相关插件。带武林盟主排位：客户端 mod、插件源码（`exts/ranked/lobby`）和排位服务端（`exts/ranked/server`：把 `pbz-ranked.mjs` 拷到 `server/pbz-lobby-server.mjs` 旁边，大厅服务器加 `--ranked <数据文件>` 启动）。
-> 本项目与 S-GAME / 《影之刃零》官方无关。
+**下载：**[Nexus Mods](https://www.nexusmods.com/phantombladezero/mods/591) · [GitHub 发布页](https://github.com/shilover/PBZ_MP/releases)
 
-## 装
+**目前是测试版。**大多是在一台电脑上开两份游戏测的，请先备份存档。
 
-看 [安装说明.txt](安装说明.txt)（English: [INSTALL.txt](INSTALL.txt)）。发布页有打好的包，不用自己编。
+## 玩法
 
-## 测试服务器
+| 玩法 | 人数 | 内容 |
+|---|---|---|
+| 1v1 对决 | 2 人，其他人观战或轮流上场 | 分回合、有时限，双方准备后开打 |
+| 武林盟主 | 2 人 | 规则固定的 1v1 排位，有积分和排行榜 |
+| 群雄混战 | 最多 12 人 | 单局淘汰或积分赛，各自为战或分队 |
+| 里武林 | 1–12 人 | 在庞镇对付随机出现的小怪、精英和 Boss，打怪掉装备。挑战是单人 / 双人 PvE，六十六天是 PvPvE |
+| 登楼 | 1–2 人 | 在倒计时里往上打：挑战 51 层，Boss Rush 30 层，也能自己做关卡 |
+| 横版过关 | 1–2 人 | 原版地图加侧面镜头，14 个大关和一个隐藏擂台 |
+| 自走棋 | 1–4 人 | 经典有 48 只棋子，三阵对决是双人。棋子都是原版的怪和 Boss |
+| 躲猫猫 | 2–12 人 | 变成道具、混进路人，或者隐身 |
+| 舞狮对决 | 2–4 人 | 站在木桩上互喷火球 |
 
-mod 本身不预填大厅服务器。测试可以用 `pbzol.duckdns.org`：联机面板（Home）→ 系统设置 → 网络与连接… → 大厅服务器。
-这是测试用的服务器，随时可能维护或重置；也可以自己架一台（`server/`）。
+另外还有本地 AI 陪练和木桩、观战、约战、附近（不进房间也能看到同一张地图里的玩家）、排行榜和手柄操作。
 
-## 从源码编
+## 安装和开始
+
+1. 把[影之刃零用的 UE4SS](https://www.nexusmods.com/phantombladezero/mods/5)（1.0.4 或更新）解压到 `<游戏目录>\platform\steam\`。
+2. 把发布包里的 `PBZ_MP` 文件夹拷进 `<游戏目录>\platform\steam\ue4ss\Mods\`。
+3. 读档，按 **Home**，选连接方式和玩法，准备好了按 **F1**。
+
+同一房间的人（包括观战的）要用同一个版本。按键、升级和常见问题见 [安装说明.txt](安装说明.txt)。
+
+## 大厅服务器
+
+局域网不需要服务器。隔着网络一起玩，大家要用同一台大厅服务器。默认不填，面板可以一键填入测试服务器 `pbzol.duckdns.org`，它随时可能维护或重置。
+
+也可以自己架一台，要 Node.js 18 以上：
+
+```bash
+node server/pbz-lobby-server.mjs --port 27020
+```
+
+防火墙放行 UDP 27020，参数见 [server/README.zh.md](server/README.zh.md)。想要排位、排行榜和关卡分享，把 `exts/ranked/server` 里的文件拷到 `pbz-lobby-server.mjs` 旁边，启动时加 `--ranked <数据文件>`。附近要加 `--online`。约战是 mod 自带的，连测试服务器就能用；它的服务端没有公开，所以自己架的服务器上用不了。
+
+## 隐私
+
+第一次联机时会有一页说明，写清楚发什么、发给谁，同意之前 mod 不会往外发任何东西。玩家之间直接连接，所以能看到对方的 IP。全文见 [PRIVACY.md](PRIVACY.md)。
+
+## 从源码编译
 
 ```bat
 git clone --recursive https://github.com/shilover/PBZ_MP.git
 rem 已经克隆过：git submodule update --init
-deploy.bat          rem 编联机程序（要 .NET 8 SDK + MSVC 生成工具）并装进游戏；游戏目录写在 game_dir.txt 第一行
+deploy.bat          rem 编译各个 DLL（要 .NET 8 SDK + MSVC 生成工具）并装进游戏；游戏目录写在 game_dir.txt 第一行
 ```
+
+这一版不带 Steam 相关插件。
 
 ## 这个 mod 怎么用 4net
 
@@ -41,4 +76,6 @@ deploy.bat          rem 编联机程序（要 .NET 8 SDK + MSVC 生成工具）�
 
 ## 许可证
 
-GPL-3.0（`LICENSE`）；`server/` 是 AGPL-3.0（`server/LICENSE`）。
+GPL-3.0（`LICENSE`）；`server/` 是 AGPL-3.0（`server/LICENSE`），改过的服务端给别人用，要向玩家提供改过的源码。
+
+本项目免费、非商业，不含游戏资源，不修改付费内容，不绕过任何保护机制，与 S-GAME、《影之刃零》官方和 Valve 无关。开发商或权利人提出要求时，作者会配合修改或下架。

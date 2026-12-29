@@ -1,231 +1,161 @@
-Phantom Blade Zero 1v1 PvP mod (PBZ_MP) v0.36.10 - Install guide
+PBZ_MP v0.36.10 - online play for Phantom Blade Zero - Install guide
 
 ======================================================================
-Not all features are finished, and play between two real PCs has not
-been tested much yet. Expect disconnects, inaccurate hits, or even game
-crashes. If something goes wrong, send the author the files listed under
-"Reporting problems" below.
-This is an unofficial, fan-made mod. It is not affiliated with S-GAME,
-Phantom Blade Zero, or Valve. Use it at your own risk and back up your
-save first.
+BETA. Expect disconnects, desync or even game crashes.
+Please back up your save first.
+This is a fan-made mod. It is not affiliated with S-GAME, Phantom Blade
+Zero or Valve. Use it at your own risk.
 ======================================================================
 
 
 1. Requirements
 ---------------
-1) Phantom Blade Zero (Steam)
-2) UE4SS for Phantom Blade Zero - either of these works:
-   - The Nexus version (tested with 1.0.3):
-     https://www.nexusmods.com/phantombladezero/mods/5
-   - The KintaroModding build:
-     https://github.com/KintaroModding/ue4ss/releases/tag/v3.0.1-1195-g1ceefac8
-     Download phantombladezero_ue4ss_v3.0.1-1195-g1ceefac8.zip
-     (the generic UE4SS_*.zip on the same page is the wrong file)
-   Extract all of it into <game folder>\platform\steam\
-   You should then have dwmapi.dll and a ue4ss\ folder there.
-   <game folder>: in your Steam library, right-click Phantom Blade Zero
-   -> Manage -> Browse local files
-3) Windows 10 / 11 (no need to install Python or .NET; what ships with
-   Windows is enough)
+1) Phantom Blade Zero (Steam version), Windows 10 / 11
+2) UE4SS for Phantom Blade Zero, 1.0.4 or newer:
+       https://www.nexusmods.com/phantombladezero/mods/5
+   Version 1.0.3 and older stop with a Fatal Error since the game update
+   of late November 2026.
+You do not need to install Python or .NET.
 
 
 2. Install
 ----------
-1) Put the whole PBZ_MP folder from the zip into:
-       <game folder>\platform\steam\ue4ss\Mods\
-   You should end up with (the layout changes between versions; these
-   are the parts that matter):
-       Mods\PBZ_MP\enabled.txt                 (without it UE4SS skips the mod)
-       Mods\PBZ_MP\fornet_lobby.dll            (the online helper; runs inside the game, ~5 MB)
-       Mods\PBZ_MP\Scripts\                    (host + net core: main.lua / fornet_*.lua)
-       Mods\PBZ_MP\games\pbz\                  (game adapter layer)
-       Mods\PBZ_MP\mods\base\                  (base package: main.lua / damage tables / UI)
-       Mods\PBZ_MP\mods\multi\  mods\spec\  mods\royale\  mods\ranked\    (modes: multi / spectator / Hidden Wulin / ranked, if present)
-       Mods\PBZ_MP\ext\steam\                  (Steam bridge extension, internal builds only)
-       Mods\PBZ_MP\net\                        (empty folder: online settings and state live here)
-       Mods\PBZ_MP\rec\                        (empty folder: recordings)
-2) UE4SS loads the mod because of enabled.txt. To be safe you can also
-   open Mods\mods.txt and add the line:
-       PBZ_MP : 1
+<game folder>: in your Steam library, right-click Phantom Blade Zero ->
+Manage -> Browse local files
 
-Updating from an older version:
-- Just overwrite. net\ and rec\ hold your online settings and
-  recordings; keep them.
-- Versions before 0.28.6 had a separate PBZLobby.exe. It is no longer
-  needed; you can delete Mods\PBZ_MP\PBZLobby.exe.
-- 0.33.x and older called the online helper pbz_lobby.dll; since 0.34 it
-  is fornet_lobby.dll. The old file is never loaded, so you can delete it.
+1) Extract all of UE4SS into <game folder>\platform\steam\
+   You should then see dwmapi.dll and a ue4ss folder there.
+2) Copy the whole PBZ_MP folder from the zip into
+       <game folder>\platform\steam\ue4ss\Mods\
+   These two files should now exist:
+       Mods\PBZ_MP\enabled.txt
+       Mods\PBZ_MP\fornet_lobby.dll        (the online helper, about 4 MB)
+   If you got Mods\PBZ_MP\PBZ_MP\, there is one folder too many: move the
+   inner one up.
+3) Start the game, load a save and press Home. If the online panel opens,
+   the mod is installed.
+
+Update:    replace the whole PBZ_MP folder but keep its net subfolder
+           (your settings). Do not copy single files.
+Uninstall: delete the PBZ_MP folder.
 
 
 3. How to play online
 ---------------------
-1) Both players start the game and load a save (different maps are
-   fine, see step 6)
-2) Press Home in game to open the online panel. A mouse cursor appears
-   and every button is clickable. Settings has a language option
-   (Chinese / English).
-   (The online helper fornet_lobby.dll is loaded by the mod and runs
-   inside the game; there is no separate program to start or close.)
-3) Pick the connection method at the top right of the panel. Both players
-   must pick the same one:
-   - Lobby server: both players enter the same server address (empty by
-     default; see section 9). If it is empty, a window asks for it when
-     you create or join a room, and can fill in the test server for you.
-     Players connect to each other directly. If that fails, the host
-     forwards the UDP port on the router (27015 by default, or turn on
-     UPnP in Settings -> Network), or both players use Tailscale.
-     Campus / office networks and other restricted networks often can't
-     accept incoming connections; they can only connect out. So the
-     player on such a network should let the other player create the
-     room and join it.
-   - LAN: same router. Also pick this for virtual LANs such as
-     Tailscale / ZeroTier.
-   - Offline: against a computer-controlled opponent (practice).
-   The first online feature you use shows one page of terms to accept.
-4) On the "Play" page pick a mode, then click "Quick start" (joins a
-   suitable room, or creates one) or "Host a room". The host copies the
-   room code (or IP on LAN) from the right side of the room page and
-   sends it to the friend, who clicks the room on the "Rooms" page, or
-   uses "Enter a code" / "Enter address".
-5) The first time you host, Windows Firewall asks for permission. Click
-   "Allow".
-6) Once connected, the opponent appears and the guest is moved next to
-   the host. If you are on different maps: the guest presses F1 twice
-   (or clicks "Go to the host's map" in the panel) to travel to the
-   host's map; the game autosaves first. If the host is on a map that
-   isn't in the game's map list (e.g. a test map), you have to get there
-   by yourself.
-7) Both players press F1 to get ready -> countdown -> first to win 2
-   rounds wins.
+Everyone in the room, spectators included, needs the same mod version.
 
-Optional: Settings has a "match password". If both players enter the
-same one, every packet is signed. If they don't match, or only one side
-set one, the panel tells you why.
+1) Everyone starts the game and loads a save. Different maps are fine.
+2) Press Home to open the online panel and choose how to connect. Everyone
+   must choose the same way:
+   - Lobby server: for playing over the internet. Everyone uses the same
+     server address. If none is set, a window asks for it when you host or
+     join, and can fill in the test server for you.
+   - LAN: same router, or Tailscale / ZeroTier.
+   - Offline: fight a computer-controlled opponent.
+   The first time you go online, you are asked to accept one page of terms.
+3) On the "Play" page pick a mode, then "Quick start" (joins a suitable
+   room, or creates one) or "Host a room".
+4) Friends click your room on the "Rooms" page or enter the room code (on
+   LAN, the address).
+5) Windows Firewall may ask the first time you host. Click "Allow".
+6) Press F1 when you are ready. If you are far from the host or on another
+   map, press F1 twice to travel there. The game saves first.
+
+If a friend cannot join your room:
+- Let them host and join their room instead. Campus and office networks
+  often only allow outgoing connections.
+- Or turn on UPnP in Settings -> Network, or forward UDP 27015 on your
+  router.
+- Or both install Tailscale and use LAN.
+- If you set a match password, both sides must enter the same one.
 
 
-4. Keys
--------
-  Home     Open / close the online panel (while open: Esc or "Close" also
-           closes it; PgUp/PgDn to select, End to confirm)
-  F1       Ready / unready. During a match, press twice within 3 seconds
-           to forfeit
-  F2       Save your current position as the arena center (the host's
-           counts)
-  F6       Hide the opponent, back to single player
-  F7 / F8  Record your moves / have the opponent replay them (solo
-           practice)
-  F9       Write the current state to the log (debugging)
-  F12      Spawn an opponent manually (testing)
-The mod does not use F3 / F4 / F5.
-If the third-party mod Phantom Pact is also installed: while Phantom
-Pact is connected, this mod pauses itself, and it resumes after Phantom
-Pact disconnects (so the two mods never both spawn a partner).
+4. Controls
+-----------
+  Home or P    Open / close the online panel
+  F1           Ready / not ready
+               During a match, twice within 3 seconds: forfeit
+               Far from the host, twice: travel to the host
+  F2           (host) Use this spot as the arena
+  Insert       On-screen text: all / game HUD only / none
+  Delete       Quick phrases
+  Numpad 9     (Hidden Wulin) Get unstuck
+  F9           Write the current state to the log
+  Gamepad      Hold L3 + R3 for the wheel
 
 
-5. During a match
------------------
-- Both players' health is locked: getting knocked down doesn't really
-  kill you, send you back to a shrine, or drop anything.
-- Assassinations and executions are disabled in duels.
-- Phantom Edge damage is scaled to 35% (their charged finishers are
-  tuned for bosses and would one-shot a full-health player otherwise).
-- Your save is backed up automatically at the start of each match, to:
+5. Your save
+------------
+- Hidden Wulin, Tower, Side-Scroller, Auto Chess, Hide and Seek and Lion
+  Duel use a separate temporary save, then switch back to yours.
+- Those modes cannot be started from a Sixty-Six Days save. Load another
+  save first.
+- In duels and brawls, being knocked down does not kill you, drop anything
+  or send you back to a shrine.
+- Your save is backed up at the start of each match, to
       ProjectPBZ\Saved\SaveGames\Steam\pbz-save-backups\
 
 
-6. Known issues (please watch for these)
-----------------------------------------
-- Play between two real PCs has not been tested much: how hits feel
-  under real latency, and NAT punching through a lobby server across
-  networks. Please help test these.
-- The Zhanma blade's heavy Shachi attack doesn't drain / cost health
-  against a player target.
-- Chinese text needs the game's own font; if it can't be loaded, the
-  text falls back to English.
+6. Known limits
+---------------
+- Most testing was done with two copies of the game on one PC. Expect some
+  desync or disconnects between two real PCs.
+- Auto Chess and Hide and Seek have not been tested with three or more
+  people.
+- A few enemy combos can look different on each player's screen.
 
 
-7. The online helper won't start (red "HELPER FAILED" text)
------------------------------------------------------------
-Since 0.34 the online helper is fornet_lobby.dll, loaded inside the game
-process. The package no longer ships PBZLobby.exe. The panel now shows
-the actual reason it did not start (blocked by Windows App Control /
-fornet_lobby.dll missing / this UE4SS cannot load DLLs / started twice
-with no reply). Up to 0.34.8 it always said "HELPER FAILED: no
-PBZLobby.exe", which only meant "the fallback exe is missing too" - the
-real reason is in logs\<date>\mp_probe.log, in the lines starting with
-"!!".
-When it tells you to restart the game, it means it: the mod stops
-retrying the DLL for that session, and clicking "RESTART THE ONLINE
-HELPER" alone may not help (newer builds do retry the DLL, but a system
-policy will keep blocking it). Restart the game first.
-
-Try these in order:
-1) Restart the game. If it still fails, continue below.
-2) Windows 11 Smart App Control (or an "App Control" policy on a
-   work/school PC) blocks unsigned DLLs. The log then says
-   "An Application Control policy has blocked this file"
-   (error 0x800711C7). Turn it off: Settings -> Privacy & security ->
-   Windows Security -> App & browser control -> Smart App Control -> Off
-   (note: once it is off you cannot turn it back on without reinstalling
-   or resetting Windows). On a work/school PC you have to ask IT.
-3) Your antivirus deleted or quarantined fornet_lobby.dll: check that
-   the file exists in Mods\PBZ_MP and is about 5 MB. If it is missing,
-   extract it from the zip again and allow it in your antivirus.
-4) Right-click fornet_lobby.dll -> Properties -> tick "Unblock" -> OK,
-   then reboot and try again.
-5) If none of that helps, send the files listed in section 8. The two
-   that matter most are the lines starting with "!!" in
-   logs\<date>\mp_probe.log and net\lobby_errors.log (the helper's own
-   error log; if that file does not exist, that is a clue too).
+7. The online helper does not start (HELPER FAILED)
+---------------------------------------------------
+The panel shows the reason. Restart the game first. If that does not help:
+1) "BLOCKED BY WINDOWS APP CONTROL": Smart App Control in Windows 11 blocks
+   DLLs that are not signed. To turn it off: Settings -> Privacy & security
+   -> Windows Security -> App & browser control -> Smart App Control.
+   Note: you may have to reset or reinstall Windows to turn it on again.
+   On a work or school PC, ask your administrator.
+2) "FORNET_LOBBY.DLL IS MISSING": your antivirus probably quarantined it.
+   Extract it from the zip again and allow it in the antivirus.
+3) Right-click fornet_lobby.dll -> Properties -> tick "Unblock" -> OK, then
+   restart the PC.
+4) Still failing: send the logs, see section 8.
 
 
 8. Reporting problems
 ---------------------
-Note roughly when it happened and what you were doing (also whether you
-are on Windows 10 or 11), then send these files to the author (Bugs tab
-on the Nexus page, or GitHub Issues:
-https://github.com/shilover/PBZ_MP/issues):
-  <game folder>\platform\steam\ue4ss\Mods\PBZ_MP\logs\<date>\mp_probe.log
-      (the mod's log; most important - if the logs folder could not be
-      created it falls back to the mod folder itself)
-  <game folder>\platform\steam\ue4ss\Mods\PBZ_MP\net\
-      (the whole folder; all small text files)
-  <game folder>\platform\steam\ue4ss\UE4SS.log
-      (the UE4SS log)
-  <game folder>\platform\steam\ue4ss\Mods\PBZ_MP\net\lobby_errors.log
-      (if present: errors reported by the online helper)
-  If the game crashed: the newest crash_<date>_<time>.dmp in
-  <game folder>\platform\steam\ue4ss\
+Say roughly when it happened and what you were doing, and attach:
+  Mods\PBZ_MP\logs\<date>\mp_probe.log       (most important)
+  Mods\PBZ_MP\net\lobby_errors.log           (if it exists)
+  ue4ss\UE4SS.log
+  After a crash: the newest crash_*.dmp in the ue4ss folder
+Post it on the Bugs tab of the Nexus page or at
+  https://github.com/shilover/PBZ_MP/issues
+The logs can contain player names and IP addresses. Check them before
+posting in public.
 
 
-9. Hosting your own lobby server (optional; only for "Lobby server")
---------------------------------------------------------------------
-The server is not part of the mod package; it is a separate optional
-download, PBZ_MP-v0.36.10-server.zip ("Lobby Server" on Nexus). Unzip it:
-it is the server\ folder, licensed under AGPL-3.0 (see server\LICENSE); the
-rest of PBZ_MP is GPL-3.0. If you run a modified server for other players,
-you must offer them its source (AGPL section 13).
-- You need a PC or VPS with a public IP and Node.js 18 or newer; no
-  npm install
-- Run:        node pbz-lobby-server.mjs --port 27020
-- Relay is off by default. To turn it on:
-              node pbz-lobby-server.mjs --port 27020 --relay
-  Relay lets players whose NAT blocks a direct connection play anyway,
-  but each relayed pair uses about 50 KB/s (about 180 MB per hour).
-- Open UDP 27020 inbound in your firewall (UDP, not TCP)
-- Players enter your-IP-or-domain:27020 in the online panel ->
-  Settings... -> Lobby server
-More details: server\README.md (in Chinese).
-Note: the server can see the public IP and nickname of every player who
-connects (and handles the match data if relay is on). Whoever runs a
-server is the operator of that service: follow your local laws and take
-responsibility for that data. The server writes no files, but its
-console log prints player IPs and room names; add --quiet to turn that
-off.
+9. Hosting your own lobby server (optional)
+-------------------------------------------
+The server is a separate download:
+- "LobbyServer" under the optional files on Nexus: rooms only.
+- PBZ_MP-v0.36.10-server.zip on the GitHub releases page: also has the
+  server for ranked, leaderboards and level sharing (server\ranked\).
+
+You need a PC or VPS with a public IP and Node.js 18 or newer. No npm
+install:
+    node pbz-lobby-server.mjs --port 27020
+Allow UDP 27020 in the firewall (UDP, not TCP). Players enter
+your-address:27020 as the lobby server in the panel. For other options see
+server\README.md.
+
+The server can see the public IP, name and room name of every player. If
+you run one, you are the operator of that service: follow your local laws
+and take responsibility for that data.
+The license is AGPL-3.0: if others use your modified server, you must offer
+them its source.
 
 
 10. Thanks
----------
+----------
 Special thanks to 伊格尼斯 for the ongoing contributions to damage
 balance.
 
@@ -241,7 +171,3 @@ pinyin of the first character):
   一一清梦以及他的小伙伴们
   亦如黎明中的花朵_
   、 (yes, that's the name)
-
-
-Uninstall: delete the Mods\PBZ_MP folder (and the line in mods.txt if
-you added it).
